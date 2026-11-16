@@ -556,23 +556,52 @@ public sealed unsafe partial class AetheryteModelReplacement
 
     private static bool IsSharedGroupPath(string path)
     {
-        const string PREFIX = "bgcommon/world/aet/shared/for_bg/sgbg_w_aet_";
-        if (!path.StartsWith(PREFIX, StringComparison.OrdinalIgnoreCase) ||
-            !path.EndsWith(".sgb", StringComparison.OrdinalIgnoreCase) ||
-            path.Length <= PREFIX.Length + 4)
+        const string SHARED_GROUP_PREFIX = "bgcommon/world/aet/shared/for_bg/sgbg_w_aet_";
+        const string MAP_SHARED_GROUP_MARKER = "/shared/for_bg/sgbg_";
+        var normalizedPath = NormalizeAssetPath(path);
+        if (!normalizedPath.EndsWith(".sgb", StringComparison.Ordinal) ||
+            normalizedPath.Contains("//", StringComparison.Ordinal) ||
+            normalizedPath.Contains("/../", StringComparison.Ordinal) ||
+            normalizedPath.Contains("/./", StringComparison.Ordinal) ||
+            normalizedPath.EndsWith("/..", StringComparison.Ordinal) ||
+            normalizedPath.EndsWith("/.", StringComparison.Ordinal))
         {
             return false;
         }
 
-        foreach (var value in path.AsSpan(PREFIX.Length, 3))
+        if (normalizedPath.StartsWith(SHARED_GROUP_PREFIX, StringComparison.Ordinal))
         {
-            if (value is < '0' or > '9')
+            if (normalizedPath.Length <= SHARED_GROUP_PREFIX.Length + 4)
             {
                 return false;
             }
+
+            foreach (var value in normalizedPath.AsSpan(SHARED_GROUP_PREFIX.Length, 3))
+            {
+                if (value is < '0' or > '9')
+                {
+                    return false;
+                }
+            }
+
+            return normalizedPath[SHARED_GROUP_PREFIX.Length + 3] == '_';
         }
 
-        return path[PREFIX.Length + 3] == '_';
+        if (!normalizedPath.StartsWith("bg/", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var markerIndex = normalizedPath.LastIndexOf(MAP_SHARED_GROUP_MARKER, StringComparison.Ordinal);
+        if (markerIndex < 0)
+        {
+            return false;
+        }
+
+        var nameStart = markerIndex + MAP_SHARED_GROUP_MARKER.Length;
+        var nameLength = normalizedPath.Length - nameStart - ".sgb".Length;
+        return nameLength > 0 &&
+               normalizedPath.AsSpan(nameStart, nameLength).IndexOf("_aet", StringComparison.Ordinal) >= 0;
     }
 
     private static uint ComputeResourceHash(string path)
@@ -599,7 +628,7 @@ public sealed unsafe partial class AetheryteModelReplacement
 
     #region 常量
 
-    private const int PRESET_CACHE_SCHEMA_VERSION = 1;
+    private const int PRESET_CACHE_SCHEMA_VERSION = 2;
 
     #endregion
 

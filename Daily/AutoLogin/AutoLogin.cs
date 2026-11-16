@@ -78,6 +78,7 @@ public sealed unsafe partial class AutoLogin
         activation.Add(tasks);
         activation.OnStopping(() => addonEvents?.Dispose());
         activation.OnStopping(() => DService.Instance().ClientState.Login -= OnLogin);
+        activation.OnStopping(() => DService.Instance().ClientState.Logout -= OnLogout);
         activation.OnStopping(() => tasks.Abort());
         activation.OnStopping(() =>
         {
@@ -90,8 +91,7 @@ public sealed unsafe partial class AutoLogin
         tasks.LeaveBusyState += OnLoginTasksIdle;
         activation.OnStopping(() => tasks.LeaveBusyState -= OnLoginTasksIdle);
 
-        if (GameState.IsLoggedIn)
-            suspendedUntilLogin = false;
+        suspendedUntilLogin = false;
 
         Activation.OnStopping(() => tasks.TaskTimeout -= OnTaskFailed);
         tasks.TaskTimeout += OnTaskFailed;
@@ -306,6 +306,19 @@ public sealed unsafe partial class AutoLogin
         crossDataCenterTravelInProgress = false;
         suspendedUntilLogin             = false;
         GetCurrentAccountTargets();
+    }
+
+    private void OnLogout
+    (
+        int _,
+        int unusedReason
+    )
+    {
+        if (crossDataCenterTravelInProgress || characterSwitch is not null)
+            return;
+
+        tasks.Abort();
+        suspendedUntilLogin = false;
     }
 
     public AutoLoginTarget[] GetCurrentAccountTargets()
