@@ -20,6 +20,9 @@ public sealed unsafe partial class AutoMount
 
     public bool RequestMount()
     {
+        if (IsAutomaticActionSuppressed?.Invoke() == true)
+            return false;
+
         var services = DService.Instance();
         if (services.Condition.IsOnMount)
             return true;
@@ -46,6 +49,9 @@ public sealed unsafe partial class AutoMount
 
     public bool RequestDismount()
     {
+        if (IsAutomaticActionSuppressed?.Invoke() == true)
+            return false;
+
         if (mountTasks is { IsDisposed: false } pendingMount)
             pendingMount.Abort();
         var services = DService.Instance();
@@ -92,6 +98,12 @@ public sealed unsafe partial class AutoMount
             return;
 
         mountTasks?.Abort();
+        if (IsAutomaticActionSuppressed?.Invoke() == true)
+        {
+            dismountTasks?.Abort();
+            return;
+        }
+
         if (!DService.Instance().Condition.IsOnMount)
         {
             dismountTasks?.Abort();
@@ -116,7 +128,8 @@ public sealed unsafe partial class AutoMount
         isPrevented = true;
         dismountTasks.Enqueue(() =>
         {
-            if (Activation.IsStopping || !config.AutoDismount || !services.ClientState.IsLoggedIn ||
+            if (IsAutomaticActionSuppressed?.Invoke() == true ||
+                Activation.IsStopping || !config.AutoDismount || !services.ClientState.IsLoggedIn ||
                 contentID != DalamudServices.PlayerState.ContentId ||
                 territoryID != services.ClientState.TerritoryType || classJob != LocalPlayerState.ClassJob ||
                 services.Condition.IsBetweenAreas || services.ObjectTable.LocalPlayer is null)

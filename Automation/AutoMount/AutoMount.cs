@@ -57,6 +57,8 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
     private TaskHelper?       dismountTasks;
     private bool              issuingAutomaticAction;
 
+    public Func<bool>? IsAutomaticActionSuppressed { get; set; }
+
     public AutoMount(Settings config)
     {
         this.config = config;
@@ -291,7 +293,8 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
     private bool IsMountRequestValid(MountRequest request)
     {
         var services = DService.Instance();
-        if (mountTasks is not null && Activation.IsStopping || !services.ClientState.IsLoggedIn || request.ContentID == 0 ||
+        if (IsAutomaticActionSuppressed?.Invoke() == true ||
+            mountTasks is not null && Activation.IsStopping || !services.ClientState.IsLoggedIn || request.ContentID == 0 ||
             request.ContentID != DalamudServices.PlayerState.ContentId ||
             request.TerritoryID != services.ClientState.TerritoryType || services.ClientState.IsPvP ||
             !LuminaGetter.TryGetRow<TerritoryType>(request.TerritoryID, out var territory) || !territory.Mount ||
@@ -330,6 +333,9 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
 
     private bool UseAutomaticAction(ActionType type, uint actionID)
     {
+        if (IsAutomaticActionSuppressed?.Invoke() == true)
+            return false;
+
         issuingAutomaticAction = true;
         try
         {
