@@ -204,11 +204,9 @@ public sealed partial class FoodReminder : OmniModuleBase
             : string.IsNullOrWhiteSpace(target.Name) ? target.JobName : target.Name;
         var payload = RegisterReminderLink(displayName);
         var message = new SeStringBuilder()
-            .AddUiForeground(1)
             .Append(target.Name)
             .Append(" ")
             .Append(OmniLoc.Get(this, "Feature.FoodReminder.MissingFood"))
-            .AddUiForegroundOff()
             .Add(RawPayload.LinkTerminator)
             .Add(payload)
             .Add(new UIForegroundPayload(34))

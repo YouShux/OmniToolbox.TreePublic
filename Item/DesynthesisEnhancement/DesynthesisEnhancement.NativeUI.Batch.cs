@@ -10,6 +10,7 @@ using OmenTools.Extensions;
 using OmenTools.Info.Game.Data;
 using OmenTools.Interop.Game.Helpers;
 using OmenTools.OmenService;
+using OmniToolbox.Notifications;
 using TreeTools.Threading;
 
 namespace OmniToolbox.TreePublic;
@@ -120,7 +121,7 @@ public sealed partial class DesynthesisEnhancement
                 return true;
             }
 
-            NotifyHelper.Instance().Chat(OmniLoc.Get("Feature.DesynthesisEnhancement.NoCandidates"));
+            OmniNotifier.Chat(OmniLoc.Get("Feature.DesynthesisEnhancement.NoCandidates"));
             return true;
         }
 

@@ -101,6 +101,7 @@ public sealed unsafe partial class AutoLogin
         addonEvents = new(DalamudServices.AddonLifecycle);
         addonEvents.Register(AddonEvent.PostSetup, "LobbyDKT", OnLobbyTravel);
         addonEvents.Register(AddonEvent.PostSetup, "_TitleMenu", OnTitleMenu);
+        addonEvents.Register(AddonEvent.PreDraw, "_TitleMenu", OnTitleMenu);
         if (GameState.IsLoggedIn)
             GetCurrentAccountTargets();
         if (AddonHelper.TryGetByName("_TitleMenu", out var titleMenu) &&

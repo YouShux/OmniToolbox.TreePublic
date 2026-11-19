@@ -429,16 +429,16 @@ public sealed unsafe partial class ArmoireRecord : OmniModuleBase
         }
 
         var builder = new SeStringBuilder()
-                .AddUiForeground(1)
-            .Append(OmniLoc.Get(this, "Feature.ArmoireRecord.ChatPrefix"))
-            .AddUiForegroundOff();
+            .Append(OmniLoc.Get(this, "Feature.ArmoireRecord.ChatPrefix"));
         for (var index = 0; index < scanItems.Count; index++)
         {
             var item = scanItems[index];
             builder
                 .Append("\n")
-                .AddItemLink(item.ItemID, false)
-                .AddUiForeground(item.IsDyed ? (ushort)43 : (ushort)1)
+                .AddItemLink(item.ItemID, false);
+            if (item.IsDyed)
+                builder.AddUiForeground(43);
+            builder
                 .Append(" ")
                 .Append(FormatDyeText(item.Stain0, item.Stain1))
                 .AddUiForegroundOff();

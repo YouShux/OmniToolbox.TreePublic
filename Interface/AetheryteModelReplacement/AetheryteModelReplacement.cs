@@ -124,6 +124,7 @@ public sealed unsafe partial class AetheryteModelReplacement
             typeof(ResourceManager.MemberFunctionPointers),
             "GetResourceAsync",
             (ResourceManager.Delegates.GetResourceAsync)GetResourceAsyncDetour);
+        InitializeTempestResource(lifetime);
         lifetime.OnStopping(GetResourceSyncHook.Disable);
         GetResourceSyncHook.Enable();
         lifetime.OnStopping(GetResourceAsyncHook.Disable);
@@ -419,6 +420,8 @@ public sealed unsafe partial class AetheryteModelReplacement
         GetResourceSyncHook = null;
         GetResourceAsyncHook?.Dispose();
         GetResourceAsyncHook = null;
+        DoFileJobHook?.Dispose();
+        DoFileJobHook = null;
     }
 
     internal bool EnsureRules()
@@ -483,7 +486,8 @@ public sealed unsafe partial class AetheryteModelReplacement
         var redirects = new Dictionary<RedirectKey, string>();
         foreach (var rule in rules)
         {
-            redirects.TryAdd(new(rule.TerritoryID, rule.Source), rule.Target);
+            redirects.TryAdd(new(rule.TerritoryID, rule.Source),
+                rule.Target == TEMPEST_SHARED_GROUP_PATH ? tempestResourcePath : rule.Target);
         }
 
         Volatile.Write(ref redirectTargets, redirects);

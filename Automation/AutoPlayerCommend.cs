@@ -1,8 +1,10 @@
 using Dalamud.Game.DutyState;
 using Dalamud.Plugin.Services;
+using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
+using Lumina.Text.ReadOnly;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
@@ -11,9 +13,11 @@ using OmenTools.OmenService;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
+using OmniToolbox.Notifications;
 using OmniToolbox.UI.Widgets;
 using TreeTools.Threading;
 using Blacklist = FFXIVClientStructs.Expansion.FFXIV.Client.UI.Info.InfoProxyBlacklist;
+using NativeBlacklist = FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyBlacklist;
 
 namespace OmniToolbox.TreePublic;
 
@@ -33,6 +37,7 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
             ["ChatReminder"] = "Feature.AutoPlayerCommend.ChatReminder",
             ["BannerReminder"] = "Feature.AutoPlayerCommend.BannerReminder",
             ["IgnoreBlacklist"] = "Feature.AutoPlayerCommend.IgnoreBlacklist",
+            ["IgnoreBlacklistHelp"] = "Feature.AutoPlayerCommend.IgnoreBlacklistHelp",
             ["ExcludeDeaths"] = "Feature.AutoPlayerCommend.ExcludeDeaths",
             ["DeathThreshold"] = "Feature.AutoPlayerCommend.DeathThreshold",
             ["DeathThresholdHint"] = "Feature.AutoPlayerCommend.DeathThresholdHint",
@@ -41,9 +46,10 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
             ["DutyBlacklist"] = "Feature.AutoPlayerCommend.Duty.Blacklist",
             ["DutyWhitelist"] = "Feature.AutoPlayerCommend.Duty.Whitelist",
             ["DutyWorkModeHelp"] = "Feature.AutoPlayerCommend.Duty.WorkMode.Help",
+            ["MessagePrefix"] = "Feature.AutoPlayerCommend.MessagePrefix",
+            ["MessageSuffix"] = "Feature.AutoPlayerCommend.MessageSuffix",
             ["Preview"] = "Feature.AutoPlayerCommend.Preview",
-            ["PreviewUnavailable"] = "Feature.AutoPlayerCommend.PreviewUnavailable",
-            ["Submitted"] = "Feature.AutoPlayerCommend.Submitted"
+            ["PreviewUnavailable"] = "Feature.AutoPlayerCommend.PreviewUnavailable"
         });
 
     private Settings config;
@@ -141,7 +147,8 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
                 OmniControls.MeasureCheckbox(bannerReminderLabel),
                 OmniControls.MeasureCheckbox(excludeDeathsLabel),
                 thresholdGroupSize,
-                OmniControls.MeasureCheckbox(ignoreBlacklistLabel),
+                OmniControls.MeasureGroup(
+                    [OmniControls.MeasureCheckbox(ignoreBlacklistLabel), OmniControls.HelpIconSize()], reminderSpacing),
                 OmniControls.MeasureCheckbox(resetOnWipeLabel)
             ],
             ["##chatReminder", "##bannerReminder", "##excludeDeaths", "##deathThreshold"],
@@ -184,6 +191,8 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
             changed |= OmniControls.Checkbox(ignoreBlacklistLabel, ref config.IgnoreBlacklist);
+            OmniControls.SameLineOrWrap(OmniControls.HelpIconSize().X, reminderSpacing);
+            OmniControls.HelpIcon(OmniLoc.Get(this, "IgnoreBlacklistHelp"), referenceText: ignoreBlacklistLabel);
             ImGui.TableNextColumn();
             using (ImRaii.Disabled(!config.ExcludeDeaths))
                 changed |= OmniControls.Checkbox(resetOnWipeLabel, ref config.ResetOnWipe);
@@ -361,17 +370,36 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
             return;
         }
 
-        var message = string.FormatICUText(
-            OmniLoc.Get(this, "Submitted"),
-            new Dictionary<string, object> { ["player"] = playerName });
-        NotifyHelper.Instance().Chat(message);
+        var message = BuildRecommendationMessage(
+            LocalPlayerState.ClassJob, services.PlayerState.HomeWorld.RowId, playerName);
+        OmniNotifier.Chat(message.ToDalamudString());
         NotifyHelper.Toast(message);
+    }
+
+    private ReadOnlySeString BuildRecommendationMessage(uint classJob, uint homeWorld, string playerName)
+    {
+        var playerDisplay = ReadOnlySeString.CreatePlayer(playerName, homeWorld);
+        if (LuminaGetter.TryGetRow<ClassJob>(classJob, out var job))
+        {
+            using var jobDisplay = new RentedSeStringBuilder();
+            jobDisplay.AppendIcon((uint)job.ToBitmapFontIcon()).Append(playerDisplay);
+            playerDisplay = jobDisplay.ToReadOnlySeString();
+        }
+
+        var playerLink = ReadOnlySeString.CreatePlayerLink(playerName, homeWorld, playerDisplay);
+        using var message = new RentedSeStringBuilder();
+        message.Append(OmniLoc.Get(this, "MessagePrefix"))
+               .Append(playerLink)
+               .Append(OmniLoc.Get(this, "MessageSuffix"));
+        return message.ToReadOnlySeString();
     }
 
     private Candidate[] RankCandidates()
     {
         var party = new List<Candidate>();
         var jobs = new Dictionary<uint, int>();
+        var checkBetterBlacklist = config.IgnoreBlacklist && IsBetterBlacklistEnabled();
+        var nativeBlacklist = checkBetterBlacklist ? NativeBlacklist.Instance() : null;
         foreach (var member in DService.Instance().PartyList)
         {
             if (member.ContentId == 0 || member.ContentId == ownerContentID ||
@@ -381,7 +409,8 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
             var name = member.Name.ToString();
             if (string.IsNullOrWhiteSpace(name))
                 continue;
-            party.Add(new(member.ContentId, name, job.RowId, job.ClassJobCategory.RowId, job.Role));
+            party.Add(new(member.ContentId, name, job.RowId, member.World.RowId,
+                job.ClassJobCategory.RowId, job.Role));
             jobs[job.RowId] = jobs.GetValueOrDefault(job.RowId) + 1;
         }
 
@@ -389,6 +418,14 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
         var selfData = LocalPlayerState.ClassJobData;
         var blacklist = Blacklist.Instance();
         return party
+            .Where(candidate =>
+            {
+                if (nativeBlacklist == null)
+                    return true;
+                var result = new NativeBlacklist.BlockResult();
+                nativeBlacklist->GetBlockResult(&result, 0, candidate.ContentID);
+                return result.Type == NativeBlacklist.BlockResultType.NotBlocked;
+            })
             .Where(candidate => (!config.IgnoreBlacklist ||
                                  blacklist != null && !blacklist->IsContentBlocked(candidate.ContentID)) &&
                                 (!config.ExcludeDeaths || !deaths.TryGetValue(candidate.ContentID, out var record) ||
@@ -405,6 +442,19 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
                 _ => 0
             })
             .ToArray();
+    }
+
+    private static bool IsBetterBlacklistEnabled()
+    {
+        try
+        {
+            var ipc = DService.Instance().PI.GetIpcSubscriber<string, bool?>("DailyRoutines.IsModuleEnabled");
+            return ipc.HasFunction && ipc.InvokeFunc("BetterBlacklist") == true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static int GetPrimaryPriority(Candidate candidate, uint selfJob, ClassJob selfData)
@@ -473,11 +523,9 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
                 continue;
 
             AgentId.ContentsMvp.SendEvent(0, 0, matchedIndex);
-            var message = string.FormatICUText(
-                OmniLoc.Get(this, "Submitted"),
-                new Dictionary<string, object> { ["player"] = candidate.Name });
+            var message = BuildRecommendationMessage(candidate.ClassJob, candidate.HomeWorld, candidate.Name);
             if (config.NotifyChat)
-                NotifyHelper.Instance().Chat(message);
+                OmniNotifier.Chat(message.ToDalamudString());
             if (config.NotifyBanner)
                 NotifyHelper.Toast(message);
             return true;
@@ -540,7 +588,8 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
 
     private readonly record struct DeathRecord(bool IsDead, int Count);
 
-    private sealed record Candidate(ulong ContentID, string Name, uint ClassJob, uint Category, byte Role);
+    private sealed record Candidate
+        (ulong ContentID, string Name, uint ClassJob, uint HomeWorld, uint Category, byte Role);
 
     public sealed class Settings
     {
