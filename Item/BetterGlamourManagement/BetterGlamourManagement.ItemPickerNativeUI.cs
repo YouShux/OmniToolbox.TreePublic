@@ -208,10 +208,10 @@ public sealed partial class BetterGlamourManagement
             resultsNode                          = new()
             {
                 ItemSpacing = 0f,
-                ShowNoResultsPlaceholder = true,
+                ShowPlaceholderString = true,
                 AutoResetScroll = true,
-                OptionsList = results,
-                OnItemSelected = SelectResult
+                Options = results,
+                OnOptionSelected = SelectResult
             };
             resultsNode.NoResultsTextNode.String = OmniLoc.Get("Feature.BetterGlamourManagement.ItemPicker.NoResults");
             resultsNode.AttachNode(this);
@@ -294,20 +294,20 @@ public sealed partial class BetterGlamourManagement
             resultsNode.NoResultsTextNode.String = OmniLoc.Get(sortMode is ItemSortMode.GlamourDresser or ItemSortMode.Armoire
                 ? "Feature.BetterGlamourManagement.ItemPicker.NoStoredResults"
                 : "Feature.BetterGlamourManagement.ItemPicker.NoResults");
-            resultsNode.OptionsList              = results;
+            resultsNode.Options                  = results;
             UpdateScrollThumb();
             resultsNode.ClearSelection();
             var selected = results.FindIndex(result => result.ItemID == selectedID);
             if (selected >= 0)
             {
-                resultsNode.SelectedItems.Add(results[selected]);
+                resultsNode.SelectedOptions.Add(results[selected]);
                 if (revealSelection)
                 {
                     var visibleCount = resultsNode.OptionNodes.Count;
                     var firstVisible = Math.Clamp(selected - visibleCount / 2, 0, Math.Max(0, results.Count - visibleCount));
                     var position = (int)(firstVisible * (BetterGlamourItemSearchResultNode.ItemHeight + resultsNode.ItemSpacing));
                     resultsNode.ScrollBarNode.ScrollPosition = position;
-                    resultsNode.ScrollBarNode.OnValueChanged?.Invoke(position);
+                    resultsNode.ScrollBarNode.OnScrollChanged?.Invoke(position);
                 }
             }
         }
@@ -324,7 +324,7 @@ public sealed partial class BetterGlamourManagement
             {
                 resultsNode.ClearSelection();
                 if (result.ItemID != 0)
-                    resultsNode.SelectedItems.Add(result);
+                    resultsNode.SelectedOptions.Add(result);
             }
         }
 

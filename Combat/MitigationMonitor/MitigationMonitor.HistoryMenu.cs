@@ -1,8 +1,10 @@
 using OmniToolbox.UI.Widgets;
+using Dalamud.Interface.ImGuiNotification;
 using System.Globalization;
 using System.IO;
 using OmniToolbox.UI;
 using OmniToolbox.UI.Theme;
+using OmniToolbox.Notifications;
 using static OmniToolbox.TreePublic.MitigationMonitor;
 
 namespace OmniToolbox.TreePublic;
@@ -55,11 +57,34 @@ public sealed partial class MitigationMonitor
 
         void IOmniRecordHistorySource<MitigationCombatHistory>.Import()
         {
-            importFiles = replayStore.GetImportableFiles();
-            ImGui.OpenPopup(IMPORT_POPUP_ID);
+            try
+            {
+                importFiles = replayStore.GetImportableFiles();
+                ImGui.OpenPopup(IMPORT_POPUP_ID);
+            }
+            catch (Exception exception)
+            {
+                DalamudServices.PluginLog.Warning(exception, "[MitigationMonitor] Listing import files failed.");
+                OmniNotifier.Popup(OmniLoc.Get("Feature.MitigationMonitor.Title"),
+                    OmniLoc.Get("Transfer.ImportFailed"), NotificationType.Error);
+            }
         }
 
-        void IOmniRecordHistorySource<MitigationCombatHistory>.Export(MitigationCombatHistory item) => replayStore.Export(item);
+        void IOmniRecordHistorySource<MitigationCombatHistory>.Export(MitigationCombatHistory item)
+        {
+            try
+            {
+                var path = replayStore.Export(item);
+                OmniNotifier.Popup(OmniLoc.Get("Feature.MitigationMonitor.Title"),
+                    string.Format(OmniLoc.Get("Transfer.ExportFileSucceeded"), path), NotificationType.Success);
+            }
+            catch (Exception exception)
+            {
+                DalamudServices.PluginLog.Warning(exception, "[MitigationMonitor] Replay export failed.");
+                OmniNotifier.Popup(OmniLoc.Get("Feature.MitigationMonitor.Title"),
+                    OmniLoc.Get("Transfer.ExportFailed"), NotificationType.Error);
+            }
+        }
 
         void IOmniRecordHistorySource<MitigationCombatHistory>.DrawFooter() => DrawImportPopup();
 
@@ -136,11 +161,23 @@ public sealed partial class MitigationMonitor
             {
                 foreach (var file in importFiles)
                 {
-                    if (ImGui.Selectable($"{Path.GetFileName(file)}##{file}") && replayStore.Import(file) is { } imported)
+                    if (ImGui.Selectable($"{Path.GetFileName(file)}##{file}"))
                     {
-                        ActiveHistoryKey = combatLog.AddImported(imported);
-                        historyVersion   = -1;
-                        ImGui.CloseCurrentPopup();
+                        try
+                        {
+                            var imported = replayStore.Import(file);
+                            ActiveHistoryKey = combatLog.AddImported(imported);
+                            historyVersion   = -1;
+                            ImGui.CloseCurrentPopup();
+                            OmniNotifier.Popup(OmniLoc.Get("Feature.MitigationMonitor.Title"),
+                                string.Format(OmniLoc.Get("Transfer.ImportFileSucceeded"), file), NotificationType.Success);
+                        }
+                        catch (Exception exception)
+                        {
+                            DalamudServices.PluginLog.Warning(exception, "[MitigationMonitor] Replay import failed.");
+                            OmniNotifier.Popup(OmniLoc.Get("Feature.MitigationMonitor.Title"),
+                                OmniLoc.Get("Transfer.ImportFailed"), NotificationType.Error);
+                        }
                     }
 
                     if (ImGui.IsItemHovered())

@@ -78,7 +78,7 @@ public sealed partial class DalamudDirectoryCleanup : OmniModuleBase
             if (OmniControls.SmallButton(Text("Preview"), false))
                 BeginScan();
             OmniControls.SameLineOrWrap(OmniControls.CompactButtonSize(Text("Delete")).X);
-            using (ImRaii.Disabled(preview is not null && GetSelection(preview).Count == 0))
+            using (ImRaii.Disabled(preview is not { Errors.Count: 0 } || GetSelection(preview).Count == 0))
                 if (OmniControls.SmallButton(Text("Delete"), false))
                     BeginCleanup();
         }
@@ -208,33 +208,14 @@ public sealed partial class DalamudDirectoryCleanup : OmniModuleBase
 
     private void BeginCleanup()
     {
-        if (CreateOperation() is not { } operation)
+        if (preview is not { Errors.Count: 0 } currentPreview || CreateOperation() is not { } operation)
             return;
 
-        var snapshot = preview is { } currentPreview
-            ? currentPreview with
-            {
-                ProtectedPluginNames = operation.ProtectedPluginNames
-            }
-            : null;
-        var selected = snapshot?.Entries.Where(static entry => entry.Selected).ToArray();
+        var snapshot = currentPreview with { ProtectedPluginNames = operation.ProtectedPluginNames };
+        var selected = snapshot.Entries.Where(static entry => entry.Selected).ToArray();
         status      = Text("Deleting");
         preview     = null;
-        cleanupTask = Task.Run(() =>
-        {
-            var current = snapshot ?? Scan(operation.Root, DateTime.UtcNow, operation.Token,
-                operation.ProtectedPluginNames);
-            var entries = selected ?? current.Entries.ToArray();
-            if (current.Errors.Count == 0)
-                return DeleteSelected(current, entries, operation.Token);
-
-            var result = new CleanupResult
-            {
-                Skipped = entries.Length
-            };
-            result.Errors.AddRange(current.Errors);
-            return result;
-        }, operation.Token);
+        cleanupTask = Task.Run(() => DeleteSelected(snapshot, selected, operation.Token), operation.Token);
         Activation.Track(cleanupTask);
     }
 

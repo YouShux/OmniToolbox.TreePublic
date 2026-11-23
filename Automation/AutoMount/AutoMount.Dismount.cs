@@ -22,6 +22,8 @@ public sealed unsafe partial class AutoMount
     {
         if (IsAutomaticActionSuppressed?.Invoke() == true)
             return false;
+        if (pendingInteraction is not null || replayingInteraction)
+            return false;
 
         var services = DService.Instance();
         if (services.Condition.IsOnMount)
@@ -94,19 +96,20 @@ public sealed unsafe partial class AutoMount
         ref uint                        comboRouteID
     )
     {
-        if (isPrevented || Activation.IsStopping || issuingAutomaticAction)
+        if (isPrevented || Activation.IsStopping || issuingAutomaticAction ||
+            observingInteraction || replayingInteraction)
             return;
 
         mountTasks?.Abort();
         if (IsAutomaticActionSuppressed?.Invoke() == true)
         {
-            dismountTasks?.Abort();
+            CancelDismount();
             return;
         }
 
         if (!DService.Instance().Condition.IsOnMount)
         {
-            dismountTasks?.Abort();
+            CancelDismount();
             return;
         }
         var replayTargetID = targetID;
@@ -123,7 +126,7 @@ public sealed unsafe partial class AutoMount
         var replayExtraParam = extraParam;
         var replayQueueState = queueState;
         var replayComboRouteID = comboRouteID;
-        dismountTasks.Abort();
+        CancelDismount();
         MountCommand.Dismount();
         isPrevented = true;
         dismountTasks.Enqueue(() =>

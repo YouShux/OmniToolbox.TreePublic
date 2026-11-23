@@ -57,10 +57,10 @@ public sealed partial class ArmoireRecord
 
             listNode = new()
             {
-                ShowNoResultsPlaceholder = false,
+                ShowPlaceholderString = false,
                 AutoResetScroll = false,
                 ItemSpacing = 2f,
-                OptionsList = items
+                Options = items
             };
             listNode.AttachNode(this);
 
@@ -138,7 +138,7 @@ public sealed partial class ArmoireRecord
 
             if (listNode is not null)
             {
-                listNode.OptionsList = items;
+                listNode.Options = items;
             }
 
             if (emptyNode is not null)

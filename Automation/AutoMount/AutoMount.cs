@@ -49,7 +49,9 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
             ["Whitelist"] = "Feature.AutoMount.Whitelist",
             ["WorkMode.Help"] = "Feature.AutoMount.WorkMode.Help",
             ["AutoDismount"] = "Feature.AutoMount.AutoDismount",
-            ["AutoDismount.Help"] = "Feature.AutoMount.AutoDismount.Help"
+            ["AutoDismount.Help"] = "Feature.AutoMount.AutoDismount.Help",
+            ["DismountOnInteraction"] = "Feature.AutoMount.DismountOnInteraction",
+            ["DismountOnInteraction.Help"] = "Feature.AutoMount.DismountOnInteraction.Help"
         });
 
     private readonly Settings config;
@@ -88,12 +90,15 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
         services.Condition.ConditionChange += OnConditionChanged;
         if (!UseActionManager.Instance().RegPreUseAction(OnPreUseAction))
             throw new InvalidOperationException("Automatic mount action registration failed.");
+        InitializeInteractionHooks(activation);
     }
 
     protected override void OnStop()
     {
         mountTasks = null;
         dismountTasks = null;
+        pendingInteraction = null;
+        interactionLandingController = null;
     }
 
     public override bool HasSettings => true;
@@ -103,7 +108,7 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
         if (config.SelectedMount == 0 && config.SelectedMounts.Count == 0 && config.Delay == 1000 &&
             config.MountWhenZoneChange && config.MountWhenCraftEnd &&
             config.MountWhenGatherEnd && config.MountWhenCombatEnd && config.JumpAfterMount &&
-            config.AutoDismount && !config.UseWhitelist && config.BlacklistZones.Count == 0 &&
+            config.AutoDismount && config.DismountOnInteraction && !config.UseWhitelist && config.BlacklistZones.Count == 0 &&
             config.WhitelistZones.Count == 0)
             return false;
 
@@ -116,11 +121,13 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
         config.MountWhenCombatEnd = true;
         config.JumpAfterMount = true;
         config.AutoDismount = true;
+        config.DismountOnInteraction = true;
         config.UseWhitelist = false;
         config.BlacklistZones.Clear();
         config.WhitelistZones.Clear();
         mountTasks?.Abort();
-        dismountTasks?.Abort();
+        CancelDismount();
+        SetInteractionHooksEnabled(true);
         return true;
     }
 
@@ -128,25 +135,34 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
     {
         var busy = mountTasks is { IsBusy: true } || dismountTasks is { IsBusy: true };
         mountTasks?.Abort();
-        dismountTasks?.Abort();
+        CancelDismount();
         return busy;
     }
 
     private void OnTerritoryChanged(uint territoryID)
     {
         mountTasks?.Abort();
-        dismountTasks?.Abort();
+        CancelDismount();
         QueueMount(MountTrigger.ZoneChange, territoryID);
     }
 
     private void OnLogout(int type, int code)
     {
         mountTasks?.Abort();
-        dismountTasks?.Abort();
+        CancelDismount();
     }
 
     private void OnConditionChanged(ConditionFlag flag, bool value)
     {
+        if (flag == ConditionFlag.InFlight && !value && interactionLandingController is { } landingController)
+            landingController.Enabled = false;
+
+        if (flag == ConditionFlag.Mounted)
+        {
+            SetInteractionHooksEnabled(value);
+            return;
+        }
+
         if (value && flag is ConditionFlag.InCombat or ConditionFlag.Crafting or ConditionFlag.Gathering)
         {
             mountTasks?.Abort();
@@ -165,7 +181,8 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
 
     private void QueueMount(MountTrigger trigger, uint? territoryID = null)
     {
-        if (mountTasks is null || trigger != MountTrigger.ZoneChange && dismountTasks is { IsBusy: true })
+        if (mountTasks is null || pendingInteraction is not null || replayingInteraction ||
+            trigger != MountTrigger.ZoneChange && dismountTasks is { IsBusy: true })
             return;
 
         var request = new MountRequest(DalamudServices.PlayerState.ContentId,
@@ -251,6 +268,9 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
 
     private bool TryUseMount(bool useRoulette = false)
     {
+        if (pendingInteraction is not null || replayingInteraction)
+            return false;
+
         var condition = DService.Instance().Condition;
         if (condition.IsOccupiedInEvent || condition.IsCasting || condition[ConditionFlag.Jumping] ||
             condition[ConditionFlag.Mounting] || condition[ConditionFlag.Mounting71] ||
@@ -369,6 +389,7 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
         public bool          MountWhenCombatEnd = true;
         public bool          JumpAfterMount = true;
         public bool          AutoDismount = true;
+        public bool          DismountOnInteraction = true;
         public bool          UseWhitelist;
         public HashSet<uint> BlacklistZones = [];
         public HashSet<uint> WhitelistZones = [];

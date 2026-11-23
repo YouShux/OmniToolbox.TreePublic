@@ -114,8 +114,8 @@ public sealed partial class BetterGlamourManagement
                 swapDyes.AttachNode(this);
                 highlights = new()
                 {
-                    DisableAutoResize = true,
-                    OnClick = enabled =>
+                    TruncateText = true,
+                    OnChecked = enabled =>
                     {
                         if (!settingData)
                             row?.SetHighlights?.Invoke(enabled);

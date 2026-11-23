@@ -59,6 +59,20 @@ public sealed unsafe partial class AutoMount
             OmniControls.HelpIcon(OmniLoc.Get(this, "AutoDismount.Help"), referenceText: dismountLabel);
         }
 
+        var interactionLabel = OmniLoc.Get(this, "DismountOnInteraction");
+        OmniControls.SameLineOrWrap(
+            OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(interactionLabel), helpSize], helpSpacing).X, spacing);
+        using (ImRaii.Group())
+        {
+            if (OmniControls.Checkbox(interactionLabel, ref config.DismountOnInteraction))
+            {
+                changed = true;
+                SetInteractionHooksEnabled(true);
+            }
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(OmniLoc.Get(this, "DismountOnInteraction.Help"), referenceText: interactionLabel);
+        }
+
         ImGui.Spacing();
         ImGui.Separator();
         ImGui.Spacing();

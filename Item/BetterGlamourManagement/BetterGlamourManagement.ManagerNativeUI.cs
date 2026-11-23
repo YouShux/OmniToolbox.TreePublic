@@ -136,10 +136,10 @@ public sealed partial class BetterGlamourManagement
             presetListNode = new()
             {
                 ItemSpacing = 2f,
-                ShowNoResultsPlaceholder = false,
+                ShowPlaceholderString = false,
                 AutoResetScroll = false,
-                OptionsList = presets,
-                OnItemSelected = SelectPreset
+                Options = presets,
+                OnOptionSelected = SelectPreset
             };
             presetListNode.AttachNode(this);
 
@@ -167,7 +167,7 @@ public sealed partial class BetterGlamourManagement
                     }
                 },
                 OnInputComplete = _ => SaveName(),
-                OnFocusLost = SaveName
+                OnUnfocused = SaveName
             };
             nameInputNode.AttachNode(this);
             if (WindowNode is WindowNode windowNode)
@@ -192,9 +192,9 @@ public sealed partial class BetterGlamourManagement
             itemListNode = new()
             {
                 ItemSpacing = 0f,
-                ShowNoResultsPlaceholder = false,
+                ShowPlaceholderString = false,
                 AutoResetScroll = false,
-                OptionsList = editorRows
+                Options = editorRows
             };
             itemListNode.AttachNode(this);
 
@@ -309,7 +309,7 @@ public sealed partial class BetterGlamourManagement
                 {
                     BuildEditorRows();
                     if (itemListNode is not null)
-                        itemListNode.OptionsList = editorRows;
+                        itemListNode.Options = editorRows;
                 }
             }
         }
@@ -557,7 +557,7 @@ public sealed partial class BetterGlamourManagement
             }
 
             Subtitle                   = FormatPresetCount(presets.Count);
-            presetListNode.OptionsList = presets;
+            presetListNode.Options     = presets;
             ApplySelection();
         }
 
@@ -577,7 +577,7 @@ public sealed partial class BetterGlamourManagement
                 editorRows.Clear();
                 if (itemListNode is not null)
                 {
-                    itemListNode.OptionsList = editorRows;
+                    itemListNode.Options = editorRows;
                 }
 
                 return;
@@ -586,7 +586,7 @@ public sealed partial class BetterGlamourManagement
             nameInputNode!.String = selectedPreset!.Name;
             RefreshGearsets();
             BuildEditorRows();
-            itemListNode!.OptionsList = editorRows;
+            itemListNode!.Options = editorRows;
         }
 
         internal void UpdateTryOnButton()

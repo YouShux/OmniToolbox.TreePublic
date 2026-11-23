@@ -53,10 +53,10 @@ public sealed unsafe partial class DutyLootPreview
                 ItemSpacing = 2f,
                 Position = ContentStartPosition,
                 Size = ContentSize,
-                ShowNoResultsPlaceholder = false,
+                ShowPlaceholderString = false,
                 AutoResetScroll = false,
-                OptionsList = [],
-                OnItemSelected = item =>
+                Options = [],
+                OnOptionSelected = item =>
                 {
                     if (item is not null)
                     {
@@ -108,8 +108,8 @@ public sealed unsafe partial class DutyLootPreview
             }
 
             // 当前组件通过空列表归零滚动，再替换结果，避免保留上一个副本的滚动位置。
-            list.OptionsList = [];
-            list.OptionsList = items;
+            list.Options = [];
+            list.Options = items;
             list.Update();
             var hasItems = items.Count != 0;
             list.IsVisible = hasItems;

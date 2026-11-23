@@ -66,7 +66,7 @@ public sealed partial class AutoIshgardRestoration
             return;
         }
 
-        if (!vnavmeshIPC.GetIsNavReady())
+        if (!vnavmeshIPC.IsNavReady)
         {
             status = OmniLoc.Get(this, "Feature.AutoIshgardRestoration.WaitingForNavigationReady");
             if (PhaseTimedOut(TimeSpan.FromSeconds(90)))
@@ -109,7 +109,7 @@ public sealed partial class AutoIshgardRestoration
             return;
         }
 
-        if (!vnavmeshIPC.GetIsPathfindRunning() && DateTime.UtcNow >= nextActionAt)
+        if (!vnavmeshIPC.IsPathfindRunning && DateTime.UtcNow >= nextActionAt)
         {
             vnavmeshIPC.PathfindAndMoveTo(initialDestination, false);
             vnavPathStartedByModule = true;

@@ -139,7 +139,7 @@ public sealed partial class PartyFinderHousingTravel
         int targetHomeWorldID = args.TargetCharacter != null
             ? args.TargetCharacter->HomeWorld
             : args.TargetHomeWorldID;
-        if (args.AddonName != "LookingForGroup" || targetContentID == 0)
+        if (args.Addon is null || args.Addon->NameString != "LookingForGroup" || targetContentID == 0)
             return null;
         if (!featureGate.CanUsePrivateFeature(out _))
             return null;

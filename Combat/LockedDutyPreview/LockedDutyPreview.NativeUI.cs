@@ -78,10 +78,10 @@ public sealed partial class LockedDutyPreview
                 ItemSpacing = ITEM_SPACING,
                 Position = new(ContentStartPosition.X + 2f, ContentStartPosition.Y + 30f),
                 Size = new(ContentSize.X - 4f, ContentSize.Y - 72f),
-                ShowNoResultsPlaceholder = false,
+                ShowPlaceholderString = false,
                 AutoResetScroll = false,
-                OptionsList = rows,
-                OnItemSelected = item => onCopyName(item.Name)
+                Options = rows,
+                OnOptionSelected = item => onCopyName(item.Name)
             };
             listNode.AttachNode(this);
 
@@ -154,7 +154,7 @@ public sealed partial class LockedDutyPreview
             ApplyData();
         }
 
-        private void ApplyData()
+        private unsafe void ApplyData()
         {
             if (summaryNode is not null)
             {
@@ -163,22 +163,22 @@ public sealed partial class LockedDutyPreview
 
             if (listNode is not null)
             {
-                listNode.OptionsList = rows;
+                listNode.Options = rows;
             }
 
             if (lockedTabButton is not null)
             {
-                lockedTabButton.IsChecked = currentView == LockedDutyPreviewView.Locked;
+                lockedTabButton.Component->SetChecked(currentView == LockedDutyPreviewView.Locked);
             }
 
             if (incompleteTabButton is not null)
             {
-                incompleteTabButton.IsChecked = currentView == LockedDutyPreviewView.Incomplete;
+                incompleteTabButton.Component->SetChecked(currentView == LockedDutyPreviewView.Incomplete);
             }
 
             if (excludedTabButton is not null)
             {
-                excludedTabButton.IsChecked = currentView == LockedDutyPreviewView.Excluded;
+                excludedTabButton.Component->SetChecked(currentView == LockedDutyPreviewView.Excluded);
             }
         }
 

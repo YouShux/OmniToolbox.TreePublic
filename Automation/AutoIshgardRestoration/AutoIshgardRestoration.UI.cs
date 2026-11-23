@@ -46,6 +46,7 @@ public sealed partial class AutoIshgardRestoration
             ImGui.SetNextWindowFocus();
             windowFocusRequested = false;
         }
+        using var appearance = OmniWindowAppearance.BeginScope();
         if (!OmniWindowChrome.Begin("###AutoIshgardRestorationWindow", flags, windowCollapsed, panelSize.IsCompact))
         {
             ImGui.End();

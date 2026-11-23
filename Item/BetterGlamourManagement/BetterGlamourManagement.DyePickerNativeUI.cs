@@ -393,8 +393,6 @@ public sealed partial class BetterGlamourManagement
             ContextMenuManager.Instance().Open(new()
             {
                 Addon = InternalAddon,
-                AddonName = InternalName,
-                OwnerAddonID = InternalAddon->Id,
                 TargetItemID = dyeItemID
             }, [new ContextMenuEntryInfo(nameof(BetterGlamourManagement), _ => entries, omitPrefix: true)]);
         }

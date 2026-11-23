@@ -20,61 +20,32 @@ public sealed partial class MitigationMonitor
             Converters = { new JsonStringEnumConverter() }
         };
 
-        public void Export(MitigationCombatHistory history)
+        public string Export(MitigationCombatHistory history)
         {
-            try
-            {
-                if (history.Records.Length == 0)
-                {
-                    return;
-                }
-
-                Directory.CreateDirectory(ExportDirectory);
-                var path = EnsureUniquePath(Path.Combine(ExportDirectory, BuildFileName(history)));
-                File.WriteAllText(path, JsonSerializer.Serialize(ToDTO(history), JSONOptions), Encoding.UTF8);
-            }
-            catch
-            {
-                return;
-            }
+            if (history.Records.Length == 0)
+                throw new InvalidDataException("The replay has no records to export.");
+            Directory.CreateDirectory(ExportDirectory);
+            var path = EnsureUniquePath(Path.Combine(ExportDirectory, BuildFileName(history)));
+            File.WriteAllText(path, JsonSerializer.Serialize(ToDTO(history), JSONOptions), Encoding.UTF8);
+            return path;
         }
 
-        public MitigationCombatHistory? Import(string path)
+        public MitigationCombatHistory Import(string path)
         {
-            try
-            {
-                var dto = JsonSerializer.Deserialize<ReplayDto>(File.ReadAllText(path, Encoding.UTF8), JSONOptions);
-                if (TryCreateHistory(dto, out var history, out _))
-                {
-                    return history;
-                }
-            }
-            catch
-            {
-                return null;
-            }
-
-            return null;
+            var dto = JsonSerializer.Deserialize<ReplayDto>(File.ReadAllText(path, Encoding.UTF8), JSONOptions);
+            if (TryCreateHistory(dto, out var history, out var error))
+                return history;
+            throw new InvalidDataException(error);
         }
 
         public string[] GetImportableFiles()
         {
-            try
-            {
-                if (!Directory.Exists(ExportDirectory))
-                {
-                    return [];
-                }
-
-                var files = Directory.GetFiles(ExportDirectory, $"*{EXPORT_EXTENSION}");
-                Array.Sort(files, static (left, right) =>
-                    File.GetLastWriteTimeUtc(right).CompareTo(File.GetLastWriteTimeUtc(left)));
-                return files;
-            }
-            catch
-            {
+            if (!Directory.Exists(ExportDirectory))
                 return [];
-            }
+            var files = Directory.GetFiles(ExportDirectory, $"*{EXPORT_EXTENSION}");
+            Array.Sort(files, static (left, right) =>
+                File.GetLastWriteTimeUtc(right).CompareTo(File.GetLastWriteTimeUtc(left)));
+            return files;
         }
 
         public string ExportDirectory =>

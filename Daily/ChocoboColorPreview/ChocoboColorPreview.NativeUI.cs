@@ -133,9 +133,9 @@ public sealed partial class ChocoboColorPreview
             fruitRequirementsListNode = new()
             {
                 ItemSpacing = 0f,
-                ShowNoResultsPlaceholder = false,
+                ShowPlaceholderString = false,
                 AutoResetScroll = false,
-                OptionsList = fruitRequirements
+                Options = fruitRequirements
             };
             fruitRequirementsListNode.AttachNode(this);
 
@@ -156,9 +156,9 @@ public sealed partial class ChocoboColorPreview
             feedOrderListNode = new()
             {
                 ItemSpacing = 0f,
-                ShowNoResultsPlaceholder = false,
+                ShowPlaceholderString = false,
                 AutoResetScroll = false,
-                OptionsList = feedOrder
+                Options = feedOrder
             };
             feedOrderListNode.AttachNode(this);
 
@@ -230,7 +230,7 @@ public sealed partial class ChocoboColorPreview
 
             if (fruitRequirementsListNode is not null)
             {
-                fruitRequirementsListNode.OptionsList = fruitRequirements;
+                fruitRequirementsListNode.Options     = fruitRequirements;
                 fruitRequirementsListNode.IsVisible   = fruitRequirements.Count > 0;
             }
 
@@ -241,7 +241,7 @@ public sealed partial class ChocoboColorPreview
 
             if (feedOrderListNode is not null)
             {
-                feedOrderListNode.OptionsList = feedOrder;
+                feedOrderListNode.Options     = feedOrder;
                 feedOrderListNode.IsVisible   = feedOrder.Count > 0;
             }
         }

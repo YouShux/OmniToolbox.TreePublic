@@ -122,7 +122,7 @@ public sealed partial class DesynthesisEnhancement
                 String = text,
                 IsChecked = isChecked
             };
-            checkbox.OnClick = value =>
+            checkbox.OnChecked = value =>
             {
                 onChanged(value);
                 saveConfig();

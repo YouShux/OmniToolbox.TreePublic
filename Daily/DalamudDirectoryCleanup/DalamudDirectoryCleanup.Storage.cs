@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Microsoft.VisualBasic.FileIO;
 
 namespace OmniToolbox.TreePublic;
 
@@ -20,6 +22,12 @@ public sealed partial class DalamudDirectoryCleanup
         var result = new ScanResult(Path.GetFullPath(root), [], [], protectedPluginNames);
         var rootFiles = GetFiles(result, string.Empty, token);
         AddExpired(result, rootFiles.Where(file => IsRootLog(file.Name)), Category.Logs, LOG_RETENTION_DAYS, nowUTC);
+        AddCrashReports(result, rootFiles, nowUTC);
+        AddExpired(result, GetFiles(result, "dalamud-mcp", token).Where(file => IsInactiveMCPTrace(file.Name)),
+            Category.Logs, LOG_RETENTION_DAYS, nowUTC);
+        if (HasLauncherConfigRecovery(rootFiles))
+            AddExpired(result, rootFiles.Where(file => Matches(file.Name, @"^launcherConfigV3\.json\.broken-\d{17}$")),
+                Category.Backups, BACKUP_RETENTION_DAYS, nowUTC);
         foreach (var group in rootFiles.Where(file => IsConfigBackup(file.Name)).GroupBy(
                      file => file.Name[..file.Name.IndexOf(".bak-", StringComparison.OrdinalIgnoreCase)],
                      StringComparer.OrdinalIgnoreCase))
@@ -36,6 +44,21 @@ public sealed partial class DalamudDirectoryCleanup
 
         result.Entries.Sort(static (left, right) => StringComparer.OrdinalIgnoreCase.Compare(left.Path, right.Path));
         return result;
+    }
+
+    private static void AddCrashReports(ScanResult result, IReadOnlyList<FileInfo> rootFiles, DateTime nowUTC)
+    {
+        var reports = rootFiles.Where(file => Matches(file.Name, @"^dalamud_appcrash_.+\.(?:log|dmp)$"))
+            .GroupBy(file => Path.GetFileNameWithoutExtension(file.Name), StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(group => group.Max(file => file.LastWriteTimeUtc))
+            .ThenByDescending(group => group.Key, StringComparer.OrdinalIgnoreCase);
+        var retention = LOG_RETENTION_DAYS;
+        foreach (var report in reports)
+        {
+            if (report.Max(file => file.LastWriteTimeUtc) < nowUTC.AddDays(-retention))
+                AddExpired(result, report, Category.Logs, retention, nowUTC);
+            retention = OLD_CRASH_RETENTION_DAYS;
+        }
     }
 
     private static void AddOrphanedPluginConfigs
@@ -186,9 +209,31 @@ public sealed partial class DalamudDirectoryCleanup
         name.Equals("aria2.log", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("patcher.log", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("output.log", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("integrityreport.txt", StringComparison.OrdinalIgnoreCase) ||
         Matches(name, @"^vcdiff-shim\d{8}\.log$") ||
-        Matches(name, @"^(?:dalamud(?:\.boot|\.injector|\.crashhandler)?|output|patcher|argReader|aria2)(?:\.old\.log|\.log\.\d+)$") ||
-        Matches(name, @"^dalamud_appcrash_.+\.(?:log|dmp)$");
+        Matches(name, @"^dalamud(?:\.boot|\.injector|\.crashhandler)?\.log$") ||
+        Matches(name, @"^(?:dalamud(?:\.boot|\.injector|\.crashhandler)?|output|patcher|argReader|aria2)(?:\.old\.log|\.log\.\d+)$");
+
+    private static bool IsInactiveMCPTrace(string name)
+    {
+        if (!Matches(name, @"^trace-[1-9][0-9]{0,9}\.jsonl(?:\.1)?$") ||
+            !int.TryParse(name.AsSpan(6, name.IndexOf('.') - 6), NumberStyles.None, CultureInfo.InvariantCulture, out var pid))
+            return false;
+
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return false;
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
+    }
+
+    private static bool HasLauncherConfigRecovery(IReadOnlyList<FileInfo> rootFiles) =>
+        rootFiles.Any(file => file.Name.Equals("launcherConfigV3.json", StringComparison.OrdinalIgnoreCase) && file.Length > 0) &&
+        rootFiles.Any(file => file.Name.Equals("launcherConfigV3.json.bak", StringComparison.OrdinalIgnoreCase) && file.Length > 0);
 
     private static bool IsConfigBackup(string name) =>
         Matches(name, @"^(?:dalamudConfig|launcherConfigV3)\.json\.bak-\d{8}[-_]?\d{6,9}$");
@@ -265,7 +310,8 @@ public sealed partial class DalamudDirectoryCleanup
                 using (file.Open(FileMode.Open, FileAccess.Read, FileShare.None))
                 {
                 }
-                File.Delete(entry.Path);
+                FileSystem.DeleteFile(entry.Path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin,
+                    UICancelOption.ThrowException);
                 result.Deleted++;
                 result.Bytes += entry.Length;
             }
@@ -301,6 +347,8 @@ public sealed partial class DalamudDirectoryCleanup
     #region 常量
 
     private const int LOG_RETENTION_DAYS = 30;
+
+    private const int OLD_CRASH_RETENTION_DAYS = 7;
 
     private const int BACKUP_RETENTION_DAYS = 90;
 

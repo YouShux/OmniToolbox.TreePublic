@@ -85,11 +85,19 @@ public sealed unsafe partial class BetterGlamourManagement
 
     private void CopyPreset(BetterGlamourPreset preset)
     {
-        ImGui.SetClipboardText(GlamourClipboard.Export(preset));
-        OmniNotifier.Popup(
-            Title,
-            OmniLoc.Get(this, "Feature.BetterGlamourManagement.Copied"),
-            NotificationType.Success);
+        try
+        {
+            ImGui.SetClipboardText(GlamourClipboard.Export(preset));
+            OmniNotifier.Popup(
+                Title,
+                OmniLoc.Get(this, "Feature.BetterGlamourManagement.Copied"),
+                NotificationType.Success);
+        }
+        catch (Exception exception)
+        {
+            DalamudServices.PluginLog.Warning(exception, "[BetterGlamourManagement] Preset export failed.");
+            OmniNotifier.Popup(Title, OmniLoc.Get("Transfer.ExportFailed"), NotificationType.Error);
+        }
     }
 
     private void CreatePreset()
