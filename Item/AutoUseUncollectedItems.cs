@@ -10,6 +10,7 @@ using Newtonsoft.Json;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Info.Game.Data;
+using OmenTools.Info.Lumina;
 using OmenTools.Interop.Game.ExecuteCommand.Implementations;
 using OmenTools.Interop.Game.Lumina;
 using OmenTools.OmenService;
@@ -20,6 +21,8 @@ using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.Config;
 using OmniToolbox.Items;
+using OmniToolbox.UI.Theme;
+using OmniToolbox.UI.Widgets;
 using TreeTools.Threading;
 
 namespace OmniToolbox.TreePublic;
@@ -105,6 +108,8 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
 
     public override bool DrawSettings()
     {
+        DrawCharacters();
+
         using var table = ImRaii.Table("AutoUseUncollectedItemsCategories", 4, ImGuiTableFlags.SizingStretchSame);
         if (!table)
             return false;
@@ -158,6 +163,123 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
         return false;
     }
 
+    private void DrawCharacters()
+    {
+        using var cellPadding = ImRaii.PushStyle(
+            ImGuiStyleVar.CellPadding,
+            new Vector2(ImGui.GetStyle().CellPadding.X, OmniTheme.Scale(2f)));
+        var rowHeight = MathF.Max(OmniTheme.CheckboxSize(),
+            MathF.Max(OmniTheme.SmallButtonSize().Y, ImGui.GetFrameHeight()));
+        var nameLabel = OmniLoc.Get("Feature.AutoLogin.Column.CharacterName");
+        var worldLabel = OmniLoc.Get("Feature.AutoLogin.Column.World");
+        var actionLabel = OmniLoc.Get("Common.Actions");
+        var addLabel = OmniLoc.Get("Common.Add");
+        var deleteLabel = OmniLoc.Get("Common.Delete");
+        var addSize = OmniControls.CompactButtonSize(addLabel);
+        var deleteSize = OmniControls.CompactButtonSize(deleteLabel);
+        var actionWidth = MathF.Max(OmniTextMeasurements.Measure(actionLabel).X, MathF.Max(addSize.X, deleteSize.X));
+        var nameWidth = ImGui.GetFontSize() * 6f;
+        var worldWidth = ImGui.GetFontSize() * 6f;
+        foreach (var character in config.Characters)
+        {
+            nameWidth = MathF.Max(nameWidth, OmniTextMeasurements.Measure(character.CharacterName).X);
+            worldWidth = MathF.Max(worldWidth,
+                OmniTextMeasurements.Measure(LuminaWrapper.GetWorldName(character.WorldID)).X + ImGui.GetTextLineHeight());
+        }
+
+        var scroll = config.Characters.Count > 5;
+        var tableHeight = scroll
+            ? (rowHeight + ImGui.GetStyle().CellPadding.Y * 2f) * 6f + ImGui.GetStyle().ChildBorderSize * 2f
+            : 0f;
+        using var table = OmniControls.DataTable(
+            "##AutoUseUncollectedItemsCharacters",
+            ["##enabled", nameLabel, worldLabel, actionLabel],
+            [OmniControls.MeasureCheckbox(string.Empty).X, nameWidth, worldWidth, actionWidth],
+            [OmniControls.MeasureCheckbox(string.Empty).X, nameWidth, worldWidth, actionWidth], out var detailLayout,
+            ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.NoSavedSettings |
+            ImGuiTableFlags.SizingStretchProp | (scroll ? ImGuiTableFlags.ScrollY : ImGuiTableFlags.None),
+            2, new Vector2(ImGui.GetContentRegionAvail().X, tableHeight), stretchColumn: 1);
+        if (!table)
+            return;
+
+        ImGui.TableSetupScrollFreeze(0, 1);
+        OmniControls.BeginTableHeaderRow(rowHeight);
+        ImGui.TableNextColumn();
+        ImGui.TableSetBgColor(ImGuiTableBgTarget.CellBg, ImGui.GetColorU32(ImGuiCol.TableHeaderBg));
+        var allEnabled = config.Characters.Count > 0 && config.Characters.All(static character => character.Enabled);
+        using (ImRaii.Disabled(config.Characters.Count == 0))
+        {
+            OmniControls.CenterTableItem(new Vector2(OmniTheme.CheckboxSize()), rowHeight);
+            if (OmniControls.Checkbox("##allCharactersEnabled", ref allEnabled))
+            {
+                foreach (var character in config.Characters)
+                    character.Enabled = allEnabled;
+                SaveHostConfig?.Invoke();
+            }
+        }
+
+        if (!detailLayout)
+        {
+            OmniControls.TableHeader(nameLabel, rowHeight);
+            OmniControls.TableHeader(worldLabel, rowHeight);
+            OmniControls.TableHeader(actionLabel, rowHeight);
+        }
+
+        var removeIndex = -1;
+        for (var index = 0; index < config.Characters.Count; index++)
+        {
+            var character = config.Characters[index];
+            using var characterID = ImRaii.PushId(index);
+            ImGui.TableNextRow(ImGuiTableRowFlags.None, rowHeight);
+            ImGui.TableNextColumn();
+            OmniControls.CenterTableItem(new Vector2(OmniTheme.CheckboxSize()), rowHeight);
+            if (OmniControls.Checkbox("##enabled", ref character.Enabled))
+                SaveHostConfig?.Invoke();
+
+            OmniControls.NextTableField(nameLabel, detailLayout);
+            if (detailLayout)
+                OmniControls.TableTextWrappedCentered(character.CharacterName);
+            else
+                OmniControls.TableTextCentered(character.CharacterName, rowHeight);
+
+            OmniControls.NextTableField(worldLabel, detailLayout);
+            OmniControls.TableWorldNameCentered(LuminaWrapper.GetWorldName(character.WorldID), rowHeight);
+
+            OmniControls.NextTableField(actionLabel, detailLayout);
+            OmniControls.CenterTableItem(deleteSize, rowHeight);
+            if (OmniControls.SmallButton($"{deleteLabel}##delete", false, deleteSize))
+                removeIndex = index;
+        }
+
+        if (removeIndex >= 0)
+        {
+            config.Characters.RemoveAt(removeIndex);
+            SaveHostConfig?.Invoke();
+        }
+
+        var service = DService.Instance();
+        var player = service.ObjectTable.LocalPlayer;
+        var contentID = service.PlayerState.ContentId;
+        ImGui.TableNextRow(ImGuiTableRowFlags.None, rowHeight);
+        ImGui.TableSetColumnIndex(detailLayout ? 0 : 3);
+        using (ImRaii.Disabled(!service.ClientState.IsLoggedIn || !service.PlayerState.IsLoaded ||
+                             player is null || contentID == 0 ||
+                             config.Characters.Any(character => character.ContentID == contentID)))
+        {
+            OmniControls.CenterTableItem(addSize, rowHeight);
+            if (OmniControls.SmallButton($"{addLabel}##add", false, addSize) && player is not null)
+            {
+                config.Characters.Add(new()
+                {
+                    ContentID = contentID,
+                    CharacterName = player.Name.ToString(),
+                    WorldID = service.PlayerState.HomeWorld.RowId
+                });
+                SaveHostConfig?.Invoke();
+            }
+        }
+    }
+
     private void OnUpdate(IFramework framework)
     {
         if (Activation.IsStopping || DalamudServices.IsUnloading || taskHelper is not { IsBusy: false } helper)
@@ -166,6 +288,8 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
         var service = DService.Instance();
         var condition = service.Condition;
         if (!service.ClientState.IsLoggedIn || !DalamudServices.PlayerState.IsLoaded ||
+            service.PlayerState.ContentId == 0 ||
+            !config.Characters.Any(character => character.Enabled && character.ContentID == service.PlayerState.ContentId) ||
             service.ObjectTable.LocalPlayer is null ||
             !condition.IsIdle || condition.IsOnMount ||
             condition[ConditionFlag.Jumping] || condition[ConditionFlag.UsingFashionAccessory] ||
@@ -397,6 +521,8 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
 
     private sealed class Config
     {
+        public List<CharacterSettings> Characters = [];
+
         [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
         public HashSet<CollectionType> EnabledTypes = [.. SupportedTypes];
 
@@ -404,6 +530,14 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
         public bool UseFolkloreTomes     = true;
         public bool UseFieldNotes        = true;
         public bool UseSoulShards        = true;
+    }
+
+    private sealed class CharacterSettings
+    {
+        public ulong ContentID;
+        public string CharacterName = string.Empty;
+        public uint WorldID;
+        public bool Enabled = true;
     }
 
     private enum ItemActionKind : uint
