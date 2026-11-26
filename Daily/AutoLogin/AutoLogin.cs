@@ -67,6 +67,7 @@ public sealed unsafe partial class AutoLogin
     private AutoLoginTarget?                           manualTarget;
     private bool                                       suspendedUntilLogin;
     private bool                                       crossDataCenterTravelInProgress;
+    private long                                       nextLoginAttemptAt;
 
     protected override void OnStart(FeatureLifetime activation)
     {
@@ -92,21 +93,25 @@ public sealed unsafe partial class AutoLogin
         activation.OnStopping(() => tasks.LeaveBusyState -= OnLoginTasksIdle);
 
         suspendedUntilLogin = false;
+        nextLoginAttemptAt  = 0;
 
         Activation.OnStopping(() => tasks.TaskTimeout -= OnTaskFailed);
         tasks.TaskTimeout += OnTaskFailed;
         Activation.OnStopping(() => tasks.TaskGetException -= OnTaskFailed);
         tasks.TaskGetException += OnTaskFailed;
         DService.Instance().ClientState.Login += OnLogin;
+        DService.Instance().ClientState.Logout += OnLogout;
         addonEvents = new(DalamudServices.AddonLifecycle);
         addonEvents.Register(AddonEvent.PostSetup, "LobbyDKT", OnLobbyTravel);
-        addonEvents.Register(AddonEvent.PostSetup, "_TitleMenu", OnTitleMenu);
-        addonEvents.Register(AddonEvent.PreDraw, "_TitleMenu", OnTitleMenu);
+        addonEvents.Register(AddonEvent.PostSetup, "_TitleMenu", OnLoginLobby);
+        addonEvents.Register(AddonEvent.PreDraw, "_TitleMenu", OnLoginLobby);
+        addonEvents.Register(AddonEvent.PostSetup, "_CharaSelectListMenu", OnLoginLobby);
+        addonEvents.Register(AddonEvent.PreDraw, "_CharaSelectListMenu", OnLoginLobby);
+        addonEvents.Register(AddonEvent.PreDraw, "Dialogue", OnLoginDialogue);
         if (GameState.IsLoggedIn)
             GetCurrentAccountTargets();
-        if (AddonHelper.TryGetByName("_TitleMenu", out var titleMenu) &&
-            titleMenu->IsAddonAndNodesReady())
-            OnTitleMenu(AddonEvent.PostSetup, null);
+        OnLoginDialogue(AddonEvent.PreDraw, null);
+        OnLoginLobby(AddonEvent.PostSetup, null);
     }
 
     protected override void OnStop()
@@ -130,7 +135,7 @@ public sealed unsafe partial class AutoLogin
             return true;
         }
 
-        if (tasks is not { IsBusy: true })
+        if (tasks is not { IsBusy: true } && nextLoginAttemptAt == 0)
         {
             return false;
         }
@@ -274,8 +279,19 @@ public sealed unsafe partial class AutoLogin
 
     private void OnTaskFailed(TaskHelperTask task)
     {
-        if (!task.Name.StartsWith($"{nameof(SwitchCharacterAsync)}:", StringComparison.Ordinal))
+        if (task.Name.StartsWith($"{nameof(SwitchCharacterAsync)}:", StringComparison.Ordinal))
+            return;
+
+        if (GameState.IsLoggedIn)
             SuspendUntilNextLogin();
+        else
+            RetryLogin();
+    }
+
+    private void RetryLogin()
+    {
+        tasks.Abort();
+        nextLoginAttemptAt = Environment.TickCount64 + LOGIN_RETRY_DELAY_MS;
     }
 
     public void SuspendUntilNextLogin()
@@ -287,6 +303,7 @@ public sealed unsafe partial class AutoLogin
         }
 
         suspendedUntilLogin = true;
+        nextLoginAttemptAt  = 0;
         tasks?.Abort();
         manualTarget = null;
     }
@@ -306,6 +323,7 @@ public sealed unsafe partial class AutoLogin
         }
         crossDataCenterTravelInProgress = false;
         suspendedUntilLogin             = false;
+        nextLoginAttemptAt              = 0;
         GetCurrentAccountTargets();
     }
 
@@ -320,6 +338,7 @@ public sealed unsafe partial class AutoLogin
 
         tasks.Abort();
         suspendedUntilLogin = false;
+        nextLoginAttemptAt  = 0;
     }
 
     public AutoLoginTarget[] GetCurrentAccountTargets()
@@ -433,13 +452,39 @@ public sealed unsafe partial class AutoLogin
         AddonArgs  args
     ) => SuspendUntilNextLogin();
 
-    private void OnTitleMenu
+    private void OnLoginDialogue
     (
         AddonEvent eventType,
         AddonArgs? args
     )
     {
-        if (Activation.IsStopping || suspendedUntilLogin || crossDataCenterTravelInProgress)
+        if (Activation.IsStopping || suspendedUntilLogin || crossDataCenterTravelInProgress ||
+            characterSwitch is not null || GameState.IsLoggedIn ||
+            Environment.TickCount64 < nextLoginAttemptAt ||
+            (manualTarget is null && !config.Targets.Any(candidate => candidate.Enabled)) ||
+            IsLobbyTravelReady())
+            return;
+
+        if (!AddonHelper.TryGetByName("Dialogue", out var dialogue) ||
+            !dialogue->IsAddonAndNodesReady())
+            return;
+
+        var confirm = dialogue->GetComponentButtonById(4);
+        if (confirm == null || !confirm->IsEnabled)
+            return;
+
+        RetryLogin();
+        confirm->Click();
+    }
+
+    private void OnLoginLobby
+    (
+        AddonEvent eventType,
+        AddonArgs? args
+    )
+    {
+        if (Activation.IsStopping || suspendedUntilLogin || crossDataCenterTravelInProgress ||
+            Environment.TickCount64 < nextLoginAttemptAt)
         {
             return;
         }
@@ -453,6 +498,16 @@ public sealed unsafe partial class AutoLogin
             return;
         }
 
+        if ((AddonHelper.TryGetByName("Dialogue", out var dialogue) && dialogue->IsAddonAndNodesReady()) ||
+            (AddonHelper.TryGetByName("TitleConnect", out var connecting) && connecting->IsAddonAndNodesReady()) ||
+            (AddonHelper.TryGetByName("SelectYesno", out var confirmation) && confirmation->IsAddonAndNodesReady()))
+            return;
+
+        if (!(AddonHelper.TryGetByName("_TitleMenu", out var titleMenu) && titleMenu->IsAddonAndNodesReady()) &&
+            !(AddonHelper.TryGetByName("_CharaSelectListMenu", out var characterSelect) && characterSelect->IsAddonAndNodesReady()))
+            return;
+
+        nextLoginAttemptAt = 0;
         EnqueueLogin(target);
     }
 
@@ -841,6 +896,8 @@ public sealed unsafe partial class AutoLogin
     private const int CHARACTER_SELECT_TIMEOUT_MS = 30_000;
 
     private const int LOBBY_TRAVEL_SETTLE_DELAY_MS = 2_500;
+
+    private const int LOGIN_RETRY_DELAY_MS = 5_000;
 
     #endregion
 

@@ -219,8 +219,8 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
     // 这些窗口刷新重建时会按自有结构遍历子节点，外来节点会让原生 RequestedUpdate 崩溃。
     private sealed class DutyLootTodoOverlayNode : OverlayNode
     {
-        private readonly IconButtonNode   todoButton;
-        private readonly TextNineGridNode todoTooltip;
+        private readonly IconButtonNode     todoButton;
+        private readonly BackgroundTextNode todoTooltip;
 
         public DutyLootTodoOverlayNode(DutyLootPreview module)
         {
@@ -236,7 +236,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
             todoTooltip = CreateTooltip(this, todoButton);
         }
 
-        public override OverlayLayer OverlayLayer => OverlayLayer.BehindUserInterface;
+        public override OverlayLayer OverlayLayer => OverlayLayer.AboveUserInterface;
 
         public override bool HideWithNativeUi => false;
 
@@ -275,6 +275,9 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                                    dutyID != 0 &&
                                    ((AtkUnitBase*)addon)->IsVisible &&
                                    nameNode != null && nameNode->GetVisibility();
+            if (!todoButton.IsVisible)
+                todoTooltip.IsVisible = false;
+
             if (nameNode != null)
             {
                 var scale = nameNode->GetScale();
@@ -288,6 +291,15 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                     nameNode->ScreenY +
                     (nameHeight - todoButton.Height * scale.Y) * 0.5f +
                     TODO_BUTTON_Y_OFFSET * scale.Y);
+                if (GameWindowClip.IsCoveredByWindow(
+                        (AtkUnitBase*)addon,
+                        todoButton.Position,
+                        todoButton.Position + todoButton.Size * todoButton.Scale))
+                {
+                    HideButtonNow();
+                    return;
+                }
+
                 PositionTooltip(todoTooltip, todoButton);
             }
         }
@@ -336,11 +348,11 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
 
     private sealed class DutyLootOverlayNode : OverlayNode
     {
-        private readonly TextButtonNode   finderButton;
-        private readonly TextButtonNode   raidFinderButton;
-        private readonly TextNineGridNode finderTooltip;
-        private readonly TextNineGridNode raidFinderTooltip;
-        private int                       buttonTheme       = -1;
+        private readonly TextButtonNode     finderButton;
+        private readonly TextButtonNode     raidFinderButton;
+        private readonly BackgroundTextNode finderTooltip;
+        private readonly BackgroundTextNode raidFinderTooltip;
+        private int                         buttonTheme = -1;
 
         public DutyLootOverlayNode(DutyLootPreview module)
         {
@@ -470,7 +482,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
             PositionTooltip(GetTooltip(button), button);
         }
 
-        private TextNineGridNode GetTooltip(NodeBase button) =>
+        private BackgroundTextNode GetTooltip(NodeBase button) =>
             button == finderButton ? finderTooltip : raidFinderTooltip;
     }
 
@@ -481,13 +493,13 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                (unitManager != null && unitManager->IsEditingHudLayout);
     }
 
-    private static TextNineGridNode CreateTooltip
+    private static BackgroundTextNode CreateTooltip
     (
         NodeBase parent,
         NodeBase button
     )
     {
-        var tooltip = new TextNineGridNode
+        var tooltip = new BackgroundTextNode
         {
             String = OmniLoc.Get("Feature.DutyLootPreview.ButtonTooltip"),
             IsVisible = false
@@ -497,7 +509,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
         tooltip.TextOutlineColor = ColorHelper.GetColor(7);
         tooltip.FontType         = FontType.Axis;
         tooltip.FontSize         = 18;
-        tooltip.Size             = tooltip.TextNode.GetTextDrawSize(false) + new Vector2(16f, 8f);
+        tooltip.Size             = tooltip.TextNode.GetTextDrawSize(false) + new Vector2(24f, 8f);
         tooltip.AttachNode(parent);
         button.AddEvent(AtkEventType.MouseOver, () => tooltip.IsVisible = button.IsVisible);
         button.AddEvent(AtkEventType.MouseOut, () => tooltip.IsVisible = false);
@@ -506,8 +518,8 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
 
     private static void PositionTooltip
     (
-        TextNineGridNode tooltip,
-        NodeBase         button
+        BackgroundTextNode tooltip,
+        NodeBase           button
     )
     {
         tooltip.Scale    = Vector2.One;
