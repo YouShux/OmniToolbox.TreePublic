@@ -217,18 +217,17 @@ public sealed unsafe partial class BetterGlamourManagement
         Activation.Add(() => portraitPreview = null);
         Activation.AddAsync(preview.DisposeAsync);
         Activation.OnStopping(preview.Disable);
-        var services = DService.Instance();
         portraitPreview.Initialize(new()
         {
             PluginInterface = DalamudServices.PluginInterface,
-            AddonLifecycle = services.AddonLifecycle,
-            TextureReadback = services.TextureReadback,
-            Framework = services.Framework,
-            ClientState = services.ClientState,
-            ObjectTable = services.ObjectTable,
-            Condition = services.Condition,
-            GameGUI = services.GameGUI,
-            DataManager = services.Data
+            AddonLifecycle = DalamudServices.AddonLifecycle,
+            TextureReadback = DalamudServices.TextureReadback,
+            Framework = DalamudServices.Framework,
+            ClientState = DalamudServices.ClientState,
+            ObjectTable = DalamudServices.ObjectTable,
+            Condition = DalamudServices.Condition,
+            GameGUI = DalamudServices.GameGUI,
+            DataManager = DalamudServices.DataManager
         }, () => config.Presets, () => itemPreviewService.TryGetOriginalHairAppearance(out var customize) ? customize : null);
         portraitPreview.Enable();
         Activation.OnStopping(DisableRemote);
@@ -278,6 +277,7 @@ public sealed unsafe partial class BetterGlamourManagement
     protected override void OnStop()
     {
         ClearTryOn();
+        HairPalettes.Clear();
         boundTryOnPreset       = null;
         selectedPresetIndex    = -1;
         lastGearsetIndex       = int.MinValue;
@@ -349,7 +349,7 @@ public sealed unsafe partial class BetterGlamourManagement
             return;
 
         RemoteTick();
-        if (!DService.Instance().ClientState.IsLoggedIn)
+        if (!DalamudServices.ClientState.IsLoggedIn)
         {
             taskHelper?.Abort();
             activeTryOnPreset = null;
@@ -362,7 +362,7 @@ public sealed unsafe partial class BetterGlamourManagement
             return;
         }
 
-        var contentID = DService.Instance().PlayerState.ContentId;
+        var contentID = DalamudServices.PlayerState.ContentId;
         if (contentID != lastCharacterContentID)
         {
             ClearTryOn();
@@ -391,7 +391,7 @@ public sealed unsafe partial class BetterGlamourManagement
             }
         }
 
-        var playerAddress = DService.Instance().ObjectTable.LocalPlayer?.Address ?? nint.Zero;
+        var playerAddress = DalamudServices.ObjectTable.LocalPlayer?.Address ?? nint.Zero;
         if (activeTryOnPreset is not null &&
             playerAddress != nint.Zero &&
             playerAddress != previewPlayerAddress)
@@ -522,7 +522,7 @@ public sealed unsafe partial class BetterGlamourManagement
             boundTryOnPreset = null;
         activeTryOnPreset = preset;
         managerNativeUI?.UpdateTryOnButton();
-        previewPlayerAddress = DService.Instance().ObjectTable.LocalPlayer?.Address ?? nint.Zero;
+        previewPlayerAddress = DalamudServices.ObjectTable.LocalPlayer?.Address ?? nint.Zero;
         pendingTryOnRestore  = true;
         TryApplyActiveTryOn();
     }
@@ -564,7 +564,7 @@ public sealed unsafe partial class BetterGlamourManagement
             taskHelper is null ||
             taskHelper.IsBusy ||
             previewPlayerAddress == nint.Zero ||
-            DService.Instance().Condition.IsBetweenAreas)
+            DalamudServices.Condition.IsBetweenAreas)
         {
             return;
         }
@@ -669,7 +669,7 @@ public sealed unsafe partial class BetterGlamourManagement
         int                 gearsetIndex
     )
     {
-        var gearsetIndices = preset.GetGearsetIndices(DService.Instance().PlayerState.ContentId).ToList();
+        var gearsetIndices = preset.GetGearsetIndices(DalamudServices.PlayerState.ContentId).ToList();
         if (gearsetIndex < 0)
             gearsetIndices.Clear();
         else if (!gearsetIndices.Remove(gearsetIndex))
@@ -683,8 +683,8 @@ public sealed unsafe partial class BetterGlamourManagement
         List<int>           gearsetIndices
     )
     {
-        var contentID = DService.Instance().PlayerState.ContentId;
-        if (!DService.Instance().ClientState.IsLoggedIn || contentID == 0)
+        var contentID = DalamudServices.PlayerState.ContentId;
+        if (!DalamudServices.ClientState.IsLoggedIn || contentID == 0)
             throw new InvalidOperationException("请登录角色后设置职业套装绑定。");
         if (gearsetIndices.Any(index => index is < 0 or >= 100 || !TryGetGearsetName(index, out _)))
             throw new InvalidOperationException("职业套装无效。");
@@ -742,7 +742,7 @@ public sealed unsafe partial class BetterGlamourManagement
 
     private void SynchronizeBoundTryOn(int gearsetIndex)
     {
-        var contentID = DService.Instance().PlayerState.ContentId;
+        var contentID = DalamudServices.PlayerState.ContentId;
         boundTryOnPreset = contentID == 0 ? null : config.Presets.Find(item => item.GetGearsetIndices(contentID).Contains(gearsetIndex));
         if (boundTryOnPreset is not null)
         {

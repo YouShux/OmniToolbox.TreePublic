@@ -82,7 +82,6 @@ public sealed unsafe partial class VoidMateriaTransmutation
             throw new InvalidOperationException("Materia transmutation destination is unavailable.");
 
         destinationTerritoryID = destination.Territory.RowId;
-        var services = DService.Instance();
         var lifetime = Activation;
         lifetime.Add(() =>
         {
@@ -107,14 +106,14 @@ public sealed unsafe partial class VoidMateriaTransmutation
         taskHelper.TaskTimeout += _ => Stop();
         taskHelper.TaskGetException += _ => Stop();
         InitializeBatch();
-        lifetime.OnStopping(() => services.AddonLifecycle.UnregisterListener(OnWindowEvent));
-        services.AddonLifecycle.RegisterListener(AddonEvent.PostSetup, "TradeMultiple", OnWindowEvent);
-        services.AddonLifecycle.RegisterListener(AddonEvent.PostDraw, "TradeMultiple", OnWindowEvent);
-        services.AddonLifecycle.RegisterListener(AddonEvent.PreFinalize, "TradeMultiple", OnWindowEvent);
-        lifetime.OnStopping(() => services.ClientState.TerritoryChanged -= OnTerritoryChanged);
-        services.ClientState.TerritoryChanged += OnTerritoryChanged;
-        lifetime.OnStopping(() => services.ClientState.Logout -= OnLogout);
-        services.ClientState.Logout += OnLogout;
+        lifetime.OnStopping(() => DalamudServices.AddonLifecycle.UnregisterListener(OnWindowEvent));
+        DalamudServices.AddonLifecycle.RegisterListener(AddonEvent.PostSetup, "TradeMultiple", OnWindowEvent);
+        DalamudServices.AddonLifecycle.RegisterListener(AddonEvent.PostDraw, "TradeMultiple", OnWindowEvent);
+        DalamudServices.AddonLifecycle.RegisterListener(AddonEvent.PreFinalize, "TradeMultiple", OnWindowEvent);
+        lifetime.OnStopping(() => DalamudServices.ClientState.TerritoryChanged -= OnTerritoryChanged);
+        DalamudServices.ClientState.TerritoryChanged += OnTerritoryChanged;
+        lifetime.OnStopping(() => DalamudServices.ClientState.Logout -= OnLogout);
+        DalamudServices.ClientState.Logout += OnLogout;
         if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate, 500))
             throw new InvalidOperationException("Materia transmutation update registration failed.");
 
@@ -172,7 +171,7 @@ public sealed unsafe partial class VoidMateriaTransmutation
         if (helper is null)
             return;
 
-        if (DService.Instance().ClientState.TerritoryType != destinationTerritoryID)
+        if (DalamudServices.ClientState.TerritoryType != destinationTerritoryID)
         {
             if (!tryTeleport(DESTINATION_AETHERYTE_ID))
             {
@@ -206,29 +205,28 @@ public sealed unsafe partial class VoidMateriaTransmutation
             return false;
         }
 
-        var services = DService.Instance();
-        if (!services.ClientState.IsLoggedIn)
+        if (!DalamudServices.ClientState.IsLoggedIn)
         {
             Stop();
             return false;
         }
 
-        if (services.Condition.IsBetweenAreas || !UIModule.IsScreenReady() || !DalamudServices.PlayerState.IsLoaded)
+        if (DalamudServices.Condition.IsBetweenAreas || !UIModule.IsScreenReady() || !DalamudServices.PlayerState.IsLoaded)
             return false;
 
-        if (services.ClientState.TerritoryType != destinationTerritoryID)
+        if (DalamudServices.ClientState.TerritoryType != destinationTerritoryID)
         {
             Stop();
             return false;
         }
 
-        if (services.Condition[ConditionFlag.InCombat])
+        if (DalamudServices.Condition[ConditionFlag.InCombat])
         {
             Stop();
             return false;
         }
 
-        return !services.Condition.IsOccupiedInEvent && !services.Condition.IsCasting;
+        return !DalamudServices.Condition.IsOccupiedInEvent && !DalamudServices.Condition.IsCasting;
     }
 
     private bool PrepareEventHandler()
@@ -321,7 +319,7 @@ public sealed unsafe partial class VoidMateriaTransmutation
     private void OnFrameworkUpdate(IFramework _)
     {
         if ((taskHelper?.IsBusy == true || hasSceneOverrides) &&
-            (!canUseFeature() || !DService.Instance().ClientState.IsLoggedIn))
+            (!canUseFeature() || !DalamudServices.ClientState.IsLoggedIn))
             Stop();
     }
 
@@ -342,8 +340,7 @@ public sealed unsafe partial class VoidMateriaTransmutation
         if (!IsEnabled || Activation.IsStopping || !canUseFeature())
             return true;
 
-        var services = DService.Instance();
-        if (!services.ClientState.IsLoggedIn || !DalamudServices.PlayerState.IsLoaded)
+        if (!DalamudServices.ClientState.IsLoggedIn || !DalamudServices.PlayerState.IsLoaded)
             return true;
 
         if (!QuestManager.IsQuestComplete(UNLOCK_QUEST_ID))
@@ -352,7 +349,7 @@ public sealed unsafe partial class VoidMateriaTransmutation
         if (taskHelper?.IsBusy == true)
             return true;
 
-        var condition = services.Condition;
+        var condition = DalamudServices.Condition;
         if (isTeleportBusy() || !UIModule.IsScreenReady() || condition.IsBetweenAreas ||
             condition.IsOccupiedInEvent || condition.IsOnMount || condition.IsCasting || condition[ConditionFlag.InCombat])
             return true;
@@ -406,9 +403,8 @@ public sealed unsafe partial class VoidMateriaTransmutation
         {
             events->LuaState->DoString(RESTORE_SCENE_OVERRIDES, nameof(VoidMateriaTransmutation));
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            DalamudServices.PluginLog.Warning(exception, "Failed to restore materia transmutation scenes.");
         }
     }
 

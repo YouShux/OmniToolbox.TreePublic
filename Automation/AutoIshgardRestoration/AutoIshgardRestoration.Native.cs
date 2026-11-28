@@ -28,7 +28,7 @@ public sealed partial class AutoIshgardRestoration
             return;
         }
 
-        var npc = DService.Instance().ObjectTable
+        var npc = DalamudServices.ObjectTable
             .FirstOrDefault(o => npcIDs.Contains(GetBaseID(o.Address)) && o.IsTargetable);
         if (npc is null)
         {
@@ -164,7 +164,7 @@ public sealed partial class AutoIshgardRestoration
 
     private static bool IsOccupied()
     {
-        var condition = DService.Instance().Condition;
+        var condition = DalamudServices.Condition;
         return condition[ConditionFlag.Occupied]
             || condition[ConditionFlag.OccupiedInEvent]
             || condition[ConditionFlag.OccupiedInQuestEvent]
@@ -176,14 +176,13 @@ public sealed partial class AutoIshgardRestoration
 
     private static unsafe bool IsPlayerMovable()
     {
-        var services = DService.Instance();
-        var player = services.ObjectTable.LocalPlayer;
-        if (!services.ClientState.IsLoggedIn || player is null)
+        var player = DalamudServices.ObjectTable.LocalPlayer;
+        if (!DalamudServices.ClientState.IsLoggedIn || player is null)
         {
             return false;
         }
 
-        var condition = services.Condition;
+        var condition = DalamudServices.Condition;
         return !condition[ConditionFlag.BetweenAreas]
             && !condition[ConditionFlag.BetweenAreas51]
             && !condition[ConditionFlag.Occupied]
@@ -216,7 +215,7 @@ public sealed partial class AutoIshgardRestoration
 
     private static unsafe AtkUnitBase* GetAddon(string name)
     {
-        var addon = DService.Instance().GameGUI.GetAddonByName<AtkUnitBase>(name);
+        var addon = DalamudServices.GameGUI.GetAddonByName<AtkUnitBase>(name);
         return addon != null && addon->IsVisible ? addon : null;
     }
 
@@ -245,7 +244,7 @@ public sealed partial class AutoIshgardRestoration
         var pendingScrips = 0;
         foreach (var type in MainInventoryTypes)
         {
-            var items = DService.Instance().GameInventory.GetInventoryItems(type);
+            var items = DalamudServices.GameInventory.GetInventoryItems(type);
             totalSlots += items.Length;
             foreach (ref readonly var item in items)
             {

@@ -120,7 +120,7 @@ public sealed unsafe partial class LootRollHistory : OmniModuleBase
         hasDutyStarted = false;
         lootTrackingSupported = false;
         var historyStorage = new HistoryStorage(Path.Combine(
-            DService.Instance().PI.GetPluginConfigDirectory(), "TreeHouse", nameof(LootRollHistory)), config.ReplaySaveCount);
+            DalamudServices.PluginInterface.GetPluginConfigDirectory(), "TreeHouse", nameof(LootRollHistory)), config.ReplaySaveCount);
         storage = historyStorage;
         activation.Add(() => storage = null);
         activation.AddAsync(historyStorage.DisposeAsync);
@@ -135,11 +135,11 @@ public sealed unsafe partial class LootRollHistory : OmniModuleBase
         activation.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= historyWindow.Draw);
         DalamudServices.PluginInterface.UiBuilder.Draw += historyWindow.Draw;
 
-        var clientState = DService.Instance().ClientState;
+        var clientState = DalamudServices.ClientState;
         activation.OnStopping(() => clientState.ZoneInit -= OnZoneInit);
         clientState.ZoneInit += OnZoneInit;
 
-        var dutyState = DService.Instance().DutyState;
+        var dutyState = DalamudServices.DutyState;
         activation.OnStopping(() => dutyState.DutyStarted -= OnDutyStarted);
         dutyState.DutyStarted += OnDutyStarted;
         activation.OnStopping(() => dutyState.DutyWiped -= OnDutyProgress);
@@ -221,11 +221,10 @@ public sealed unsafe partial class LootRollHistory : OmniModuleBase
 
     private void RefreshCharacter()
     {
-        var services = DService.Instance();
-        if (services.ClientState.IsLoggedIn && !services.PlayerState.IsLoaded)
+        if (DalamudServices.ClientState.IsLoggedIn && !DalamudServices.PlayerState.IsLoaded)
             return;
-        var currentID = services.ClientState.IsLoggedIn
-            ? services.PlayerState.ContentId
+        var currentID = DalamudServices.ClientState.IsLoggedIn
+            ? DalamudServices.PlayerState.ContentId
             : 0;
         if (characterID == currentID)
             return;
@@ -236,8 +235,8 @@ public sealed unsafe partial class LootRollHistory : OmniModuleBase
             FinishLootTracking();
             characterID = currentID;
             recordingSession = currentID == 0 ? null : new(currentID, Guid.NewGuid(),
-                services.ClientState.TerritoryType, GameState.ContentFinderCondition);
-            hasDutyStarted = services.DutyState.IsDutyStarted;
+                DalamudServices.ClientState.TerritoryType, GameState.ContentFinderCondition);
+            hasDutyStarted = DalamudServices.DutyState.IsDutyStarted;
         }
         if (currentID != 0)
         {

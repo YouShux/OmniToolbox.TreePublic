@@ -2,7 +2,6 @@ using OmniToolbox.UI.Widgets;
 using Dalamud.Interface.ImGuiNotification;
 using System.Globalization;
 using System.IO;
-using OmniToolbox.UI;
 using OmniToolbox.UI.Theme;
 using OmniToolbox.Notifications;
 using static OmniToolbox.TreePublic.MitigationMonitor;
@@ -62,9 +61,8 @@ public sealed partial class MitigationMonitor
                 importFiles = replayStore.GetImportableFiles();
                 ImGui.OpenPopup(IMPORT_POPUP_ID);
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                DalamudServices.PluginLog.Warning(exception, "[MitigationMonitor] Listing import files failed.");
                 OmniNotifier.Popup(OmniLoc.Get("Feature.MitigationMonitor.Title"),
                     OmniLoc.Get("Transfer.ImportFailed"), NotificationType.Error);
             }
@@ -78,9 +76,8 @@ public sealed partial class MitigationMonitor
                 OmniNotifier.Popup(OmniLoc.Get("Feature.MitigationMonitor.Title"),
                     string.Format(OmniLoc.Get("Transfer.ExportFileSucceeded"), path), NotificationType.Success);
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                DalamudServices.PluginLog.Warning(exception, "[MitigationMonitor] Replay export failed.");
                 OmniNotifier.Popup(OmniLoc.Get("Feature.MitigationMonitor.Title"),
                     OmniLoc.Get("Transfer.ExportFailed"), NotificationType.Error);
             }
@@ -172,9 +169,8 @@ public sealed partial class MitigationMonitor
                             OmniNotifier.Popup(OmniLoc.Get("Feature.MitigationMonitor.Title"),
                                 string.Format(OmniLoc.Get("Transfer.ImportFileSucceeded"), file), NotificationType.Success);
                         }
-                        catch (Exception exception)
+                        catch (Exception)
                         {
-                            DalamudServices.PluginLog.Warning(exception, "[MitigationMonitor] Replay import failed.");
                             OmniNotifier.Popup(OmniLoc.Get("Feature.MitigationMonitor.Title"),
                                 OmniLoc.Get("Transfer.ImportFailed"), NotificationType.Error);
                         }

@@ -50,7 +50,7 @@ public sealed unsafe class AutoConfirmAreaTravel : OmniModuleBase
         }
 
         awaitingPrompt = true;
-        var lifecycle = DService.Instance().AddonLifecycle;
+        var lifecycle = DalamudServices.AddonLifecycle;
         activation.OnStopping(() => lifecycle.UnregisterListener(OnConfirmation));
         lifecycle.RegisterListener(AddonEvent.PostSetup, ADDON_NAME, OnConfirmation);
         lifecycle.RegisterListener(AddonEvent.PostUpdate, ADDON_NAME, OnConfirmation);
@@ -81,12 +81,11 @@ public sealed unsafe class AutoConfirmAreaTravel : OmniModuleBase
         if (prompt.Length == 0)
             return;
 
-        var services = DService.Instance();
         var destination = destinations.GetValueOrDefault(prompt);
-        if (destination == 0 || destination == services.ClientState.TerritoryType ||
-            !services.ClientState.IsLoggedIn || services.ObjectTable.LocalPlayer == null ||
-            services.Condition.IsBetweenAreas || services.Condition[ConditionFlag.InCombat] ||
-            services.Condition[ConditionFlag.Unconscious])
+        if (destination == 0 || destination == DalamudServices.ClientState.TerritoryType ||
+            !DalamudServices.ClientState.IsLoggedIn || DalamudServices.ObjectTable.LocalPlayer == null ||
+            DalamudServices.Condition.IsBetweenAreas || DalamudServices.Condition[ConditionFlag.InCombat] ||
+            DalamudServices.Condition[ConditionFlag.Unconscious])
         {
             awaitingPrompt = false;
             return;

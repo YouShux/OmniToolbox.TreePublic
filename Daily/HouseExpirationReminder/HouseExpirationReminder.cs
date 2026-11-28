@@ -119,8 +119,7 @@ public sealed unsafe partial class HouseExpirationReminder
 
     private void DetectHousingState()
     {
-        var services = DService.Instance();
-        if (!services.ClientState.IsLoggedIn)
+        if (!DalamudServices.ClientState.IsLoggedIn)
         {
             ResetHousingState();
             return;
@@ -368,18 +367,17 @@ public sealed unsafe partial class HouseExpirationReminder
         world     = string.Empty;
         contentID = 0;
 
-        var services = DService.Instance();
-        if (!services.ClientState.IsLoggedIn ||
-            services.ObjectTable.LocalPlayer is not { } localPlayer ||
-            !services.PlayerState.IsLoaded ||
-            services.PlayerState.HomeWorld.ValueNullable is not { } homeWorld)
+        if (!DalamudServices.ClientState.IsLoggedIn ||
+            DalamudServices.ObjectTable.LocalPlayer is not { } localPlayer ||
+            !DalamudServices.PlayerState.IsLoaded ||
+            DalamudServices.PlayerState.HomeWorld.ValueNullable is not { } homeWorld)
         {
             return false;
         }
 
         name      = localPlayer.Name;
         world     = homeWorld.Name.ToString();
-        contentID = services.PlayerState.ContentId;
+        contentID = DalamudServices.PlayerState.ContentId;
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(world))
         {
             return false;

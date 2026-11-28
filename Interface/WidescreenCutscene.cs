@@ -46,8 +46,8 @@ public sealed unsafe class WidescreenCutscene : OmniModuleBase
 
     private nint Detour(nint instance)
     {
-        if (DService.Instance().Condition[ConditionFlag.OccupiedInCutSceneEvent] ||
-            DService.Instance().Condition[ConditionFlag.WatchingCutscene78])
+        if (DalamudServices.Condition[ConditionFlag.OccupiedInCutSceneEvent] ||
+            DalamudServices.Condition[ConditionFlag.WatchingCutscene78])
         {
             ((LetterboxConfig*)instance)->ShouldLetterBox &= ~LETTERBOX_FLAG;
         }

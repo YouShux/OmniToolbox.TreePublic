@@ -57,7 +57,7 @@ public sealed partial class DesynthesisEnhancement
             }
 
             var agent = AgentSalvage.Instance();
-            if (agent == null || !DService.Instance().ClientState.IsLoggedIn ||
+            if (agent == null || !DalamudServices.ClientState.IsLoggedIn ||
                 !AddonHelper.TryGetByName(ADDON_NAME, out var selector) ||
                 !selector->IsAddonAndNodesReady() || !selector->IsVisible ||
                 AddonHelper.TryGetByName("SalvageDialog", out var dialog) && dialog->IsVisible)
@@ -75,7 +75,7 @@ public sealed partial class DesynthesisEnhancement
                 return false;
 
             var agent = AgentSalvage.Instance();
-            if (DService.Instance().ClientState.IsLoggedIn &&
+            if (DalamudServices.ClientState.IsLoggedIn &&
                 batchContentID == DalamudServices.PlayerState.ContentId &&
                 agent != null && agent->SelectedCategory == batchCategory &&
                 AddonHelper.TryGetByName(ADDON_NAME, out var selector) && selector->IsAddonAndNodesReady())
@@ -89,7 +89,7 @@ public sealed partial class DesynthesisEnhancement
         {
             if (!CanContinueBatch())
                 return true;
-            if (DService.Instance().Condition.IsOccupiedInEvent)
+            if (DalamudServices.Condition.IsOccupiedInEvent)
                 return false;
             if (Inventories.Player.IsFull(3))
             {
@@ -143,7 +143,7 @@ public sealed partial class DesynthesisEnhancement
 
             if (AddonHelper.TryGetByName("SalvageResult", out var result) && result->IsVisible)
                 result->Close(true);
-            return !DService.Instance().Condition.IsOccupiedInEvent;
+            return !DalamudServices.Condition.IsOccupiedInEvent;
         }
 
         private void OnSalvageDialog

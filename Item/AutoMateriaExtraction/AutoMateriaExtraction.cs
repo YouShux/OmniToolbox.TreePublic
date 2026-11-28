@@ -1,17 +1,18 @@
-using Dalamud.Interface;
+using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Info.Game.Data;
 using OmenTools.Interop.Game.ExecuteCommand.Implementations;
-using OmenTools.Interop.Game.Helpers;
 using OmenTools.Interop.Game.Lumina;
+using OmenTools.OmenService;
+using OmniToolbox.Commands;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.Equipment;
+using OmniToolbox.Notifications;
 using OmniToolbox.Operations;
-using OmniToolbox.UI.Theme;
 using TreeTools.Threading;
 using Item = Lumina.Excel.Sheets.Item;
 
@@ -23,7 +24,11 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
     public override ModuleInfo Info { get; } = new()
     {
         Category = ModuleCategory.Item,
-        RequiresPrivateProvider = true
+        RequiresPrivateProvider = true,
+        Commands =
+        [
+            new("CommandDescription", OmniCommandCatalog.Format("extractmateria"))
+        ]
     };
 
     public override ModuleLocalization Localization { get; } = ModuleLocalization.FromResources(
@@ -31,20 +36,11 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
         {
             ["Title"] = "AutoMateriaExtractionTitle",
             ["Description"] = "AutoMateriaExtractionDescription",
-            ["Scope"] = "Feature.AutoMateriaExtraction.Scope",
+            ["CommandDescription"] = "Command.extractmateria.Description",
             ["equipped"] = "Feature.AutoMateriaExtraction.Equipped",
             ["armory"] = "Feature.AutoMateriaExtraction.Armory",
             ["inventory"] = "Feature.AutoMateriaExtraction.Inventory",
-            ["all"] = "Feature.AutoMateriaExtraction.All",
-            ["Start"] = "Feature.Equipment.Start",
-            ["Stop"] = "Feature.Equipment.Stop",
-            ["Idle"] = "Feature.Equipment.Idle",
-            ["Unavailable"] = "Feature.Equipment.Unavailable",
-            ["Running"] = "Feature.Equipment.State.Running",
-            ["Succeeded"] = "Feature.Equipment.State.Succeeded",
-            ["Failed"] = "Feature.Equipment.State.Failed",
-            ["Cancelled"] = "Feature.Equipment.State.Cancelled",
-            ["Unconfirmed"] = "Feature.Equipment.State.Unconfirmed"
+            ["Unavailable"] = "Feature.Equipment.Unavailable"
         });
 
     private readonly Settings config;
@@ -54,8 +50,11 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
     private TaskHelper? tasks;
     private Candidate? pending;
     private bool submitted;
+    private bool autoTriggered;
+    private bool wasInDuty;
     private long submittedAt;
-    private string requestError = string.Empty;
+    private long idleSinceTick;
+    private long autoCooldownUntilTick;
 
     public AutoMateriaExtraction(Settings config, IFeatureAccess access, EquipmentOperationCoordinator coordinator)
     {
@@ -63,6 +62,8 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
         this.access = access;
         operation = new(nameof(AutoMateriaExtraction), access, coordinator);
     }
+
+    public Func<bool>? IsAutomationRunning { get; set; }
 
     public bool IsBusy => operation.IsBusy;
 
@@ -83,9 +84,22 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
         tasks.TaskTimeout += _ => Finish(submitted ? OperationState.Unconfirmed : OperationState.Failed, "timeout");
         tasks.TaskGetException += _ => Finish(submitted ? OperationState.Unconfirmed : OperationState.Failed, "execution_failed");
         activation.OnStopping(() => Finish(OperationState.Cancelled, "module_stopping"));
+        wasInDuty = DalamudServices.Condition.IsBoundByDuty;
+        idleSinceTick = 0;
+        autoCooldownUntilTick = 0;
+        activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnAutoUpdate));
+        if (!FrameworkManager.Instance().Reg(OnAutoUpdate, AUTO_POLL_INTERVAL_MS))
+            throw new InvalidOperationException("AutoMateriaExtraction update registration failed.");
     }
 
-    protected override void OnStop() => tasks = null;
+    protected override void OnStop()
+    {
+        tasks = null;
+        wasInDuty = false;
+        idleSinceTick = 0;
+        autoCooldownUntilTick = 0;
+        autoTriggered = false;
+    }
 
     protected override bool OnInterruptAutomation()
     {
@@ -100,44 +114,97 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
     public override bool DrawSettings()
     {
         var changed = false;
-        ImGui.BeginDisabled(IsBusy);
-        if (ImGui.BeginCombo(OmniLoc.Get(this, "Scope"), OmniLoc.Get(this, config.Scope)))
+        var equippedLabel = OmniLoc.Get(this, "equipped");
+        var armoryLabel = OmniLoc.Get(this, "armory");
+        var inventoryLabel = OmniLoc.Get(this, "inventory");
+
+        using (ImRaii.Disabled(IsBusy))
         {
-            foreach (var scope in Scopes)
-                if (ImGui.Selectable(OmniLoc.Get(this, scope), config.Scope == scope) && config.Scope != scope)
-                {
-                    config.Scope = scope;
-                    changed = true;
-                }
-            ImGui.EndCombo();
+            using var table = OmniControls.SettingsTable(
+                "##autoMateriaExtractionScopes",
+                [
+                    OmniControls.MeasureCheckbox(equippedLabel),
+                    OmniControls.MeasureCheckbox(armoryLabel),
+                    OmniControls.MeasureCheckbox(inventoryLabel)
+                ],
+                ["##equipped", "##armory", "##inventory"],
+                columnsPerRow: 4,
+                flags: ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX);
+            if (table)
+            {
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                changed |= OmniControls.Checkbox($"{equippedLabel}##autoMateriaExtractionEquipped", ref config.ExtractEquipped);
+                ImGui.TableNextColumn();
+                changed |= OmniControls.Checkbox($"{armoryLabel}##autoMateriaExtractionArmory", ref config.ExtractArmory);
+                ImGui.TableNextColumn();
+                changed |= OmniControls.Checkbox($"{inventoryLabel}##autoMateriaExtractionInventory", ref config.ExtractInventory);
+            }
         }
-        if (OmniControls.IconButton("extractMateria", FontAwesomeIcon.Play, false, OmniLoc.Get(this, "Start")))
-            TryStart(config.Scope, out _, out requestError);
-        ImGui.EndDisabled();
-        ImGui.SameLine();
-        ImGui.BeginDisabled(!IsBusy);
-        if (OmniControls.IconButton("stopExtractMateria", FontAwesomeIcon.Stop, false, OmniLoc.Get(this, "Stop")) &&
-            LatestOperation is { } latest)
-            CancelOperation(latest.OperationID);
-        ImGui.EndDisabled();
-        ImGui.TextUnformatted(OmniLoc.Get(this, LatestOperation?.State.ToString() ?? "Idle"));
-        if (!string.IsNullOrEmpty(requestError))
-            ImGui.TextUnformatted(OmniLoc.Get(this, "Unavailable"));
+
+        if (changed)
+            autoCooldownUntilTick = 0;
+
         return changed;
     }
 
     public override bool ResetSettings()
     {
-        if (config.Scope == "equipped")
+        if (config.ExtractEquipped && config.ExtractArmory && config.ExtractInventory)
             return false;
-        config.Scope = "equipped";
+        config.ExtractEquipped = true;
+        config.ExtractArmory = true;
+        config.ExtractInventory = true;
+        autoCooldownUntilTick = 0;
+        return true;
+    }
+
+    public override bool TryHandleCommand
+    (
+        string command,
+        string arguments
+    )
+    {
+        if (!string.Equals(command, "extractmateria", StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrWhiteSpace(arguments))
+            return false;
+
+        if (!TryStart(config.ExtractEquipped, config.ExtractArmory, config.ExtractInventory, false, out _, out _))
+            OmniNotifier.ChatError(OmniLoc.Get(this, "Unavailable"));
         return true;
     }
 
     public bool TryStart(string scope, out string operationID, out string error)
     {
         operationID = string.Empty;
-        if (!Scopes.Contains(scope, StringComparer.Ordinal))
+        switch (scope)
+        {
+            case "equipped":
+                return TryStart(true, false, false, false, out operationID, out error);
+            case "armory":
+                return TryStart(false, true, false, false, out operationID, out error);
+            case "inventory":
+                return TryStart(false, false, true, false, out operationID, out error);
+            case "all":
+                return TryStart(true, true, true, false, out operationID, out error);
+            default:
+                error = "invalid_scope";
+                return false;
+        }
+    }
+
+    private bool TryStart
+    (
+        bool       includeEquipped,
+        bool       includeArmory,
+        bool       includeInventory,
+        bool       isAuto,
+        out string operationID,
+        out string error
+    )
+    {
+        operationID = string.Empty;
+        if (!includeEquipped && !includeArmory && !includeInventory)
         {
             error = "invalid_scope";
             return false;
@@ -158,17 +225,17 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
             return false;
         try
         {
+            autoTriggered = isAuto;
             candidates.Clear();
             pending = null;
             submitted = false;
-            requestError = string.Empty;
             var inventory = InventoryManager.Instance();
             if (inventory == null)
             {
                 Finish(OperationState.Failed, "inventory_unavailable");
                 return true;
             }
-            foreach (var type in GetContainers(scope))
+            foreach (var type in GetContainers(includeEquipped, includeArmory, includeInventory))
             {
                 var container = inventory->GetInventoryContainer(type);
                 if (container == null || !container->IsLoaded)
@@ -260,22 +327,139 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
         return false;
     }
 
+    private void OnAutoUpdate(IFramework framework)
+    {
+        if (Activation.IsStopping || DalamudServices.IsUnloading || tasks is not { IsDisposed: false, IsBusy: false })
+        {
+            idleSinceTick = 0;
+            return;
+        }
+
+        var inDuty = DalamudServices.Condition.IsBoundByDuty;
+        if (inDuty)
+        {
+            wasInDuty = true;
+            idleSinceTick = 0;
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        if (wasInDuty)
+        {
+            wasInDuty = false;
+            autoCooldownUntilTick = 0;
+            idleSinceTick = 0;
+        }
+
+        if ((!config.ExtractEquipped && !config.ExtractArmory && !config.ExtractInventory) ||
+            IsBusy || operation.IsCoordinatorBusy || IsAutomationRunning?.Invoke() == true ||
+            !EquipmentOperation.IsIdleForAutomation())
+        {
+            idleSinceTick = 0;
+            return;
+        }
+
+        var materialize = Addons.Materialize;
+        var dialog = Addons.MaterializeDialog;
+        if ((materialize != null && materialize->IsVisible) || (dialog != null && dialog->IsVisible))
+        {
+            idleSinceTick = 0;
+            return;
+        }
+
+        if (idleSinceTick == 0)
+        {
+            idleSinceTick = now;
+            return;
+        }
+
+        if (now - idleSinceTick < AUTO_IDLE_DELAY_MS || now < autoCooldownUntilTick)
+            return;
+
+        var conditions = Conditions.Instance();
+        var inventory = InventoryManager.Instance();
+        if (conditions == null || !conditions->HasPermission(133) || inventory == null)
+            return;
+
+        if (!HasExtractableCandidate(inventory, config.ExtractEquipped, config.ExtractArmory, config.ExtractInventory))
+            return;
+
+        if (inventory->GetEmptySlotsInBag() == 0)
+        {
+            autoCooldownUntilTick = now + AUTO_RETRY_COOLDOWN_MS;
+            return;
+        }
+
+        idleSinceTick = 0;
+        if (!TryStart(config.ExtractEquipped, config.ExtractArmory, config.ExtractInventory, true, out _, out _))
+            autoCooldownUntilTick = now + AUTO_RETRY_COOLDOWN_MS;
+    }
+
+    private static bool HasExtractableCandidate
+    (
+        InventoryManager* inventory,
+        bool              includeEquipped,
+        bool              includeArmory,
+        bool              includeInventory
+    )
+    {
+        foreach (var type in GetContainers(includeEquipped, includeArmory, includeInventory))
+        {
+            var container = inventory->GetInventoryContainer(type);
+            if (container == null || !container->IsLoaded)
+                return false;
+            for (var slot = 0; slot < container->Size; slot++)
+            {
+                var item = container->GetInventorySlot(slot);
+                if (item == null || item->IsSymbolic || item->ItemId == 0 ||
+                    item->SpiritbondOrCollectability < 10_000 ||
+                    (item->Flags & InventoryItem.ItemFlags.Collectable) != 0 ||
+                    !LuminaGetter.TryGetRow(item->ItemId, out Item row) || row.EquipSlotCategory.RowId == 0)
+                    continue;
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void Finish(OperationState state, string error = "")
     {
+        var wasAuto = autoTriggered;
+        autoTriggered = false;
         tasks?.Abort();
         candidates.Clear();
         pending = null;
         submitted = false;
+        if (wasAuto)
+        {
+            idleSinceTick = 0;
+            if (state != OperationState.Succeeded)
+                autoCooldownUntilTick = Environment.TickCount64 + AUTO_FAILURE_COOLDOWN_MS;
+        }
         operation.Complete(state, error);
     }
 
-    private static IEnumerable<InventoryType> GetContainers(string scope) => scope switch
+    private static IEnumerable<InventoryType> GetContainers
+    (
+        bool includeEquipped,
+        bool includeArmory,
+        bool includeInventory
+    )
     {
-        "equipped" => [InventoryType.EquippedItems],
-        "inventory" => Inventories.Player,
-        "armory" => Inventories.PlayerWithArmory.Except(Inventories.Player).Where(type => type != InventoryType.EquippedItems),
-        _ => Inventories.PlayerWithArmory
-    };
+        if (includeEquipped)
+            yield return InventoryType.EquippedItems;
+        if (includeArmory)
+        {
+            foreach (var type in Inventories.PlayerWithArmory)
+                if (type != InventoryType.EquippedItems && !Inventories.Player.Contains(type))
+                    yield return type;
+        }
+        if (includeInventory)
+        {
+            foreach (var type in Inventories.Player)
+                yield return type;
+        }
+    }
 
     private sealed class Candidate(InventoryType container, int slot, InventoryItem* item)
     {
@@ -306,12 +490,17 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
 
     public sealed class Settings
     {
-        public string Scope = "equipped";
+        public bool ExtractEquipped = true;
+        public bool ExtractArmory = true;
+        public bool ExtractInventory = true;
     }
 
     #region 常量
 
-    private static readonly string[] Scopes = ["equipped", "armory", "inventory", "all"];
+    private const uint AUTO_POLL_INTERVAL_MS = 500;
+    private const long AUTO_IDLE_DELAY_MS = 2_500;
+    private const long AUTO_RETRY_COOLDOWN_MS = 15_000;
+    private const long AUTO_FAILURE_COOLDOWN_MS = 60_000;
 
     #endregion
 }

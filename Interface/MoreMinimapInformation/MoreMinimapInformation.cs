@@ -63,7 +63,7 @@ public sealed partial class MoreMinimapInformation(MoreMinimapInformation.Settin
 
         playerMarkerTexture = CreatePlayerMarkerTexture();
         activation.Add(playerMarkerTexture);
-        mapController = new NativeMapOverlayController(DService.Instance().KeyState)
+        mapController = new NativeMapOverlayController(DalamudServices.KeyState)
         {
             HideKey = config.HideKey
         };
@@ -91,9 +91,12 @@ public sealed partial class MoreMinimapInformation(MoreMinimapInformation.Settin
         minimapRoot         = null;
         mapController       = null;
         playerMarkerTexture = null;
-        aetherCurrentTask   = null;
-        aetherCurrentMapID  = 0;
-        aetherSelectedMapID = 0;
+        aetherCurrentTask     = null;
+        aetherCurrentMapID    = 0;
+        aetherSelectedMapID   = 0;
+        nextObjectScanTick    = 0;
+        lastObjectScanMapID   = 0;
+        lastObjectScanCanShow = false;
         objectMarkers.Clear();
         aetherCurrentMarkers.Clear();
         gatheringIcons.Clear();
@@ -182,6 +185,8 @@ public sealed partial class MoreMinimapInformation(MoreMinimapInformation.Settin
                 }
             }
         }
+        if (changed)
+            nextObjectScanTick = 0;
         if (changed && config.AetherCurrents && mapController is not null &&
             aetherCurrentLocations is null && aetherCurrentTask is not { IsCompleted: false })
             Activation.Track(aetherCurrentTask = LoadAetherCurrentsAsync(Activation));

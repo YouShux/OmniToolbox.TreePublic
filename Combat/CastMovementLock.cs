@@ -125,19 +125,18 @@ public sealed unsafe class CastMovementLock : OmniModuleBase
         if (!IsEnabled || Activation.IsStopping || DalamudServices.IsUnloading || !DalamudServices.PlayerState.IsLoaded)
             return false;
 
-        var service = DService.Instance();
         var (key, leftKey) = config.TemporaryMovementKey switch
         {
             MovementModifier.Shift => (VirtualKey.SHIFT, 0xA0),
             MovementModifier.Alt => (VirtualKey.MENU, 0xA4),
             _ => (VirtualKey.CONTROL, 0xA2)
         };
-        return service.ClientState.IsLoggedIn &&
-               !service.KeyState[key] && !service.KeyState[(VirtualKey)leftKey] &&
-               !service.KeyState[(VirtualKey)(leftKey + 1)] &&
-               service.ObjectTable.LocalPlayer is { IsCasting: true } player &&
+        return DalamudServices.ClientState.IsLoggedIn &&
+               !DalamudServices.KeyState[key] && !DalamudServices.KeyState[(VirtualKey)leftKey] &&
+               !DalamudServices.KeyState[(VirtualKey)(leftKey + 1)] &&
+               DalamudServices.ObjectTable.LocalPlayer is { IsCasting: true } player &&
                !AutoMount.IsMountCast(player) &&
-               service.Condition[ConditionFlag.Casting];
+               DalamudServices.Condition[ConditionFlag.Casting];
     }
 
     private void ReleaseMovementLock()

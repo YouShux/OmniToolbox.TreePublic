@@ -77,15 +77,14 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
         activation.Add(tasks);
         tasks.LeaveBusyState += RestoreDisplayType;
 
-        var services = DService.Instance();
         activation.OnStopping(ClearSession);
-        activation.OnStopping(() => services.DutyState.DutyCompleted -= OnDutyCompleted);
-        activation.OnStopping(() => services.DutyState.DutyWiped -= OnDutyWiped);
-        activation.OnStopping(() => services.ClientState.TerritoryChanged -= OnTerritoryChanged);
+        activation.OnStopping(() => DalamudServices.DutyState.DutyCompleted -= OnDutyCompleted);
+        activation.OnStopping(() => DalamudServices.DutyState.DutyWiped -= OnDutyWiped);
+        activation.OnStopping(() => DalamudServices.ClientState.TerritoryChanged -= OnTerritoryChanged);
         activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnUpdate));
-        services.DutyState.DutyCompleted += OnDutyCompleted;
-        services.DutyState.DutyWiped += OnDutyWiped;
-        services.ClientState.TerritoryChanged += OnTerritoryChanged;
+        DalamudServices.DutyState.DutyCompleted += OnDutyCompleted;
+        DalamudServices.DutyState.DutyWiped += OnDutyWiped;
+        DalamudServices.ClientState.TerritoryChanged += OnTerritoryChanged;
         if (!FrameworkManager.Instance().Reg(OnUpdate, 100))
             throw new InvalidOperationException("Player commendation update registration failed.");
 
@@ -285,12 +284,11 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
 
     private bool RefreshSession()
     {
-        var services = DService.Instance();
-        var currentOwner = services.PlayerState.ContentId;
-        var currentTerritory = (uint)services.ClientState.TerritoryType;
+        var currentOwner = DalamudServices.PlayerState.ContentId;
+        var currentTerritory = (uint)DalamudServices.ClientState.TerritoryType;
         var currentDuty = GameState.ContentFinderCondition;
-        if (!services.ClientState.IsLoggedIn || currentOwner == 0 || currentDuty == 0 ||
-            !services.Condition.IsBoundByDuty || services.ClientState.IsPvP)
+        if (!DalamudServices.ClientState.IsLoggedIn || currentOwner == 0 || currentDuty == 0 ||
+            !DalamudServices.Condition.IsBoundByDuty || DalamudServices.ClientState.IsPvP)
         {
             if (ownerContentID != 0)
                 ClearSession();
@@ -309,7 +307,7 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
 
     private void TrackDeaths()
     {
-        foreach (var member in DService.Instance().PartyList)
+        foreach (var member in DalamudServices.PartyList)
         {
             if (member.ContentId == 0 || member.ContentId == ownerContentID || member.GameObject is not { } player)
                 continue;
@@ -342,7 +340,7 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
         {
             if (!IsCurrentSession())
                 return;
-            var uiConfig = DService.Instance().GameConfig.UiConfig;
+            var uiConfig = DalamudServices.GameConfig.UiConfig;
             var displayType = uiConfig.GetUInt("MipDispType");
             if (displayType == 0)
                 return;
@@ -356,8 +354,7 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
 
     private void PreviewRecommendationNotifications()
     {
-        var services = DService.Instance();
-        if (!services.ClientState.IsLoggedIn || !services.PlayerState.IsLoaded)
+        if (!DalamudServices.ClientState.IsLoggedIn || !DalamudServices.PlayerState.IsLoaded)
         {
             NotifyHelper.Toast(OmniLoc.Get(this, "PreviewUnavailable"));
             return;
@@ -371,7 +368,7 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
         }
 
         var message = BuildRecommendationMessage(
-            LocalPlayerState.ClassJob, services.PlayerState.HomeWorld.RowId, playerName);
+            LocalPlayerState.ClassJob, DalamudServices.PlayerState.HomeWorld.RowId, playerName);
         OmniNotifier.Chat(message.ToDalamudString());
         NotifyHelper.Toast(message);
     }
@@ -400,7 +397,7 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
         var jobs = new Dictionary<uint, int>();
         var checkBetterBlacklist = config.IgnoreBlacklist && IsBetterBlacklistEnabled();
         var nativeBlacklist = checkBetterBlacklist ? NativeBlacklist.Instance() : null;
-        foreach (var member in DService.Instance().PartyList)
+        foreach (var member in DalamudServices.PartyList)
         {
             if (member.ContentId == 0 || member.ContentId == ownerContentID ||
                 !LuminaGetter.TryGetRow<ClassJob>(member.ClassJob.RowId, out var job))
@@ -448,7 +445,7 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
     {
         try
         {
-            var ipc = DService.Instance().PI.GetIpcSubscriber<string, bool?>("DailyRoutines.IsModuleEnabled");
+            var ipc = DalamudServices.PluginInterface.GetIpcSubscriber<string, bool?>("DailyRoutines.IsModuleEnabled");
             return ipc.HasFunction && ipc.InvokeFunc("BetterBlacklist") == true;
         }
         catch
@@ -502,7 +499,7 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
 
         foreach (var candidate in candidates)
         {
-            if (!DService.Instance().PartyList.Any(member => member.ContentId == candidate.ContentID))
+            if (!DalamudServices.PartyList.Any(member => member.ContentId == candidate.ContentID))
                 continue;
 
             var matchedIndex = -1;
@@ -535,11 +532,10 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
 
     private bool IsCurrentSession()
     {
-        var services = DService.Instance();
-        return !Activation.IsStopping && services.ClientState.IsLoggedIn && !services.ClientState.IsPvP &&
-               ownerContentID != 0 && services.PlayerState.ContentId == ownerContentID &&
-               services.ClientState.TerritoryType == territoryID && GameState.ContentFinderCondition == dutyID &&
-               services.Condition.IsBoundByDuty && IsDutyAllowed(territoryID);
+        return !Activation.IsStopping && DalamudServices.ClientState.IsLoggedIn && !DalamudServices.ClientState.IsPvP &&
+               ownerContentID != 0 && DalamudServices.PlayerState.ContentId == ownerContentID &&
+               DalamudServices.ClientState.TerritoryType == territoryID && GameState.ContentFinderCondition == dutyID &&
+               DalamudServices.Condition.IsBoundByDuty && IsDutyAllowed(territoryID);
     }
 
     private bool IsDutyAllowed(uint currentTerritoryID) => config.UseDutyWhitelist
@@ -552,11 +548,10 @@ public sealed unsafe class AutoPlayerCommend : OmniModuleBase
             return;
 
         previousDisplayType = null;
-        var services = DService.Instance();
-        var currentOwner = services.PlayerState.ContentId;
+        var currentOwner = DalamudServices.PlayerState.ContentId;
         if ((currentOwner == 0 || currentOwner == ownerContentID) &&
-            services.GameConfig.UiConfig.GetUInt("MipDispType") == 0)
-            services.GameConfig.UiConfig.Set("MipDispType", original);
+            DalamudServices.GameConfig.UiConfig.GetUInt("MipDispType") == 0)
+            DalamudServices.GameConfig.UiConfig.Set("MipDispType", original);
     }
 
     private void ClearSession()

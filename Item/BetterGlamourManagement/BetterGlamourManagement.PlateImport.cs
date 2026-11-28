@@ -53,7 +53,7 @@ public sealed unsafe partial class BetterGlamourManagement
         }
 
         var plateIndex = agent->Data->SelectedMiragePlateIndex;
-        var contentID = DService.Instance().PlayerState.ContentId;
+        var contentID = DalamudServices.PlayerState.ContentId;
         var plan = new List<PlateImportSlot>(InspectSlots.Length);
         var reservedDyes = new Dictionary<(InventoryType, short), PlateImportDye>();
         var missingDyes = new Dictionary<byte, int>();
@@ -204,8 +204,8 @@ public sealed unsafe partial class BetterGlamourManagement
     {
         agent = AgentMiragePrismMiragePlate.Instance();
         var manager = MirageManager.Instance();
-        return DService.Instance().ClientState.IsLoggedIn &&
-               DService.Instance().PlayerState.ContentId != 0 &&
+        return DalamudServices.ClientState.IsLoggedIn &&
+               DalamudServices.PlayerState.ContentId != 0 &&
                TryGetReadyAddon(GLAMOUR_PLATE_ADDON_NAME, out var addon) && addon->IsVisible &&
                agent != null && agent->IsAgentActive() && agent->Data != null &&
                agent->Data->OpenMode == 0 && agent->Data->SelectedMiragePlateIndex < MIRAGE_PLATE_COUNT &&
@@ -226,7 +226,7 @@ public sealed unsafe partial class BetterGlamourManagement
 
         if (TryGetPlateImportEditor(out var agent) &&
             agent->Data->SelectedMiragePlateIndex == plateIndex &&
-            DService.Instance().PlayerState.ContentId == contentID)
+            DalamudServices.PlayerState.ContentId == contentID)
             return agent;
         AbortPlateImport();
         NotifyPlateImportFailure(OmniLoc.Get(this, "Feature.BetterGlamourManagement.PlateImport.Interrupted"));

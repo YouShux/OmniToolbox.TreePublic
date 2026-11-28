@@ -23,9 +23,8 @@ public sealed partial class LootRollHistory
             {
                 content = importing ? ImGui.GetClipboardText() : string.Empty;
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                DalamudServices.PluginLog.Error(exception, "Failed to read loot history from the clipboard.");
                 OmniNotifier.Popup(feature.Title, Text("TransferFailed"), NotificationType.Error);
                 return;
             }
@@ -69,10 +68,8 @@ public sealed partial class LootRollHistory
                 {
                     transferResults.Enqueue(new(owner, importing, null, null));
                 }
-                catch (Exception exception)
+                catch (Exception)
                 {
-                    DalamudServices.PluginLog.Error(exception, "Failed to {Operation} loot history using the clipboard.",
-                        importing ? "import" : "export");
                     transferResults.Enqueue(new(owner, importing, null, null));
                 }
             });
@@ -96,9 +93,8 @@ public sealed partial class LootRollHistory
                 if (result.Content is { } content)
                     ImGui.SetClipboardText(content);
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                DalamudServices.PluginLog.Error(exception, "Failed to copy loot history to the clipboard.");
                 OmniNotifier.Popup(feature.Title, Text("TransferFailed"), NotificationType.Error);
                 return;
             }

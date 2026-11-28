@@ -22,21 +22,37 @@ namespace OmniToolbox.TreePublic;
 
 public sealed partial class MoreMinimapInformation
 {
+    private static readonly Vector3 FriendMarkerColor  = KnownColor.Orange.ToVector4().ToVector3();
+    private static readonly Vector3 PlayerMarkerColor  = KnownColor.Gray.ToVector4().ToVector3();
+    private static readonly Vector3 DefaultMarkerColor = KnownColor.White.ToVector4().ToVector3();
+
+    private long nextObjectScanTick;
+    private uint lastObjectScanMapID;
+    private bool lastObjectScanCanShow;
+
     private unsafe void UpdateMarkers(IFramework framework)
     {
         mapController?.Update();
-        foreach (var marker in objectMarkers.Values)
-            marker.IsVisible = false;
-
-        var services = DService.Instance();
-        var canShow = services.ClientState.IsLoggedIn && !services.ClientState.IsPvP &&
-                      !services.Condition[ConditionFlag.BetweenAreas] && !services.Condition[ConditionFlag.BetweenAreas51];
+        var canShow = DalamudServices.ClientState.IsLoggedIn && !DalamudServices.ClientState.IsPvP &&
+                      !DalamudServices.Condition[ConditionFlag.BetweenAreas] && !DalamudServices.Condition[ConditionFlag.BetweenAreas51];
         var agentMap = AgentMap.Instance();
-        UpdateAetherCurrentMarkers(
-            canShow && agentMap is not null ? agentMap->CurrentMapId : 0,
-            canShow && agentMap is not null ? agentMap->SelectedMapId : 0);
+        var currentMapID = canShow && agentMap is not null ? agentMap->CurrentMapId : 0;
+        var selectedMapID = canShow && agentMap is not null ? agentMap->SelectedMapId : 0;
+        UpdateAetherCurrentMarkers(currentMapID, selectedMapID);
         foreach (var marker in aetherCurrentMarkers)
             marker.IsVisible = canShow && config.AetherCurrents;
+
+        var now = Environment.TickCount64;
+        var stateChanged = canShow != lastObjectScanCanShow || currentMapID != lastObjectScanMapID;
+        if (!stateChanged && now < nextObjectScanTick)
+            return;
+
+        nextObjectScanTick    = now + 100;
+        lastObjectScanCanShow = canShow;
+        lastObjectScanMapID   = currentMapID;
+
+        foreach (var marker in objectMarkers.Values)
+            marker.IsVisible = false;
 
         var manager = GameObjectManager.Instance();
         if (!canShow || manager is null || agentMap is null || mapController is null ||
@@ -74,7 +90,7 @@ public sealed partial class MoreMinimapInformation
             if (!enabled || !obj->GetIsTargetable())
                 continue;
 
-            if (!TryGetAppearance(obj, out var iconID, out var color, out var size))
+            if (!TryGetAppearance(obj, out var iconID, out var markerColor, out var size))
                 continue;
 
             var isPlayer = obj->ObjectKind == ObjectKind.Pc;
@@ -99,18 +115,17 @@ public sealed partial class MoreMinimapInformation
             }
 
             var objectID = obj->GetGameObjectId();
-            if (marker.ObjectID != objectID || marker.MapId != agentMap->CurrentMapId)
+            if (marker.ObjectID != objectID || marker.MapId != currentMapID)
             {
                 marker.ObjectID    = objectID;
                 marker.TextTooltip = obj->NameString;
             }
 
-            marker.MapId    = agentMap->CurrentMapId;
+            marker.MapId    = currentMapID;
             marker.Position = new Vector2(obj->Position.X, obj->Position.Z);
             marker.Size     = new Vector2(size);
             if (!isPlayer && marker.IconId != iconID)
                 marker.IconId = iconID;
-            var markerColor = color.ToVector4().ToVector3();
             if (marker.MultiplyColor != markerColor)
                 marker.MultiplyColor = markerColor;
             marker.IsVisible     = true;
@@ -119,14 +134,14 @@ public sealed partial class MoreMinimapInformation
 
     private unsafe bool TryGetAppearance
     (
-        GameObject*    obj,
-        out uint       iconID,
-        out KnownColor color,
-        out float      size
+        GameObject* obj,
+        out uint    iconID,
+        out Vector3 color,
+        out float   size
     )
     {
         iconID = 0;
-        color  = KnownColor.White;
+        color  = DefaultMarkerColor;
         size   = 16f;
         switch (obj->ObjectKind)
         {
@@ -136,10 +151,10 @@ public sealed partial class MoreMinimapInformation
                     return false;
                 if (player->IsFriend)
                 {
-                    color = KnownColor.Orange;
+                    color = FriendMarkerColor;
                     return config.Friends;
                 }
-                color = KnownColor.Gray;
+                color = PlayerMarkerColor;
                 return config.Players;
 
             case ObjectKind.BattleNpc when config.Enemies && obj->SubKind == (byte)BattleNpcSubKind.Combatant:
@@ -282,7 +297,7 @@ public sealed partial class MoreMinimapInformation
                 pixels[offset + 3] = (byte)MathF.Round(255f * Math.Clamp((7f - distance) * 4f + 0.5f, 0f, 1f));
             }
         }
-        return DService.Instance().Texture.CreateFromRaw(RawImageSpecification.Rgba32(TEXTURE_SIZE, TEXTURE_SIZE), pixels,
+        return DalamudServices.TextureProvider.CreateFromRaw(RawImageSpecification.Rgba32(TEXTURE_SIZE, TEXTURE_SIZE), pixels,
             "MoreMinimapInformation.PlayerCircle");
     }
 

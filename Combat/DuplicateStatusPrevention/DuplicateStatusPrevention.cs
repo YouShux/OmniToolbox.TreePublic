@@ -114,13 +114,13 @@ public sealed unsafe partial class DuplicateStatusPrevention : OmniModuleBase
         }
 
         var canTargetSelf = action.CanTargetSelf && adjustedActionID != 7535;
-        var target = DService.Instance().ObjectTable.SearchByID(targetID);
+        var target = DalamudServices.ObjectTable.SearchByID(targetID);
         var detectionTarget = targetID is 0 or 0xE0000000 || targetID == LocalPlayerState.EntityID
-            ? DService.Instance().ObjectTable.LocalPlayer
+            ? DalamudServices.ObjectTable.LocalPlayer
             : target as IBattleChara;
         if (canTargetSelf && (target is null || !ActionManager.CanUseActionOnTarget(adjustedActionID, target.ToStruct())))
         {
-            detectionTarget = DService.Instance().ObjectTable.LocalPlayer;
+            detectionTarget = DalamudServices.ObjectTable.LocalPlayer;
         }
 
         if (!ShouldPrevent(rule, detectionTarget))
@@ -189,14 +189,14 @@ public sealed unsafe partial class DuplicateStatusPrevention : OmniModuleBase
         IBattleChara? target
     ) => rule.DetectionTarget switch
     {
-        StatusDetectionTarget.Self => HasStatus(DService.Instance().ObjectTable.LocalPlayer?.StatusList, rule.StatusID),
+        StatusDetectionTarget.Self => HasStatus(DalamudServices.ObjectTable.LocalPlayer?.StatusList, rule.StatusID),
         StatusDetectionTarget.Member => PartyHasStatus(rule.StatusID),
         StatusDetectionTarget.Target => HasStatus(target?.StatusList, rule.StatusID),
         _ => false
     };
 
     private static IBattleChara? GetCurrentTarget() =>
-        DService.Instance().ObjectTable.CreateObjectReference((nint)TargetSystem.Instance()->Target) as IBattleChara;
+        DalamudServices.ObjectTable.CreateObjectReference((nint)TargetSystem.Instance()->Target) as IBattleChara;
 
     private bool PartyHasStatus(uint statusID)
     {
@@ -207,7 +207,7 @@ public sealed unsafe partial class DuplicateStatusPrevention : OmniModuleBase
                 continue;
             }
 
-            if (DService.Instance().ObjectTable.CreateObjectReference((nint)partyMember.Object) is IBattleChara member &&
+            if (DalamudServices.ObjectTable.CreateObjectReference((nint)partyMember.Object) is IBattleChara member &&
                 HasStatus(member.StatusList, statusID))
             {
                 return true;

@@ -257,12 +257,11 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
             SaveHostConfig?.Invoke();
         }
 
-        var service = DService.Instance();
-        var player = service.ObjectTable.LocalPlayer;
-        var contentID = service.PlayerState.ContentId;
+        var player = DalamudServices.ObjectTable.LocalPlayer;
+        var contentID = DalamudServices.PlayerState.ContentId;
         ImGui.TableNextRow(ImGuiTableRowFlags.None, rowHeight);
         ImGui.TableSetColumnIndex(detailLayout ? 0 : 3);
-        using (ImRaii.Disabled(!service.ClientState.IsLoggedIn || !service.PlayerState.IsLoaded ||
+        using (ImRaii.Disabled(!DalamudServices.ClientState.IsLoggedIn || !DalamudServices.PlayerState.IsLoaded ||
                              player is null || contentID == 0 ||
                              config.Characters.Any(character => character.ContentID == contentID)))
         {
@@ -273,7 +272,7 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
                 {
                     ContentID = contentID,
                     CharacterName = player.Name.ToString(),
-                    WorldID = service.PlayerState.HomeWorld.RowId
+                    WorldID = DalamudServices.PlayerState.HomeWorld.RowId
                 });
                 SaveHostConfig?.Invoke();
             }
@@ -285,12 +284,11 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
         if (Activation.IsStopping || DalamudServices.IsUnloading || taskHelper is not { IsBusy: false } helper)
             return;
 
-        var service = DService.Instance();
-        var condition = service.Condition;
-        if (!service.ClientState.IsLoggedIn || !DalamudServices.PlayerState.IsLoaded ||
-            service.PlayerState.ContentId == 0 ||
-            !config.Characters.Any(character => character.Enabled && character.ContentID == service.PlayerState.ContentId) ||
-            service.ObjectTable.LocalPlayer is null ||
+        var condition = DalamudServices.Condition;
+        if (!DalamudServices.ClientState.IsLoggedIn || !DalamudServices.PlayerState.IsLoaded ||
+            DalamudServices.PlayerState.ContentId == 0 ||
+            !config.Characters.Any(character => character.Enabled && character.ContentID == DalamudServices.PlayerState.ContentId) ||
+            DalamudServices.ObjectTable.LocalPlayer is null ||
             !condition.IsIdle || condition.IsOnMount ||
             condition[ConditionFlag.Jumping] || condition[ConditionFlag.UsingFashionAccessory] ||
             LocalPlayerState.Instance().IsMoving)
@@ -321,7 +319,7 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
 
         helper.Enqueue(() =>
             {
-                if (DalamudServices.IsUnloading || !service.ClientState.IsLoggedIn)
+                if (DalamudServices.IsUnloading || !DalamudServices.ClientState.IsLoggedIn)
                     return true;
 
                 var currentManager = InventoryManager.Instance();

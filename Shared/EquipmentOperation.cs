@@ -1,24 +1,57 @@
 using Dalamud.Game.ClientState.Conditions;
+using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using OmenTools;
 using OmenTools.Extensions;
+using OmenTools.OmenService;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Operations;
 
 namespace OmniToolbox.TreePublic;
 
-internal sealed class EquipmentOperation
+internal sealed unsafe class EquipmentOperation
 (
     string service,
     IFeatureAccess access,
     EquipmentOperationCoordinator coordinator
 )
 {
+    private static readonly ConditionFlag[] AutoIdleAllowedConditions =
+    [
+        ConditionFlag.NormalConditions,
+        ConditionFlag.Swimming,
+        ConditionFlag.OnFreeTrial
+    ];
+
     internal OperationTracker Tracker { get; } = new(service);
 
     private uint classJob;
 
     internal bool IsBusy => Tracker.Current is not null;
+
+    internal bool IsCoordinatorBusy => coordinator.IsBusy;
+
+    internal static bool IsIdleForAutomation()
+    {
+        if (!DalamudServices.ClientState.IsLoggedIn || !DalamudServices.PlayerState.IsLoaded ||
+            DalamudServices.PlayerState.ContentId == 0 ||
+            DalamudServices.ObjectTable.LocalPlayer is not { IsDead: false, IsCasting: false } ||
+            !UIModule.IsScreenReady() || GameState.IsInPVPInstance ||
+            LocalPlayerState.Instance().IsMoving)
+            return false;
+
+        var condition = DalamudServices.Condition;
+        if (condition[ConditionFlag.Diving] || condition[ConditionFlag.InFlight] ||
+            condition[ConditionFlag.Mounted] || condition[ConditionFlag.RidingPillion] ||
+            condition[ConditionFlag.Jumping] || condition[ConditionFlag.UsingFashionAccessory])
+            return false;
+
+        if (condition.AsReadOnlySet().Except(AutoIdleAllowedConditions).Any())
+            return false;
+
+        var actionManager = ActionManager.Instance();
+        return actionManager != null && actionManager->AnimationLock <= 0;
+    }
 
     internal bool TryBegin(bool enabled, string kind, out string operationID, out string error)
     {
@@ -30,13 +63,12 @@ internal sealed class EquipmentOperation
         }
         if (!IsPlayerReady(out error))
             return false;
-        var services = DService.Instance();
-        if (services.ObjectTable.LocalPlayer is not { } player)
+        if (DalamudServices.ObjectTable.LocalPlayer is not { } player)
         {
             error = "character_unavailable";
             return false;
         }
-        var condition = services.Condition;
+        var condition = DalamudServices.Condition;
         if (player.IsCasting ||
             condition[ConditionFlag.Occupied39] || condition[ConditionFlag.Occupied] ||
             condition[ConditionFlag.OccupiedSummoningBell] || condition[ConditionFlag.TradeOpen])
@@ -52,7 +84,7 @@ internal sealed class EquipmentOperation
         classJob = player.ClassJob.RowId;
         try
         {
-            operationID = Tracker.Begin(kind, services.PlayerState.ContentId).OperationID;
+            operationID = Tracker.Begin(kind, DalamudServices.PlayerState.ContentId).OperationID;
         }
         catch
         {
@@ -72,9 +104,8 @@ internal sealed class EquipmentOperation
         }
         if (!IsPlayerReady(out error, allowQuestEvent))
             return false;
-        var services = DService.Instance();
-        if (services.ObjectTable.LocalPlayer is not { } player || Tracker.Current is not { } current ||
-            current.CharacterContentID != services.PlayerState.ContentId ||
+        if (DalamudServices.ObjectTable.LocalPlayer is not { } player || Tracker.Current is not { } current ||
+            current.CharacterContentID != DalamudServices.PlayerState.ContentId ||
             classJob != player.ClassJob.RowId)
         {
             error = "character_changed";
@@ -85,7 +116,7 @@ internal sealed class EquipmentOperation
     }
 
     internal bool Owns(string operationID) =>
-        Tracker.IsCurrent(operationID, DService.Instance().PlayerState.ContentId);
+        Tracker.IsCurrent(operationID, DalamudServices.PlayerState.ContentId);
 
     internal void Complete(OperationState state, string error = "")
     {
@@ -101,14 +132,13 @@ internal sealed class EquipmentOperation
 
     private static bool IsPlayerReady(out string error, bool allowQuestEvent = false)
     {
-        var services = DService.Instance();
-        if (!services.ClientState.IsLoggedIn || services.PlayerState.ContentId == 0 ||
-            services.ObjectTable.LocalPlayer is not { IsDead: false })
+        if (!DalamudServices.ClientState.IsLoggedIn || DalamudServices.PlayerState.ContentId == 0 ||
+            DalamudServices.ObjectTable.LocalPlayer is not { IsDead: false })
         {
             error = "character_unavailable";
             return false;
         }
-        var condition = services.Condition;
+        var condition = DalamudServices.Condition;
         if (!UIModule.IsScreenReady() || condition[ConditionFlag.InCombat] || condition[ConditionFlag.BetweenAreas] ||
             condition[ConditionFlag.BetweenAreas51] || condition[ConditionFlag.OccupiedInCutSceneEvent] ||
             condition[ConditionFlag.WatchingCutscene] || condition[ConditionFlag.WatchingCutscene78] ||

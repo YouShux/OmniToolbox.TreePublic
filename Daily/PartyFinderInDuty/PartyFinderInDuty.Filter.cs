@@ -4,7 +4,7 @@ using OmenTools.Interop.Game.Lumina;
 using OmniToolbox.UI.Theme;
 using OmniToolbox.UI.Widgets;
 
-namespace OmniToolbox.Modules;
+namespace OmniToolbox.TreePublic;
 
 public sealed partial class PartyFinderInDuty
 {

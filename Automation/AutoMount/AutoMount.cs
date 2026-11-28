@@ -80,14 +80,13 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
         activation.Add(dismountTasks);
         IsActionUsable = IsActionUsableSig.GetDelegate<IsActionUsableDelegate>();
 
-        var services = DService.Instance();
-        activation.OnStopping(() => services.ClientState.TerritoryChanged -= OnTerritoryChanged);
-        activation.OnStopping(() => services.ClientState.Logout -= OnLogout);
-        activation.OnStopping(() => services.Condition.ConditionChange -= OnConditionChanged);
+        activation.OnStopping(() => DalamudServices.ClientState.TerritoryChanged -= OnTerritoryChanged);
+        activation.OnStopping(() => DalamudServices.ClientState.Logout -= OnLogout);
+        activation.OnStopping(() => DalamudServices.Condition.ConditionChange -= OnConditionChanged);
         activation.OnStopping(() => UseActionManager.Instance().Unreg(OnPreUseAction));
-        services.ClientState.TerritoryChanged += OnTerritoryChanged;
-        services.ClientState.Logout += OnLogout;
-        services.Condition.ConditionChange += OnConditionChanged;
+        DalamudServices.ClientState.TerritoryChanged += OnTerritoryChanged;
+        DalamudServices.ClientState.Logout += OnLogout;
+        DalamudServices.Condition.ConditionChange += OnConditionChanged;
         if (!UseActionManager.Instance().RegPreUseAction(OnPreUseAction))
             throw new InvalidOperationException("Automatic mount action registration failed.");
         InitializeInteractionHooks(activation);
@@ -186,7 +185,7 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
             return;
 
         var request = new MountRequest(DalamudServices.PlayerState.ContentId,
-            territoryID ?? DService.Instance().ClientState.TerritoryType, trigger);
+            territoryID ?? DalamudServices.ClientState.TerritoryType, trigger);
         if (!IsMountRequestValid(request))
             return;
 
@@ -218,7 +217,7 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
                 mountTasks.Abort();
                 return true;
             }
-            return DService.Instance().Condition[ConditionFlag.Mounted];
+            return DalamudServices.Condition[ConditionFlag.Mounted];
         }, "Wait for mount", 5000);
         mountTasks.Enqueue(() => TryTakeOff(request), "Jump after mounting");
         mountTasks.DelayNext(50);
@@ -227,7 +226,7 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
 
     private bool TryMount(MountRequest request)
     {
-        var condition = DService.Instance().Condition;
+        var condition = DalamudServices.Condition;
         if (!IsMountSceneReady(request.TerritoryID))
             return false;
         if (!IsMountRequestValid(request) || condition.IsOnMount ||
@@ -244,10 +243,9 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
 
     internal bool TryMountForNavigation(out bool canMount, bool useRoulette = false)
     {
-        var services = DService.Instance();
-        var territoryID = services.ClientState.TerritoryType;
+        var territoryID = DalamudServices.ClientState.TerritoryType;
         var request = new MountRequest(DalamudServices.PlayerState.ContentId, territoryID, MountTrigger.Navigation);
-        var condition = services.Condition;
+        var condition = DalamudServices.Condition;
         canMount = IsMountRequestValid(request) && mountTasks is not { IsDisposed: true } &&
                    (!IsEnabled || mountTasks is not null);
         if (!canMount || !IsMountSceneReady(territoryID) || dismountTasks is { IsBusy: true } ||
@@ -271,7 +269,7 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
         if (pendingInteraction is not null || replayingInteraction)
             return false;
 
-        var condition = DService.Instance().Condition;
+        var condition = DalamudServices.Condition;
         if (condition.IsOccupiedInEvent || condition.IsCasting || condition[ConditionFlag.Jumping] ||
             condition[ConditionFlag.Mounting] || condition[ConditionFlag.Mounting71] ||
             condition[ConditionFlag.Unconscious] ||
@@ -305,18 +303,16 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
 
     private static bool IsMountSceneReady(uint territoryID)
     {
-        var services = DService.Instance();
-        return GameState.TerritoryType == territoryID && GameState.IsTerritoryLoaded && !services.Condition.IsBetweenAreas &&
-               UIModule.IsScreenReady() && services.ObjectTable.LocalPlayer is not null;
+        return GameState.TerritoryType == territoryID && GameState.IsTerritoryLoaded && !DalamudServices.Condition.IsBetweenAreas &&
+               UIModule.IsScreenReady() && DalamudServices.ObjectTable.LocalPlayer is not null;
     }
 
     private bool IsMountRequestValid(MountRequest request)
     {
-        var services = DService.Instance();
         if (IsAutomaticActionSuppressed?.Invoke() == true ||
-            mountTasks is not null && Activation.IsStopping || !services.ClientState.IsLoggedIn || request.ContentID == 0 ||
+            mountTasks is not null && Activation.IsStopping || !DalamudServices.ClientState.IsLoggedIn || request.ContentID == 0 ||
             request.ContentID != DalamudServices.PlayerState.ContentId ||
-            request.TerritoryID != services.ClientState.TerritoryType || services.ClientState.IsPvP ||
+            request.TerritoryID != DalamudServices.ClientState.TerritoryType || DalamudServices.ClientState.IsPvP ||
             !LuminaGetter.TryGetRow<TerritoryType>(request.TerritoryID, out var territory) || !territory.Mount ||
             (config.UseWhitelist ? !config.WhitelistZones.Contains(request.TerritoryID) :
                 config.BlacklistZones.Contains(request.TerritoryID)))
@@ -342,7 +338,7 @@ public sealed unsafe partial class AutoMount : OmniModuleBase
 
     private void TryTakeOff(MountRequest request)
     {
-        var condition = DService.Instance().Condition;
+        var condition = DalamudServices.Condition;
         var playerState = PlayerState.Instance();
         if (config.JumpAfterMount && IsMountRequestValid(request) && IsMountSceneReady(request.TerritoryID) &&
             playerState != null && playerState->CanFly &&

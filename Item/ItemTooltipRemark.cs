@@ -449,7 +449,7 @@ public sealed unsafe partial class ItemTooltipRemark : OmniModuleBase
         {
             var itemID = OmniContextMenu.GetTargetItemID(args);
             if (itemID == 0)
-                itemID = NormalizeItemID(DService.Instance().GameGUI.HoveredItem);
+                itemID = NormalizeItemID(DalamudServices.GameGUI.HoveredItem);
             if (itemID == 0)
                 return null;
 

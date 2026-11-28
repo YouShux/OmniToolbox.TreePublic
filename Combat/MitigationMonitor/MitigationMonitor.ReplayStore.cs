@@ -49,7 +49,7 @@ public sealed partial class MitigationMonitor
         }
 
         public string ExportDirectory =>
-            Path.Combine(DService.Instance().PI.GetPluginConfigDirectory(), EXPORT_DIRECTORY_NAME);
+            Path.Combine(DalamudServices.PluginInterface.GetPluginConfigDirectory(), EXPORT_DIRECTORY_NAME);
 
         private static ReplayDto ToDTO(MitigationCombatHistory history)
         {

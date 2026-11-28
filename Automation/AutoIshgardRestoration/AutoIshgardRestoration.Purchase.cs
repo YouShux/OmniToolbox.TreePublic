@@ -92,7 +92,7 @@ public sealed partial class AutoIshgardRestoration
         var owned = 0;
         foreach (var type in MainInventoryTypes)
         {
-            foreach (ref readonly var item in DService.Instance().GameInventory.GetInventoryItems(type))
+            foreach (ref readonly var item in DalamudServices.GameInventory.GetInventoryItems(type))
             {
                 if (item.IsEmpty) capacity += product.StackSize;
                 else if (item.BaseItemId == product.ItemID)
@@ -163,12 +163,11 @@ public sealed partial class AutoIshgardRestoration
     private unsafe void DriveScripPurchase()
     {
         EnsureScripHandlers();
-        var services = DService.Instance();
         var product = pendingScripProduct;
-        if (product is null || !services.ClientState.IsLoggedIn ||
-            services.ClientState.TerritoryType != FIRMAMENT_TERRITORY_ID ||
-            services.Condition[ConditionFlag.BetweenAreas] || services.Condition[ConditionFlag.BetweenAreas51] ||
-            services.Condition[ConditionFlag.InCombat])
+        if (product is null || !DalamudServices.ClientState.IsLoggedIn ||
+            DalamudServices.ClientState.TerritoryType != FIRMAMENT_TERRITORY_ID ||
+            DalamudServices.Condition[ConditionFlag.BetweenAreas] || DalamudServices.Condition[ConditionFlag.BetweenAreas51] ||
+            DalamudServices.Condition[ConditionFlag.InCombat])
         {
             FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.PurchaseStateInvalid"));
             return;
@@ -193,7 +192,7 @@ public sealed partial class AutoIshgardRestoration
         CloseAddon("HWDSupply");
         if (IsOccupied() || GetAddon("HWDSupply") != null || GetAddon("Request") != null) return;
         if (!IsPlayerMovable() || IsScripShopActive() || HasScripTransactionDialog()) return;
-        var player = DService.Instance().ObjectTable.LocalPlayer;
+        var player = DalamudServices.ObjectTable.LocalPlayer;
         if (player is null) return;
         scripEventOwned = true;
         var entityID = ((GameObject*)player.Address)->EntityId;

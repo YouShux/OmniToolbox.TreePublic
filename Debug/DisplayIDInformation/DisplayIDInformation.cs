@@ -64,7 +64,7 @@ public sealed partial class DisplayIDInformation
         }
 
         lifetime.OnStopping(() => FrameworkManager.Instance().Unreg(OnUpdate));
-        OnUpdate(DService.Instance().Framework);
+        OnUpdate(DalamudServices.Framework);
     }
 
     public override bool HasSettings => true;

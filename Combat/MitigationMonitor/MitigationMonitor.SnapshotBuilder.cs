@@ -386,7 +386,7 @@ public sealed partial class MitigationMonitor
 
         private static IGameObject? FindObject(uint id)
         {
-            var objectTable = DService.Instance().ObjectTable;
+            var objectTable = DalamudServices.ObjectTable;
             return CombatCharacterSnapshot.Find(id) ??
                    objectTable.SearchByID(id) ??
                    objectTable.SearchByEntityID(id);

@@ -47,10 +47,9 @@ public sealed class AutoFateSync : OmniModuleBase
             return;
         }
 
-        var services = DService.Instance();
-        var condition = services.Condition;
-        if (!services.ClientState.IsLoggedIn || condition.IsBetweenAreas ||
-            services.ObjectTable.LocalPlayer is null)
+        var condition = DalamudServices.Condition;
+        if (!DalamudServices.ClientState.IsLoggedIn || condition.IsBetweenAreas ||
+            DalamudServices.ObjectTable.LocalPlayer is null)
         {
             SetCurrentFate(0);
             return;
@@ -76,11 +75,10 @@ public sealed class AutoFateSync : OmniModuleBase
         requested = false;
         var fateID = target.FateID;
         if (fateID == 0) return true;
-        var services = DService.Instance();
-        var condition = services.Condition;
+        var condition = DalamudServices.Condition;
         var manager = FateManager.Instance();
-        if (manager == null || !services.ClientState.IsLoggedIn || condition.IsBetweenAreas ||
-            services.ObjectTable.LocalPlayer is not { } player)
+        if (manager == null || !DalamudServices.ClientState.IsLoggedIn || condition.IsBetweenAreas ||
+            DalamudServices.ObjectTable.LocalPlayer is not { } player)
             return false;
 
         var fate = manager->GetFateById(fateID);

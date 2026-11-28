@@ -71,21 +71,21 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
             EndReadyCheckHook      = null;
             ClearState();
         });
-        InitiateReadyCheckHook = DService.Instance().Hook.HookFromAddress<AgentReadyCheck.Delegates.InitiateReadyCheck>(
+        InitiateReadyCheckHook = DalamudServices.Hook.HookFromAddress<AgentReadyCheck.Delegates.InitiateReadyCheck>(
             AgentReadyCheck.MemberFunctionPointers.InitiateReadyCheck,
             OnInitiateReadyCheck);
         lifetime.Add(InitiateReadyCheckHook.Dispose);
         lifetime.OnStopping(InitiateReadyCheckHook.Disable);
         InitiateReadyCheckHook.Enable();
 
-        EndReadyCheckHook = DService.Instance().Hook.HookFromAddress<AgentReadyCheck.Delegates.EndReadyCheck>(
+        EndReadyCheckHook = DalamudServices.Hook.HookFromAddress<AgentReadyCheck.Delegates.EndReadyCheck>(
             AgentReadyCheck.MemberFunctionPointers.EndReadyCheck,
             OnEndReadyCheck);
         lifetime.Add(EndReadyCheckHook.Dispose);
         lifetime.OnStopping(EndReadyCheckHook.Disable);
         EndReadyCheckHook.Enable();
 
-        if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate))
+        if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate, 100))
         {
             throw new InvalidOperationException("Ready-check update registration failed.");
         }
@@ -94,13 +94,12 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
         lifetime.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= DrawOverlay);
         DalamudServices.PluginInterface.UiBuilder.Draw += DrawOverlay;
 
-        var services = DService.Instance();
-        lifetime.OnStopping(() => services.ClientState.Logout -= OnLogout);
-        services.ClientState.Logout += OnLogout;
-        lifetime.OnStopping(() => services.ClientState.TerritoryChanged -= OnTerritoryChanged);
-        services.ClientState.TerritoryChanged += OnTerritoryChanged;
-        lifetime.OnStopping(() => services.Condition.ConditionChange -= OnConditionChanged);
-        services.Condition.ConditionChange += OnConditionChanged;
+        lifetime.OnStopping(() => DalamudServices.ClientState.Logout -= OnLogout);
+        DalamudServices.ClientState.Logout += OnLogout;
+        lifetime.OnStopping(() => DalamudServices.ClientState.TerritoryChanged -= OnTerritoryChanged);
+        DalamudServices.ClientState.TerritoryChanged += OnTerritoryChanged;
+        lifetime.OnStopping(() => DalamudServices.Condition.ConditionChange -= OnConditionChanged);
+        DalamudServices.Condition.ConditionChange += OnConditionChanged;
     }
 
     public override bool HasSettings => true;
@@ -380,7 +379,7 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
         InitiateReadyCheckHook!.Original(agent);
         try
         {
-            if (!DService.Instance().ClientState.IsLoggedIn)
+            if (!DalamudServices.ClientState.IsLoggedIn)
             {
                 return;
             }
@@ -400,7 +399,7 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
         EndReadyCheckHook!.Original(agent);
         try
         {
-            if (!DService.Instance().ClientState.IsLoggedIn)
+            if (!DalamudServices.ClientState.IsLoggedIn)
             {
                 return;
             }
@@ -417,7 +416,7 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
 
     private void OnFrameworkUpdate(IFramework _)
     {
-        if (!DService.Instance().ClientState.IsLoggedIn)
+        if (!DalamudServices.ClientState.IsLoggedIn)
         {
             ClearState();
             return;
@@ -458,7 +457,7 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
         }
 
         if (config.ClearOnCombat ||
-            config.ClearOnInstancedCombat && instancedTerritories.Contains(DService.Instance().ClientState.TerritoryType))
+            config.ClearOnInstancedCombat && instancedTerritories.Contains(DalamudServices.ClientState.TerritoryType))
         {
             ClearState();
         }
@@ -551,7 +550,7 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
         members.Clear();
         var readyCheckEntries = agent->ReadyCheckEntries;
         var partyCount = Math.Min((int)groupManager->MainGroup.MemberCount, 8);
-        var localPlayerEntityID = DService.Instance().ObjectTable.LocalPlayer?.EntityID ?? 0;
+        var localPlayerEntityID = DalamudServices.ObjectTable.LocalPlayer?.EntityID ?? 0;
         var foundSelf = false;
         for (var index = 0; index < partyCount; index++)
         {

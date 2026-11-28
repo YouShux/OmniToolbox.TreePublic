@@ -34,7 +34,7 @@ public sealed unsafe class AltF4Exit : OmniModuleBase
     {
         activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
 
-        ExitFromWindowHook = DService.Instance().Hook.HookFromMemberFunction(
+        ExitFromWindowHook = DalamudServices.Hook.HookFromMemberFunction(
             typeof(Framework.MemberFunctionPointers),
             nameof(Framework.MemberFunctionPointers.ExitFromWindow),
             (Framework.Delegates.ExitFromWindow)ExitFromWindowDetour);

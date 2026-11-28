@@ -205,7 +205,7 @@ public sealed partial class AutoIshgardRestoration
 
         if (ticketsToPlay > 0)
         {
-            var npc = DService.Instance().ObjectTable
+            var npc = DalamudServices.ObjectTable
                 .FirstOrDefault(o => GetBaseID(o.Address) == LOTTERY_NPC_ID && o.IsTargetable);
             if (npc is null)
             {

@@ -135,7 +135,7 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
         });
         lifetime.OnStopping(SetVfxActiveHook.Disable);
         SetVfxActiveHook.Enable();
-        ActionEffectHook = DService.Instance().Hook.HookFromAddress<ActionEffectHandler.Delegates.Receive>(
+        ActionEffectHook = DalamudServices.Hook.HookFromAddress<ActionEffectHandler.Delegates.Receive>(
             ActionEffectHandler.MemberFunctionPointers.Receive,
             OnActionEffect);
         lifetime.Add(() =>
@@ -148,7 +148,7 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
         var eventSceneAddress = EventFramework.MemberFunctionPointers.ProcessEventPlay;
         if (eventSceneAddress == null)
             throw new InvalidOperationException("无法获取游戏剧情处理入口。");
-        EventSceneHook = DService.Instance().Hook.HookFromAddress<EventFramework.Delegates.ProcessEventPlay>(
+        EventSceneHook = DalamudServices.Hook.HookFromAddress<EventFramework.Delegates.ProcessEventPlay>(
             (nint)eventSceneAddress,
             OnEventScene);
         lifetime.Add(() =>
@@ -164,7 +164,7 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
         }
 
         lifetime.OnStopping(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
-        var clientState = DService.Instance().ClientState;
+        var clientState = DalamudServices.ClientState;
         lifetime.OnStopping(() => clientState.Logout -= OnLogout);
         clientState.Logout += OnLogout;
         lifetime.OnStopping(() => clientState.TerritoryChanged -= OnTerritoryChanged);
@@ -491,8 +491,7 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
 
     private void OnFrameworkUpdate(IFramework _)
     {
-        var services = DService.Instance();
-        if (!services.ClientState.IsLoggedIn || services.ObjectTable.LocalPlayer is null)
+        if (!DalamudServices.ClientState.IsLoggedIn || DalamudServices.ObjectTable.LocalPlayer is null)
         {
             ShowAll();
             RestoreHiddenHouses();
@@ -550,14 +549,14 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
 
         var namePlate = RaptureAtkUnitManager.Instance()->GetAddonByName("NamePlate");
         if ((namePlate == null || !namePlate->IsVisible) &&
-            !DService.Instance().Condition[ConditionFlag.Performing])
+            !DalamudServices.Condition[ConditionFlag.Performing])
         {
             return;
         }
 
         var localPlayer = (Character*)localGameObject;
         var isBound = GameState.TerritoryIntendedUse is not (TerritoryIntendedUse.OccultCrescent or TerritoryIntendedUse.Bozja) &&
-                      DService.Instance().Condition[ConditionFlag.BoundByDuty] &&
+                      DalamudServices.Condition[ConditionFlag.BoundByDuty] &&
                       localGameObject->EventId.ContentId != EventHandlerContent.TreasureHuntDirector;
         RefreshVisibilityContext(objectManager, localPlayer);
         var playerCount = 0;
@@ -919,9 +918,8 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
         {
             RestoreNPCVisibility();
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            DService.Instance().Log.Error(exception, "恢复剧情 NPC 显示失败，事件 ID：{EventID}，场景：{Scene}。", eventID.Id, scene);
         }
 
         EventSceneHook?.Original(framework, gameObject, eventID, scene, flags, parameters, count);
@@ -941,7 +939,7 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
         {
             if (config.HideGroundHealingEffects && header != null &&
                 TryGetGroundHealingVfxKind(header->ActionId, out var kind) &&
-                DService.Instance().ObjectTable.LocalPlayer is { } localPlayer)
+                DalamudServices.ObjectTable.LocalPlayer is { } localPlayer)
             {
                 SetGroundEffectDecision(
                     kind,
@@ -1120,7 +1118,7 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
         var outdoor = manager->OutdoorTerritory;
         var ward = manager->GetCurrentWard();
         var division = manager->GetCurrentDivision();
-        var context = ((nint)outdoor, DService.Instance().ClientState.TerritoryType, ward, division);
+        var context = ((nint)outdoor, DalamudServices.ClientState.TerritoryType, ward, division);
         if (yardContext != context)
         {
             hiddenYardObjects.Clear();
@@ -1238,7 +1236,7 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
             if (manager != null && manager->OutdoorTerritory != null &&
                 manager->CurrentTerritory == (HousingTerritory*)manager->OutdoorTerritory &&
                 yardContext == ((nint)manager->OutdoorTerritory,
-                    DService.Instance().ClientState.TerritoryType,
+                    DalamudServices.ClientState.TerritoryType,
                     manager->GetCurrentWard(), manager->GetCurrentDivision()) &&
                 !ShouldSuspendByCondition())
             {
@@ -1389,11 +1387,11 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
     };
 
     private static bool IsHousingTerritory() =>
-        DService.Instance().ClientState.TerritoryType is 339 or 340 or 341 or 641 or 979;
+        DalamudServices.ClientState.TerritoryType is 339 or 340 or 341 or 641 or 979;
 
     private static ulong GetOwnedHousePlots(sbyte ward)
     {
-        var territory = (ushort)DService.Instance().ClientState.TerritoryType;
+        var territory = (ushort)DalamudServices.ClientState.TerritoryType;
         if (ward < 0)
         {
             return 0;
@@ -1453,7 +1451,7 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
 
     private static bool ShouldProtectNPCs()
     {
-        var condition = DService.Instance().Condition;
+        var condition = DalamudServices.Condition;
         if (ShouldSuspendByCondition() ||
             condition[ConditionFlag.OccupiedInEvent] ||
             condition[ConditionFlag.OccupiedInQuestEvent])
@@ -1478,7 +1476,7 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
 
     private static bool ShouldHide(AutoHideUnitConfig unitConfig) =>
         unitConfig.HideAll ||
-        unitConfig.HideInCombat && DService.Instance().Condition[ConditionFlag.InCombat];
+        unitConfig.HideInCombat && DalamudServices.Condition[ConditionFlag.InCombat];
 
     private static bool ShouldTreatAsNonCharacterPet
     (
@@ -1493,7 +1491,7 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
 
     private static bool ShouldSuspendByCondition()
     {
-        var condition = DService.Instance().Condition;
+        var condition = DalamudServices.Condition;
         return condition.IsBetweenAreas ||
                condition[ConditionFlag.OccupiedInCutSceneEvent] ||
                condition.IsWatchingCutscene ||

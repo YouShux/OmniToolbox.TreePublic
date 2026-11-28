@@ -78,8 +78,8 @@ public sealed unsafe partial class AutoLogin
         };
         activation.Add(tasks);
         activation.OnStopping(() => addonEvents?.Dispose());
-        activation.OnStopping(() => DService.Instance().ClientState.Login -= OnLogin);
-        activation.OnStopping(() => DService.Instance().ClientState.Logout -= OnLogout);
+        activation.OnStopping(() => DalamudServices.ClientState.Login -= OnLogin);
+        activation.OnStopping(() => DalamudServices.ClientState.Logout -= OnLogout);
         activation.OnStopping(() => tasks.Abort());
         activation.OnStopping(() =>
         {
@@ -99,8 +99,8 @@ public sealed unsafe partial class AutoLogin
         tasks.TaskTimeout += OnTaskFailed;
         Activation.OnStopping(() => tasks.TaskGetException -= OnTaskFailed);
         tasks.TaskGetException += OnTaskFailed;
-        DService.Instance().ClientState.Login += OnLogin;
-        DService.Instance().ClientState.Logout += OnLogout;
+        DalamudServices.ClientState.Login += OnLogin;
+        DalamudServices.ClientState.Logout += OnLogout;
         addonEvents = new(DalamudServices.AddonLifecycle);
         addonEvents.Register(AddonEvent.PostSetup, "LobbyDKT", OnLobbyTravel);
         addonEvents.Register(AddonEvent.PostSetup, "_TitleMenu", OnLoginLobby);
@@ -343,7 +343,7 @@ public sealed unsafe partial class AutoLogin
 
     public AutoLoginTarget[] GetCurrentAccountTargets()
     {
-        var player = DService.Instance().ObjectTable.LocalPlayer;
+        var player = DalamudServices.ObjectTable.LocalPlayer;
         if (!GameState.IsLoggedIn || player is null)
             return [];
 
@@ -353,7 +353,7 @@ public sealed unsafe partial class AutoLogin
 
         var accountID = accountInfo->AccountID;
         var characterName = player.Name.ToString();
-        var homeWorldID = DService.Instance().PlayerState.HomeWorld.RowId;
+        var homeWorldID = DalamudServices.PlayerState.HomeWorld.RowId;
         var currentContentID = LocalPlayerState.ContentID;
         var hasCurrentCharacter = currentContentID != 0 &&
                                   accountInfo->Characters.Any(character => character.ContentID == currentContentID);
@@ -396,10 +396,10 @@ public sealed unsafe partial class AutoLogin
             return false;
         }
 
-        var current = DService.Instance().ObjectTable.LocalPlayer;
+        var current = DalamudServices.ObjectTable.LocalPlayer;
         if (current is not null &&
             current.Name.ToString().Equals(target.CharacterName, StringComparison.Ordinal) &&
-            DService.Instance().PlayerState.CurrentWorld.RowId == target.WorldID)
+            DalamudServices.PlayerState.CurrentWorld.RowId == target.WorldID)
         {
             return false;
         }
@@ -840,14 +840,14 @@ public sealed unsafe partial class AutoLogin
 
     private bool TryAddTarget()
     {
-        var localPlayer = DService.Instance().ObjectTable.LocalPlayer;
+        var localPlayer = DalamudServices.ObjectTable.LocalPlayer;
         if (localPlayer is null)
         {
             return false;
         }
 
         var target = new AutoLoginTarget(
-            DService.Instance().PlayerState.HomeWorld.RowId,
+            DalamudServices.PlayerState.HomeWorld.RowId,
             localPlayer.Name.ToString())
         {
             AccountID = LocalPlayerState.AccountID

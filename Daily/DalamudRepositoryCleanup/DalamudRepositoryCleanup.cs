@@ -373,7 +373,6 @@ public sealed class DalamudRepositoryCleanup : OmniModuleBase
 
     private void Fail(Exception exception)
     {
-        DalamudServices.PluginLog.Error(exception, "Repository cleanup failed.");
         SetStatus(string.Format(Text("Failed"), exception.GetBaseException().Message), true);
         OmniNotifier.Popup(Title, status, NotificationType.Error);
     }
@@ -382,8 +381,6 @@ public sealed class DalamudRepositoryCleanup : OmniModuleBase
     {
         status = value;
         statusIsError = isError;
-        if (isError)
-            DalamudServices.PluginLog.Warning(value);
     }
 
     private void ThrowIfError(string? error)

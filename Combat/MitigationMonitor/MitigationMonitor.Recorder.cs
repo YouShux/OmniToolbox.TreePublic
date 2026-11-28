@@ -35,7 +35,7 @@ public sealed partial class MitigationMonitor
 
         public void Register(FeatureLifetime lifetime)
         {
-            ReceiveHook = DService.Instance().Hook.HookFromAddress<ActionEffectHandler.Delegates.Receive>(
+            ReceiveHook = DalamudServices.Hook.HookFromAddress<ActionEffectHandler.Delegates.Receive>(
                 ActionEffectHandler.MemberFunctionPointers.Receive,
                 OnActionEffect);
             lifetime.Add(ReceiveHook.Dispose);
@@ -47,15 +47,14 @@ public sealed partial class MitigationMonitor
             }
 
             lifetime.Add(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
-            var services = DService.Instance();
-            services.DutyState.DutyWiped += OnDutyWiped;
-            lifetime.Add(() => services.DutyState.DutyWiped -= OnDutyWiped);
-            services.ClientState.Logout += OnLogout;
-            lifetime.Add(() => services.ClientState.Logout -= OnLogout);
-            services.ClientState.TerritoryChanged += OnTerritoryChanged;
-            lifetime.Add(() => services.ClientState.TerritoryChanged -= OnTerritoryChanged);
+            DalamudServices.DutyState.DutyWiped += OnDutyWiped;
+            lifetime.Add(() => DalamudServices.DutyState.DutyWiped -= OnDutyWiped);
+            DalamudServices.ClientState.Logout += OnLogout;
+            lifetime.Add(() => DalamudServices.ClientState.Logout -= OnLogout);
+            DalamudServices.ClientState.TerritoryChanged += OnTerritoryChanged;
+            lifetime.Add(() => DalamudServices.ClientState.TerritoryChanged -= OnTerritoryChanged);
 
-            if (services.ClientState.IsLoggedIn && !GameState.IsInPVPArea)
+            if (DalamudServices.ClientState.IsLoggedIn && !GameState.IsInPVPArea)
             {
                 lock (cacheSyncRoot)
                 {
@@ -114,8 +113,7 @@ public sealed partial class MitigationMonitor
             GameObjectId*                      targetEntityIds
         )
         {
-            var services = DService.Instance();
-            if (!services.ClientState.IsLoggedIn ||
+            if (!DalamudServices.ClientState.IsLoggedIn ||
                 header == null ||
                 effects == null ||
                 targetEntityIds == null ||
@@ -126,7 +124,7 @@ public sealed partial class MitigationMonitor
             }
 
             if (combatLog.ShouldSuppressWrites() ||
-                !services.Condition[ConditionFlag.InCombat])
+                !DalamudServices.Condition[ConditionFlag.InCombat])
             {
                 return;
             }
@@ -208,7 +206,7 @@ public sealed partial class MitigationMonitor
 
         private void OnFrameworkUpdate(IFramework _)
         {
-            if (!DService.Instance().ClientState.IsLoggedIn || ClearForPvp() || combatLog.ShouldSuppressWrites())
+            if (!DalamudServices.ClientState.IsLoggedIn || ClearForPvp() || combatLog.ShouldSuppressWrites())
             {
                 return;
             }
@@ -249,10 +247,9 @@ public sealed partial class MitigationMonitor
             bool     detectDeaths
         )
         {
-            var services = DService.Instance();
             friendlyEntityIds.Clear();
-            TrackFriendlyNoLock(services.ObjectTable.LocalPlayer, now, detectDeaths);
-            foreach (var partyMember in services.PartyList)
+            TrackFriendlyNoLock(DalamudServices.ObjectTable.LocalPlayer, now, detectDeaths);
+            foreach (var partyMember in DalamudServices.PartyList)
             {
                 if (partyMember.EntityId == 0 || !friendlyEntityIds.Add(partyMember.EntityId))
                 {
@@ -357,14 +354,14 @@ public sealed partial class MitigationMonitor
 
         private static IGameObject? FindObject(GameObjectId id)
         {
-            var objectTable = DService.Instance().ObjectTable;
+            var objectTable = DalamudServices.ObjectTable;
             return CombatCharacterSnapshot.Find(id.Id, id.ObjectId) ??
                    objectTable.SearchByID(id.Id) ??
                    objectTable.SearchByEntityID(id.ObjectId);
         }
 
         private static IGameObject? FindObject(uint entityID) =>
-            CombatCharacterSnapshot.Find(entityID) ?? DService.Instance().ObjectTable.SearchByEntityID(entityID);
+            CombatCharacterSnapshot.Find(entityID) ?? DalamudServices.ObjectTable.SearchByEntityID(entityID);
 
         private static string CreateShortName(string name)
         {
@@ -386,7 +383,7 @@ public sealed partial class MitigationMonitor
 
         private void OnDutyWiped(IDutyStateEventArgs _)
         {
-            if (!DService.Instance().ClientState.IsLoggedIn || GameState.IsInPVPArea)
+            if (!DalamudServices.ClientState.IsLoggedIn || GameState.IsInPVPArea)
             {
                 return;
             }

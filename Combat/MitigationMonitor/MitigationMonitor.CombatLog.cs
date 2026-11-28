@@ -34,7 +34,7 @@ public sealed partial class MitigationMonitor
         {
             lock (syncRoot)
             {
-                var inCombat = DService.Instance().Condition[ConditionFlag.InCombat];
+                var inCombat = DalamudServices.Condition[ConditionFlag.InCombat];
                 if (suppressRecordsUntilNextCombat && !inCombat)
                 {
                     sawOutOfCombatAfterWipe = true;
@@ -391,7 +391,7 @@ public sealed partial class MitigationMonitor
 
         private static bool IsTransitionOrCutscene()
         {
-            var condition = DService.Instance().Condition;
+            var condition = DalamudServices.Condition;
             return condition.IsBetweenAreas ||
                    condition.IsWatchingCutscene ||
                    condition[ConditionFlag.OccupiedInCutSceneEvent];
@@ -399,7 +399,7 @@ public sealed partial class MitigationMonitor
 
         private static string GetCurrentZoneDisplayName()
         {
-            var territoryID = DService.Instance().ClientState.TerritoryType;
+            var territoryID = DalamudServices.ClientState.TerritoryType;
             if (territoryID == 0 || !LuminaGetter.TryGetRow<LuminaTerritoryType>(territoryID, out var row))
             {
                 return territoryID == 0 ? string.Empty : $"#{territoryID}";

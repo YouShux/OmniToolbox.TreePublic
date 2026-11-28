@@ -30,7 +30,7 @@ public sealed unsafe partial class AetheryteModelReplacement
                         ?? throw new FileNotFoundException($"无法读取黑风海以太之光模型：{TEMPEST_MODEL_PATH}");
         var data = BuildTempestResource(source, modelFile.ModelBoundingBoxes.Min[1]);
         var fileName = $"sgbg_w_aet_999_omni_tempest_{Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant()}.sgb";
-        var directory = Path.Combine(DService.Instance().PI.GetPluginConfigDirectory(), nameof(AetheryteModelReplacement));
+        var directory = Path.Combine(DalamudServices.PluginInterface.GetPluginConfigDirectory(), nameof(AetheryteModelReplacement));
         var filePath = Path.Combine(directory, fileName);
         if (filePath.Length >= 260 || Encoding.UTF8.GetByteCount(filePath) >= 256)
         {
@@ -41,7 +41,7 @@ public sealed unsafe partial class AetheryteModelReplacement
         File.WriteAllBytes(filePath, data);
         tempestResourcePath = filePath.Replace('\\', '/').ToLowerInvariant();
         ReadUnpackedFile = ReadUnpackedFileSig.GetDelegate<ReadUnpackedFileDelegate>();
-        DoFileJobHook = DService.Instance().Hook.HookFromMemberFunction(
+        DoFileJobHook = DalamudServices.Hook.HookFromMemberFunction(
             typeof(FileThread.MemberFunctionPointers),
             "DoFileJob",
             (FileThread.Delegates.DoFileJob)DoFileJobDetour);

@@ -191,7 +191,7 @@ public sealed unsafe class BattleTalkAdjustments : OmniModuleBase
             config.UseWhitelist ? config.WhitelistTerritoryIDs : config.BlacklistTerritoryIDs,
             string.Empty);
 
-        if (settingsChanged && IsTerritoryAllowed(DService.Instance().ClientState.TerritoryType) &&
+        if (settingsChanged && IsTerritoryAllowed(DalamudServices.ClientState.TerritoryType) &&
             (!previewTimer.IsRunning || previewTimer.ElapsedMilliseconds > 10000))
         {
             var battleTalk = Addons.BattleTalk;
@@ -222,7 +222,7 @@ public sealed unsafe class BattleTalkAdjustments : OmniModuleBase
         }
 
         RestoreVisibility(addon);
-        if (!IsTerritoryAllowed(DService.Instance().ClientState.TerritoryType))
+        if (!IsTerritoryAllowed(DalamudServices.ClientState.TerritoryType))
         {
             if (addon->RootNode->IsVisible())
             {

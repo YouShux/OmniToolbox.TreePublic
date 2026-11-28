@@ -95,7 +95,7 @@ public sealed unsafe partial class ChocoboColorPreview
     private void DrawOverlay()
     {
         AtkUnitBase* addon = null;
-        if (!DService.Instance().ClientState.IsLoggedIn ||
+        if (!DalamudServices.ClientState.IsLoggedIn ||
             !AddonHelper.TryGetByName(BUDDY_ADDON_NAME, out addon) ||
             addon == null ||
             !addon->IsVisible ||

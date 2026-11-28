@@ -54,9 +54,8 @@ public sealed unsafe partial class MoreMinimapInformation
         foreach (var marker in aetherCurrentMarkers)
             UpdateMinimapIcon(marker, agentMap->CurrentMapId, halfSize, center, scaling, transform, circular);
 
-        var services = DService.Instance();
-        if (config.Enemies && services.ClientState.IsLoggedIn && !services.ClientState.IsPvP &&
-            !services.Condition[ConditionFlag.BetweenAreas] && !services.Condition[ConditionFlag.BetweenAreas51])
+        if (config.Enemies && DalamudServices.ClientState.IsLoggedIn && !DalamudServices.ClientState.IsPvP &&
+            !DalamudServices.Condition[ConditionFlag.BetweenAreas] && !DalamudServices.Condition[ConditionFlag.BetweenAreas51])
         {
             foreach (ref var marker in map.NaviMapMarkers)
             {
@@ -69,7 +68,7 @@ public sealed unsafe partial class MoreMinimapInformation
             }
         }
 
-        if (mapController?.HideKey is { } key && services.KeyState[key])
+        if (mapController?.HideKey is { } key && DalamudServices.KeyState[key])
             minimapRoot.IsVisible = false;
     }
 

@@ -1,6 +1,4 @@
 using OmniToolbox.UI.Widgets;
-using OmniToolbox.UI;
-using OmniToolbox.UI.Controls;
 using OmniToolbox.UI.Theme;
 
 namespace OmniToolbox.TreePublic;

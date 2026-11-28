@@ -103,10 +103,13 @@ public sealed partial class AutoIshgardRestoration
         return null;
     }
 
-    private static string GetJobName(uint jobID) =>
-        LuminaGetter.TryGetRow<ClassJob>(jobID, out var job)
-            ? job.Name.ExtractText()
+    private static string GetJobName(uint jobID)
+    {
+        var name = LuminaWrapper.GetJobName(jobID);
+        return name.Length != 0
+            ? name
             : string.Format(CultureInfo.InvariantCulture, OmniLoc.Get("Feature.AutoIshgardRestoration.UI.UnknownJob"), jobID);
+    }
 
     private static string FormatRecipe(RecipeOption recipe) =>
         string.Format(CultureInfo.InvariantCulture, OmniLoc.Get("Feature.AutoIshgardRestoration.UI.RecipeFormat"),

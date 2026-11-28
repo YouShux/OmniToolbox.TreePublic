@@ -49,7 +49,7 @@ public sealed unsafe partial class LargeCooldownCounter(LargeCooldownCounter.Set
         {
             UpdateHotbarSlotHook = null;
         });
-        UpdateHotbarSlotHook = DService.Instance().Hook.HookFromAddress<AddonActionBarBase.Delegates.UpdateHotbarSlot>(
+        UpdateHotbarSlotHook = DalamudServices.Hook.HookFromAddress<AddonActionBarBase.Delegates.UpdateHotbarSlot>(
             AddonActionBarBase.MemberFunctionPointers.UpdateHotbarSlot,
             OnUpdateHotbarSlot);
         lifetime.Add(UpdateHotbarSlotHook.Dispose);

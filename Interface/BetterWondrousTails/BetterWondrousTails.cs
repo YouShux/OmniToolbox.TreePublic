@@ -58,7 +58,7 @@ public sealed unsafe partial class BetterWondrousTails : OmniModuleBase
         addonEvents.Register(AddonEvent.PreDraw, CONTENT_LIST_ADDON_NAME, OnContentListEvent);
         addonEvents.Register(AddonEvent.PreFinalize, CONTENT_LIST_ADDON_NAME, OnContentListEvent);
 
-        DutySlotReceiveEventHook = DService.Instance().Hook.HookFromMemberFunction(
+        DutySlotReceiveEventHook = DalamudServices.Hook.HookFromMemberFunction(
             typeof(DutySlot.MemberFunctionPointers),
             nameof(DutySlot.MemberFunctionPointers.ReceiveEvent),
             (DutySlot.Delegates.ReceiveEvent)DutySlotReceiveEventDetour);

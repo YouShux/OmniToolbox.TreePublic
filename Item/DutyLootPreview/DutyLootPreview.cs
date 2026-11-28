@@ -131,7 +131,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
             activeDutyID = 0;
         }
 
-        if (DService.Instance().Condition.IsBetweenAreas || !UIModule.IsScreenReady())
+        if (DalamudServices.Condition.IsBetweenAreas || !UIModule.IsScreenReady())
         {
             activeDutyID = 0;
             window?.Close();
@@ -143,7 +143,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
 
     private void RefreshDuty()
     {
-        if (DService.Instance().Condition.IsBetweenAreas || !UIModule.IsScreenReady())
+        if (DalamudServices.Condition.IsBetweenAreas || !UIModule.IsScreenReady())
         {
             activeDutyID = 0;
             window?.Close();
@@ -168,7 +168,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
 
     private static uint GetActiveDutyID()
     {
-        if (!DService.Instance().ClientState.IsLoggedIn || GameState.IsInPVPArea)
+        if (!DalamudServices.ClientState.IsLoggedIn || GameState.IsInPVPArea)
         {
             return 0;
         }
@@ -271,7 +271,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                 : ((AtkUnitBase*)addon)->GetNodeById(4);
             var game = GameMain.Instance();
             var dutyID = game != null ? game->CurrentContentFinderConditionId : 0;
-            todoButton.IsVisible = DService.Instance().ClientState.IsLoggedIn &&
+            todoButton.IsVisible = DalamudServices.ClientState.IsLoggedIn &&
                                    dutyID != 0 &&
                                    ((AtkUnitBase*)addon)->IsVisible &&
                                    nameNode != null && nameNode->GetVisibility();
@@ -386,7 +386,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
 
         private void UpdateFinderButtons(bool hidden)
         {
-            if (!hidden && DService.Instance().ClientState.IsLoggedIn)
+            if (!hidden && DalamudServices.ClientState.IsLoggedIn)
             {
                 var theme = (int)AtkStage.Instance()->AtkUIColorHolder->ActiveColorThemeType;
                 if (buttonTheme != theme)
@@ -478,7 +478,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                 GetTooltip(button).IsVisible = false;
                 return;
             }
-            button.IsEnabled = DService.Instance().ClientState.IsLoggedIn && hasSelectedDuty;
+            button.IsEnabled = DalamudServices.ClientState.IsLoggedIn && hasSelectedDuty;
             PositionTooltip(GetTooltip(button), button);
         }
 
@@ -489,7 +489,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
     private static bool IsOverlayHidden()
     {
         var unitManager = RaptureAtkUnitManager.Instance();
-        return DService.Instance().Condition.IsBetweenAreas || !UIModule.IsScreenReady() || GameState.IsInPVPArea ||
+        return DalamudServices.Condition.IsBetweenAreas || !UIModule.IsScreenReady() || GameState.IsInPVPArea ||
                (unitManager != null && unitManager->IsEditingHudLayout);
     }
 

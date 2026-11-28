@@ -1,7 +1,6 @@
 using OmniToolbox.UI.Widgets;
 using System.Globalization;
 using OmenTools.Interop.Game.Lumina;
-using OmniToolbox.UI.Controls;
 using OmniToolbox.UI.Theme;
 
 namespace OmniToolbox.TreePublic;

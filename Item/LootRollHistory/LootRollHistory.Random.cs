@@ -51,11 +51,10 @@ public sealed partial class LootRollHistory
             var worldID = playerLink?.World.RowId ?? 0;
             if (playerLink is null)
             {
-                var services = DService.Instance();
-                var worlds = services.PartyList.Where(member => member.Name.TextValue == name)
+                var worlds = DalamudServices.PartyList.Where(member => member.Name.TextValue == name)
                                      .Select(member => member.World.RowId).ToList();
-                if (services.PlayerState.CharacterName == name)
-                    worlds.Add(services.PlayerState.HomeWorld.RowId);
+                if (DalamudServices.PlayerState.CharacterName == name)
+                    worlds.Add(DalamudServices.PlayerState.HomeWorld.RowId);
                 var knownWorlds = worlds.Where(id => id != 0).Distinct().Take(2).ToArray();
                 if (knownWorlds.Length == 1)
                     worldID = knownWorlds[0];
@@ -68,7 +67,6 @@ public sealed partial class LootRollHistory
             });
             return;
         }
-        DalamudServices.PluginLog.Warning("Roll history could not parse a /random chat message: {Message}", text);
     }
 
     private static Regex CreateRandomPattern(uint messageID)

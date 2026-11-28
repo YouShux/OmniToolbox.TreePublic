@@ -93,9 +93,8 @@ public sealed unsafe partial class BetterGlamourManagement
                 OmniLoc.Get(this, "Feature.BetterGlamourManagement.Copied"),
                 NotificationType.Success);
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            DalamudServices.PluginLog.Warning(exception, "[BetterGlamourManagement] Preset export failed.");
             OmniNotifier.Popup(Title, OmniLoc.Get("Transfer.ExportFailed"), NotificationType.Error);
         }
     }

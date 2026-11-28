@@ -87,20 +87,20 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
             MacroInputCallbackHook = null;
         });
         lifetime.OnStopping(() => MacroInputCallbackHook?.Disable());
-        ShowTooltipHook = DService.Instance().Hook.HookFromAddress<AddonActionBarBase.Delegates.ShowTooltip>(
+        ShowTooltipHook = DalamudServices.Hook.HookFromAddress<AddonActionBarBase.Delegates.ShowTooltip>(
             AddonActionBarBase.MemberFunctionPointers.ShowTooltip,
             OnShowTooltip);
         lifetime.Add(ShowTooltipHook.Dispose);
         lifetime.OnStopping(ShowTooltipHook.Disable);
         ShowTooltipHook.Enable();
 
-        MacroDropHook = DService.Instance().Hook.HookFromAddress<AtkDragDropManager.Delegates.Drop>(
+        MacroDropHook = DalamudServices.Hook.HookFromAddress<AtkDragDropManager.Delegates.Drop>(
             AtkDragDropManager.MemberFunctionPointers.Drop,
             OnMacroDrop);
         lifetime.Add(MacroDropHook.Dispose);
         lifetime.OnStopping(MacroDropHook.Disable);
         MacroDropHook.Enable();
-        MacroSaveHook = DService.Instance().Hook.HookFromAddress<RaptureMacroModule.Delegates.SetSavePendingFlag>(
+        MacroSaveHook = DalamudServices.Hook.HookFromAddress<RaptureMacroModule.Delegates.SetSavePendingFlag>(
             RaptureMacroModule.MemberFunctionPointers.SetSavePendingFlag, OnMacroSavePending);
         lifetime.Add(MacroSaveHook.Dispose);
         lifetime.OnStopping(MacroSaveHook.Disable);
@@ -108,10 +108,10 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         macroIconsDirty     = true;
         macroScanRetryUntil = Environment.TickCount64 + 30_000;
 
-        var condition = DService.Instance().Condition;
+        var condition = DalamudServices.Condition;
         lifetime.OnStopping(() => condition.ConditionChange -= OnConditionChanged);
         condition.ConditionChange += OnConditionChanged;
-        var clientState = DService.Instance().ClientState;
+        var clientState = DalamudServices.ClientState;
         lifetime.OnStopping(() => clientState.Login -= OnLogin);
         clientState.Login += OnLogin;
 
@@ -134,7 +134,7 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         lifetime.OnStopping(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
         if (AddonHelper.TryGetByName("Macro", out AddonMacro* addon) && IsMacroAddonVisible(addon))
             RefreshMacroUI(addon);
-        OnFrameworkUpdate(DService.Instance().Framework);
+        OnFrameworkUpdate(DalamudServices.Framework);
     }
 
     public override bool HasSettings => true;
@@ -183,7 +183,7 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
 
         if ((!config.CustomIcons || !macroIconsDirty) && pendingRefreshFrames <= 0)
             return;
-        if (DService.Instance().Condition.IsBetweenAreas)
+        if (DalamudServices.Condition.IsBetweenAreas)
         {
             return;
         }
@@ -382,7 +382,7 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         if (MacroInputCallbackHook is null && input != null && input->Callback != null)
         {
             Hook<MacroInputCallbackDelegate> inputCallbackHook = null!;
-            inputCallbackHook      = DService.Instance().Hook.HookFromAddress<MacroInputCallbackDelegate>(
+            inputCallbackHook      = DalamudServices.Hook.HookFromAddress<MacroInputCallbackDelegate>(
                 (nint)input->Callback, (callbackAddon, type, rawString, evaluatedString, eventKind) =>
                 {
                     var result = inputCallbackHook.Original(callbackAddon, type, rawString, evaluatedString, eventKind);
@@ -880,8 +880,8 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
     private bool ScanAllMacroCustomIcons()
     {
         var macroModule = RaptureMacroModule.Instance();
-        var contentID = DService.Instance().PlayerState.ContentId;
-        if (!DService.Instance().ClientState.IsLoggedIn || macroModule is null || contentID == 0 ||
+        var contentID = DalamudServices.PlayerState.ContentId;
+        if (!DalamudServices.ClientState.IsLoggedIn || macroModule is null || contentID == 0 ||
             macroModule->CharacterContentId != contentID)
             return false;
 

@@ -197,9 +197,8 @@ public sealed unsafe partial class HideNotificationPopups
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                DalamudServices.PluginLog.Warning(exception, "Unable to inspect banner preview texture {Path}.", path);
             }
             return Task.CompletedTask;
         });

@@ -15,7 +15,7 @@ public sealed partial class AutoIshgardRestoration
 
     private void BeginSubmission(string reason)
     {
-        if (DService.Instance().ClientState.TerritoryType != FIRMAMENT_TERRITORY_ID)
+        if (DalamudServices.ClientState.TerritoryType != FIRMAMENT_TERRITORY_ID)
         {
             FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.SubmissionRequiresFirmament"));
             return;

@@ -162,8 +162,8 @@ public sealed unsafe partial class DirectionalActionRelease : OmniModuleBase
                 return true;
             }
         }
-        else if (mode == DirectionalActionMode.Mouse && DService.Instance().ObjectTable.LocalPlayer is { } localPlayer &&
-                 DService.Instance().GameGUI.ScreenToWorld(ImGui.GetMousePos(), out var world))
+        else if (mode == DirectionalActionMode.Mouse && DalamudServices.ObjectTable.LocalPlayer is { } localPlayer &&
+                 DalamudServices.GameGUI.ScreenToWorld(ImGui.GetMousePos(), out var world))
         {
             var delta = world - localPlayer.Position;
             if (new Vector2(delta.X, delta.Z).LengthSquared() >= 1e-6f)
@@ -179,7 +179,7 @@ public sealed unsafe partial class DirectionalActionRelease : OmniModuleBase
 
     private static void ApplyRotation(float rotation)
     {
-        if (DService.Instance().ObjectTable.LocalPlayer is not { } localPlayer)
+        if (DalamudServices.ObjectTable.LocalPlayer is not { } localPlayer)
         {
             return;
         }

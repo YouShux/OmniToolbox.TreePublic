@@ -25,11 +25,10 @@ public sealed unsafe partial class AutoMount
         if (pendingInteraction is not null || replayingInteraction)
             return false;
 
-        var services = DService.Instance();
-        if (services.Condition.IsOnMount)
+        if (DalamudServices.Condition.IsOnMount)
             return true;
         var tasks = mountTasks;
-        if (tasks is null || tasks.IsDisposed || services.ObjectTable.LocalPlayer is null)
+        if (tasks is null || tasks.IsDisposed || DalamudServices.ObjectTable.LocalPlayer is null)
             return false;
 
         if (tasks.IsBusy)
@@ -37,7 +36,7 @@ public sealed unsafe partial class AutoMount
 
         var request = new MountRequest(
             DalamudServices.PlayerState.ContentId,
-            services.ClientState.TerritoryType,
+            DalamudServices.ClientState.TerritoryType,
             MountTrigger.Navigation);
         if (!IsMountRequestValid(request))
             return false;
@@ -45,7 +44,7 @@ public sealed unsafe partial class AutoMount
         tasks.Abort();
         tasks.TimeoutMS = 10_000;
         tasks.Enqueue(() => TryMount(request), "Mount for navigation", 5_000);
-        tasks.Enqueue(() => DService.Instance().Condition.IsOnMount, "Wait for mount", 5_000);
+        tasks.Enqueue(() => DalamudServices.Condition.IsOnMount, "Wait for mount", 5_000);
         return true;
     }
 
@@ -56,8 +55,7 @@ public sealed unsafe partial class AutoMount
 
         if (mountTasks is { IsDisposed: false } pendingMount)
             pendingMount.Abort();
-        var services = DService.Instance();
-        if (!services.Condition.IsOnMount)
+        if (!DalamudServices.Condition.IsOnMount)
             return true;
         var tasks = dismountTasks;
         if (tasks is null || tasks.IsDisposed)
@@ -68,7 +66,7 @@ public sealed unsafe partial class AutoMount
         tasks.Abort();
         MountCommand.Dismount();
         tasks.Enqueue(
-            () => !services.Condition.IsOnMount && !services.Condition[ConditionFlag.Jumping],
+            () => !DalamudServices.Condition.IsOnMount && !DalamudServices.Condition[ConditionFlag.Jumping],
             "Wait for dismount",
             1_500);
         return true;
@@ -107,7 +105,7 @@ public sealed unsafe partial class AutoMount
             return;
         }
 
-        if (!DService.Instance().Condition.IsOnMount)
+        if (!DalamudServices.Condition.IsOnMount)
         {
             CancelDismount();
             return;
@@ -117,8 +115,7 @@ public sealed unsafe partial class AutoMount
             !TryPrepareDismount(actionType, actionID, ref replayTargetID))
             return;
 
-        var services = DService.Instance();
-        var territoryID = services.ClientState.TerritoryType;
+        var territoryID = DalamudServices.ClientState.TerritoryType;
         var contentID = DalamudServices.PlayerState.ContentId;
         var classJob = LocalPlayerState.ClassJob;
         var replayActionType = actionType;
@@ -132,15 +129,15 @@ public sealed unsafe partial class AutoMount
         dismountTasks.Enqueue(() =>
         {
             if (IsAutomaticActionSuppressed?.Invoke() == true ||
-                Activation.IsStopping || !config.AutoDismount || !services.ClientState.IsLoggedIn ||
+                Activation.IsStopping || !config.AutoDismount || !DalamudServices.ClientState.IsLoggedIn ||
                 contentID != DalamudServices.PlayerState.ContentId ||
-                territoryID != services.ClientState.TerritoryType || classJob != LocalPlayerState.ClassJob ||
-                services.Condition.IsBetweenAreas || services.ObjectTable.LocalPlayer is null)
+                territoryID != DalamudServices.ClientState.TerritoryType || classJob != LocalPlayerState.ClassJob ||
+                DalamudServices.Condition.IsBetweenAreas || DalamudServices.ObjectTable.LocalPlayer is null)
                 return true;
-            if (services.Condition.IsOnMount || services.Condition[ConditionFlag.Jumping])
+            if (DalamudServices.Condition.IsOnMount || DalamudServices.Condition[ConditionFlag.Jumping])
                 return false;
             if (replayTargetID is not (0 or 0xE0000000) &&
-                services.ObjectTable.SearchByID(replayTargetID) is null)
+                DalamudServices.ObjectTable.SearchByID(replayTargetID) is null)
                 return true;
 
             return UseActionManager.Instance().UseAction(replayActionType, replayActionID, replayTargetID,
@@ -150,11 +147,10 @@ public sealed unsafe partial class AutoMount
 
     private bool TryPrepareDismount(ActionType type, uint actionID, ref ulong targetID)
     {
-        var services = DService.Instance();
-        var condition = services.Condition;
+        var condition = DalamudServices.Condition;
         var manager = ActionManager.Instance();
         var player = GameControl.GetLocalPlayer();
-        if (!services.ClientState.IsLoggedIn || services.ClientState.IsPvP || player == null || manager == null ||
+        if (!DalamudServices.ClientState.IsLoggedIn || DalamudServices.ClientState.IsPvP || player == null || manager == null ||
             !condition[ConditionFlag.Mounted] || condition[ConditionFlag.RidingPillion] ||
             condition[ConditionFlag.InFlight] || condition[ConditionFlag.Diving] ||
             condition[ConditionFlag.Jumping] || condition.IsOccupiedInEvent || condition.IsCasting ||

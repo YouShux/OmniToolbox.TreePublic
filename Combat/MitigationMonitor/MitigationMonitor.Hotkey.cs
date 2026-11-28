@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using OmniToolbox.UI.Widgets;
 using Dalamud.Plugin.Services;
 using OmenTools;
@@ -22,7 +23,7 @@ public sealed partial class MitigationMonitor
             MitigationHotkeyModifier.Alt
         ];
 
-        private static readonly HashSet<int> BindableKeys = BuildBindableKeys();
+        private static readonly FrozenSet<int> BindableKeys = BuildBindableKeys().ToFrozenSet();
 
         private bool capturing;
         private bool hotkeyHeld;
@@ -126,7 +127,7 @@ public sealed partial class MitigationMonitor
 
         private void OnFrameworkUpdate(IFramework _)
         {
-            if (!DService.Instance().ClientState.IsLoggedIn ||
+            if (!DalamudServices.ClientState.IsLoggedIn ||
                 GameState.IsInPVPArea ||
                 capturing ||
                 config.HideHotkey == 0)
@@ -216,13 +217,13 @@ public sealed partial class MitigationMonitor
 
         private static bool IsDown(int key)
         {
-            var keyState = DService.Instance().KeyState;
+            var keyState = DalamudServices.KeyState;
             return keyState.IsVirtualKeyValid(key) && keyState[key];
         }
 
         private static void ReleaseKey(int key)
         {
-            var keyState = DService.Instance().KeyState;
+            var keyState = DalamudServices.KeyState;
             if (keyState.IsVirtualKeyValid(key))
             {
                 keyState[key] = false;

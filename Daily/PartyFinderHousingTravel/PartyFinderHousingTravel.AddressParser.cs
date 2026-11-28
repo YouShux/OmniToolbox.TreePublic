@@ -1,10 +1,11 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using OmenTools.Info.Lumina;
 using HouseTerritory = OmenTools.Interop.Game.ExecuteCommand.Implementations.HousingCommand.HouseTerritory;
 
-namespace OmniToolbox.Modules;
+namespace OmniToolbox.TreePublic;
 
 public sealed partial class PartyFinderHousingTravel
 {
@@ -63,7 +64,7 @@ public sealed partial class PartyFinderHousingTravel
             int  Plot
         );
 
-        private static readonly Dictionary<string, HouseTerritory> Territories = new(StringComparer.Ordinal)
+        private static readonly FrozenDictionary<string, HouseTerritory> Territories = new Dictionary<string, HouseTerritory>(StringComparer.Ordinal)
         {
             ["海雾村"] = HouseTerritory.Mist,
             ["海雾"] = HouseTerritory.Mist,
@@ -86,15 +87,15 @@ public sealed partial class PartyFinderHousingTravel
             ["天穹"] = HouseTerritory.Empyreum,
             ["雪都"] = HouseTerritory.Empyreum,
             ["雪"] = HouseTerritory.Empyreum
-        };
+        }.ToFrozenDictionary(StringComparer.Ordinal);
 
-        private static readonly Dictionary<string, uint> WorldAliases = Sheets.CNWorlds.Values
+        private static readonly FrozenDictionary<string, uint> WorldAliases = Sheets.CNWorlds.Values
             .SelectMany(world => new[] { world.Name.ToString(), world.Name.ToString()[..2] }
                 .Distinct()
                 .Select(name => (Name: name, ID: world.RowId)))
             .GroupBy(world => world.Name, StringComparer.Ordinal)
             .Where(group => group.Count() == 1)
-            .ToDictionary(group => group.Key, group => group.First().ID, StringComparer.Ordinal);
+            .ToFrozenDictionary(group => group.Key, group => group.First().ID, StringComparer.Ordinal);
 
         private static readonly Regex TokenPattern = new(
             $@"(?<territory>{string.Join('|', Territories.Keys.OrderByDescending(name => name.Length).Select(Regex.Escape))})" +

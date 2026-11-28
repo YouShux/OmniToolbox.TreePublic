@@ -182,7 +182,7 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
 
     protected override void OnStart(FeatureLifetime activation)
     {
-        activation.OnStopping(() => DService.Instance().ClientState.ClassJobChanged -= OnClassJobChanged);
+        activation.OnStopping(() => DalamudServices.ClientState.ClassJobChanged -= OnClassJobChanged);
         activation.OnStopping(() => addonEvents?.Dispose());
 
         EnsureRules(config);
@@ -196,7 +196,7 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
         RegisterAutoSortAddon("InventoryRetainerLarge", () => QueueCategory("retainer"));
         RegisterAutoSortAddon("InventoryBuddy", () => QueueSaddlebags());
         RegisterAutoSortAddon("InventoryBuddy2", () => QueueSaddlebags());
-        DService.Instance().ClientState.ClassJobChanged += OnClassJobChanged;
+        DalamudServices.ClientState.ClassJobChanged += OnClassJobChanged;
     }
 
     protected override void OnStop()
@@ -635,10 +635,9 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
         bool   manual
     )
     {
-        var services = DService.Instance();
         if (Activation.IsStopping || !GameState.IsLoggedIn ||
-            !services.ClientState.IsLoggedIn ||
-            services.ObjectTable.LocalPlayer is null)
+            !DalamudServices.ClientState.IsLoggedIn ||
+            DalamudServices.ObjectTable.LocalPlayer is null)
         {
             return false;
         }
@@ -654,12 +653,12 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
         var isVisibleInventoryInteraction =
             category is "inventory" or "retainer" or "saddlebag" or "rightsaddlebag" && IsCategoryVisible(category) ||
             category == "inventory" && IsCategoryVisible("retainer");
-        if (!manual && !isVisibleInventoryInteraction && services.Condition.IsOccupiedInEvent)
+        if (!manual && !isVisibleInventoryInteraction && DalamudServices.Condition.IsOccupiedInEvent)
         {
             return false;
         }
 
-        if (!manual && !isVisibleInventoryInteraction && !services.Condition.IsIdle)
+        if (!manual && !isVisibleInventoryInteraction && !DalamudServices.Condition.IsIdle)
         {
             return false;
         }
@@ -768,11 +767,8 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
         GameState.TerritoryType != 0 &&
         (manual || !GameState.IsInPVPArea && GameState.ContentFinderCondition == 0);
 
-    private static bool IsAddonVisible(string addonName)
-    {
-        var addon = AddonHelper.GetByName(addonName);
-        return addon is not null && addon->IsVisible;
-    }
+    private static bool IsAddonVisible(string addonName) =>
+        OmniToolbox.Game.AddonVisibility.IsVisible(addonName);
 
     private static bool IsCategoryVisible(string category) => category switch
     {

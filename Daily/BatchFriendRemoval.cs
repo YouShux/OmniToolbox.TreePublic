@@ -66,7 +66,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
 
     protected override void OnStart(FeatureLifetime activation)
     {
-        activation.OnStopping(() => DService.Instance().ClientState.Logout -= OnLogout);
+        activation.OnStopping(() => DalamudServices.ClientState.Logout -= OnLogout);
 
         lastSettingsFrame = -1;
         tasks             = new()
@@ -75,7 +75,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
         };
         activation.Add(tasks);
         activation.OnStopping(tasks.Abort);
-        DService.Instance().ClientState.Logout += OnLogout;
+        DalamudServices.ClientState.Logout += OnLogout;
     }
 
     protected override void OnStop()
@@ -105,7 +105,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
     {
         var currentSnapshot = snapshot;
         var ownerContentID = DalamudServices.PlayerState.ContentId;
-        var loggedIn = DService.Instance().ClientState.IsLoggedIn && ownerContentID != 0;
+        var loggedIn = DalamudServices.ClientState.IsLoggedIn && ownerContentID != 0;
         var frame = ImGui.GetFrameCount();
         if (frame != lastSettingsFrame + 1 || settingsOwnerContentID != ownerContentID)
             refreshRequested = true;
@@ -390,7 +390,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
     {
         EndRequestHook!.Original(proxy);
         var ownerContentID = DalamudServices.PlayerState.ContentId;
-        if (!IsEnabled || !DService.Instance().ClientState.IsLoggedIn || ownerContentID == 0 ||
+        if (!IsEnabled || !DalamudServices.ClientState.IsLoggedIn || ownerContentID == 0 ||
             proxy != InfoProxyFriendList.Instance() || (proxy->EntryCount > 0 && proxy->CharData == null))
             return;
 
@@ -676,7 +676,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
         }
 
         SeStringParameter[] parameters = [new ReadOnlySeString(agent->SelectedPlayerName.AsSpan())];
-        var expectedText = DService.Instance().SeStringEvaluator.Evaluate(
+        var expectedText = DalamudServices.SeStringEvaluator.Evaluate(
             LuminaWrapper.GetAddonTextSeString(REMOVE_FRIEND_CONFIRM_TEXT_ID), parameters).ExtractText();
         var actualText = new ReadOnlySeString(confirmation->PromptText->NodeText.AsSpan()).ExtractText();
         if (expectedText.Length == 0 || actualText != expectedText)
@@ -730,7 +730,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
         if (!IsEnabled || version != Volatile.Read(ref operationVersion))
             return false;
 
-        if (DService.Instance().ClientState.IsLoggedIn && ownerContentID != 0 &&
+        if (DalamudServices.ClientState.IsLoggedIn && ownerContentID != 0 &&
             DalamudServices.PlayerState.ContentId == ownerContentID)
             return true;
 

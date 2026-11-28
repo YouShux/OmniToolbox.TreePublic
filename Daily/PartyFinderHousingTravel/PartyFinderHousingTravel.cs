@@ -15,9 +15,9 @@ using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.Teleport;
-using Address = OmniToolbox.Modules.PartyFinderHousingTravel.PartyFinderHousingAddressParser.Address;
+using Address = OmniToolbox.TreePublic.PartyFinderHousingTravel.PartyFinderHousingAddressParser.Address;
 
-namespace OmniToolbox.Modules;
+namespace OmniToolbox.TreePublic;
 
 [ModuleApiVersion(1)]
 public sealed partial class PartyFinderHousingTravel
@@ -51,8 +51,8 @@ public sealed partial class PartyFinderHousingTravel
 
     protected override unsafe void OnStart(FeatureLifetime activation)
     {
-        activation.OnStopping(() => DService.Instance().PartyFinder.ReceiveListing -= OnReceiveListing);
-        activation.OnStopping(() => DService.Instance().ClientState.Logout -= OnLogout);
+        activation.OnStopping(() => DalamudServices.PartyFinder.ReceiveListing -= OnReceiveListing);
+        activation.OnStopping(() => DalamudServices.ClientState.Logout -= OnLogout);
         activation.OnStopping(() => DalamudServices.AddonLifecycle.UnregisterListener(OnRecruitmentClosed));
 
         if (!featureGate.CanUsePrivateFeature(out var reason))
@@ -60,8 +60,8 @@ public sealed partial class PartyFinderHousingTravel
 
         menuEntry = new(this);
         ContextMenuManager.Instance().Reg(menuEntry);
-        DService.Instance().PartyFinder.ReceiveListing += OnReceiveListing;
-        DService.Instance().ClientState.Logout += OnLogout;
+        DalamudServices.PartyFinder.ReceiveListing += OnReceiveListing;
+        DalamudServices.ClientState.Logout += OnLogout;
         DalamudServices.AddonLifecycle.RegisterListener(AddonEvent.PreFinalize, "LookingForGroup", OnRecruitmentClosed);
         var agent = AgentLookingForGroup.Instance();
         if (agent != null && agent->IsAgentActive())

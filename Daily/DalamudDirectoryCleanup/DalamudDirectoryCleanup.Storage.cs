@@ -26,7 +26,7 @@ public sealed partial class DalamudDirectoryCleanup
         AddExpired(result, GetFiles(result, "dalamud-mcp", token).Where(file => IsInactiveMCPTrace(file.Name)),
             Category.Logs, LOG_RETENTION_DAYS, nowUTC);
         if (HasLauncherConfigRecovery(rootFiles))
-            AddExpired(result, rootFiles.Where(file => Matches(file.Name, @"^launcherConfigV3\.json\.broken-\d{17}$")),
+            AddExpired(result, rootFiles.Where(static file => BrokenLauncherConfigRegex().IsMatch(file.Name)),
                 Category.Backups, BACKUP_RETENTION_DAYS, nowUTC);
         foreach (var group in rootFiles.Where(file => IsConfigBackup(file.Name)).GroupBy(
                      file => file.Name[..file.Name.IndexOf(".bak-", StringComparison.OrdinalIgnoreCase)],
@@ -48,7 +48,7 @@ public sealed partial class DalamudDirectoryCleanup
 
     private static void AddCrashReports(ScanResult result, IReadOnlyList<FileInfo> rootFiles, DateTime nowUTC)
     {
-        var reports = rootFiles.Where(file => Matches(file.Name, @"^dalamud_appcrash_.+\.(?:log|dmp)$"))
+        var reports = rootFiles.Where(static file => AppCrashReportRegex().IsMatch(file.Name))
             .GroupBy(file => Path.GetFileNameWithoutExtension(file.Name), StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(group => group.Max(file => file.LastWriteTimeUtc))
             .ThenByDescending(group => group.Key, StringComparer.OrdinalIgnoreCase);
@@ -210,13 +210,13 @@ public sealed partial class DalamudDirectoryCleanup
         name.Equals("patcher.log", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("output.log", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("integrityreport.txt", StringComparison.OrdinalIgnoreCase) ||
-        Matches(name, @"^vcdiff-shim\d{8}\.log$") ||
-        Matches(name, @"^dalamud(?:\.boot|\.injector|\.crashhandler)?\.log$") ||
-        Matches(name, @"^(?:dalamud(?:\.boot|\.injector|\.crashhandler)?|output|patcher|argReader|aria2)(?:\.old\.log|\.log\.\d+)$");
+        VcdiffShimLogRegex().IsMatch(name) ||
+        DalamudRootLogRegex().IsMatch(name) ||
+        RotatedRootLogRegex().IsMatch(name);
 
     private static bool IsInactiveMCPTrace(string name)
     {
-        if (!Matches(name, @"^trace-[1-9][0-9]{0,9}\.jsonl(?:\.1)?$") ||
+        if (!McpTraceLogRegex().IsMatch(name) ||
             !int.TryParse(name.AsSpan(6, name.IndexOf('.') - 6), NumberStyles.None, CultureInfo.InvariantCulture, out var pid))
             return false;
 
@@ -236,15 +236,28 @@ public sealed partial class DalamudDirectoryCleanup
         rootFiles.Any(file => file.Name.Equals("launcherConfigV3.json.bak", StringComparison.OrdinalIgnoreCase) && file.Length > 0);
 
     private static bool IsConfigBackup(string name) =>
-        Matches(name, @"^(?:dalamudConfig|launcherConfigV3)\.json\.bak-\d{8}[-_]?\d{6,9}$");
+        ConfigBackupRegex().IsMatch(name);
 
-    private static bool Matches
-    (
-        string value,
-        string pattern
-    ) =>
-        Regex.IsMatch(value, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-            TimeSpan.FromMilliseconds(100));
+    [GeneratedRegex(@"^launcherConfigV3\.json\.broken-\d{17}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex BrokenLauncherConfigRegex();
+
+    [GeneratedRegex(@"^dalamud_appcrash_.+\.(?:log|dmp)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex AppCrashReportRegex();
+
+    [GeneratedRegex(@"^vcdiff-shim\d{8}\.log$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex VcdiffShimLogRegex();
+
+    [GeneratedRegex(@"^dalamud(?:\.boot|\.injector|\.crashhandler)?\.log$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex DalamudRootLogRegex();
+
+    [GeneratedRegex(@"^(?:dalamud(?:\.boot|\.injector|\.crashhandler)?|output|patcher|argReader|aria2)(?:\.old\.log|\.log\.\d+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex RotatedRootLogRegex();
+
+    [GeneratedRegex(@"^trace-[1-9][0-9]{0,9}\.jsonl(?:\.1)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex McpTraceLogRegex();
+
+    [GeneratedRegex(@"^(?:dalamudConfig|launcherConfigV3)\.json\.bak-\d{8}[-_]?\d{6,9}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex ConfigBackupRegex();
 
     private static CleanupResult DeleteSelected
     (

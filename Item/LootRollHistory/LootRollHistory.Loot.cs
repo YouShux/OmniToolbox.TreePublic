@@ -160,7 +160,7 @@ public sealed partial class LootRollHistory
         {
             if (!liveLoot.TryGetValue((notice.ChestID, notice.ChestItemIndex), out var localLoot))
                 return;
-            var local = DService.Instance().ObjectTable.LocalPlayer;
+            var local = DalamudServices.ObjectTable.LocalPlayer;
             if (local is null)
                 return;
             var choice = LootChoice.Pending;
@@ -253,8 +253,7 @@ public sealed partial class LootRollHistory
     private LootParticipant[] CaptureLootRoster()
     {
         var players = new List<LootParticipant>();
-        var services = DService.Instance();
-        foreach (var member in services.PartyList)
+        foreach (var member in DalamudServices.PartyList)
         {
             var name = member.Name.TextValue;
             if (member.EntityId is 0 or 0xE0000000 || string.IsNullOrWhiteSpace(name) ||
@@ -264,7 +263,7 @@ public sealed partial class LootRollHistory
             if (players.Count == MAX_LOOT_PARTICIPANTS)
                 break;
         }
-        if (services.ObjectTable.LocalPlayer is { } local && players.All(player => player.EntityID != local.EntityID) &&
+        if (DalamudServices.ObjectTable.LocalPlayer is { } local && players.All(player => player.EntityID != local.EntityID) &&
             players.Count < MAX_LOOT_PARTICIPANTS)
             players.Add(new(local.EntityID, local.Name, local.HomeWorld.RowId, LootChoice.Pending, null));
         return [.. players];
@@ -275,12 +274,12 @@ public sealed partial class LootRollHistory
         var known = record.Participants.FirstOrDefault(player => player.EntityID == entityID);
         if (known is not null)
             return known;
-        foreach (var member in DService.Instance().PartyList)
+        foreach (var member in DalamudServices.PartyList)
         {
             if (member.EntityId == entityID && !string.IsNullOrWhiteSpace(member.Name.TextValue))
                 return new(entityID, member.Name.TextValue, member.World.RowId, LootChoice.Pending, null);
         }
-        if (DService.Instance().ObjectTable.SearchByEntityID(entityID) is IPlayerCharacter player)
+        if (DalamudServices.ObjectTable.SearchByEntityID(entityID) is IPlayerCharacter player)
             return new(entityID, player.Name, player.HomeWorld.RowId, LootChoice.Pending, null);
         return new(entityID, $"{OmniLoc.Get(this, "Feature.LootRollHistory.Unknown")} ({entityID:X8})",
             0, LootChoice.Pending, null);
@@ -295,14 +294,13 @@ public sealed partial class LootRollHistory
             (homeWorldID == 0 || player.HomeWorldID == homeWorldID));
         if (known is not null)
             return known;
-        var services = DService.Instance();
-        foreach (var member in services.PartyList)
+        foreach (var member in DalamudServices.PartyList)
         {
             if (string.Equals(member.Name.TextValue, playerName, StringComparison.OrdinalIgnoreCase) &&
                 (homeWorldID == 0 || member.World.RowId == homeWorldID))
                 return new(member.EntityId, member.Name.TextValue, member.World.RowId, LootChoice.Pending, null);
         }
-        foreach (var gameObject in services.ObjectTable)
+        foreach (var gameObject in DalamudServices.ObjectTable)
         {
             if (gameObject is IPlayerCharacter player &&
                 string.Equals(player.Name, playerName, StringComparison.OrdinalIgnoreCase) &&
@@ -332,7 +330,7 @@ public sealed partial class LootRollHistory
         var nativeLoot = Loot.Instance();
         if (nativeLoot == null)
             return;
-        var local = DService.Instance().ObjectTable.LocalPlayer;
+        var local = DalamudServices.ObjectTable.LocalPlayer;
         foreach (ref readonly var slot in nativeLoot->Items)
         {
             if (slot.ChestObjectId is 0 or 0xE0000000 || slot.ChestItemIndex > byte.MaxValue ||

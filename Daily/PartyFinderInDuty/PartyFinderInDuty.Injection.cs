@@ -17,7 +17,7 @@ using OmenTools.Interop.Game.Lumina;
 using OmenTools.OmenService;
 using OmniToolbox.PublicBridge;
 
-namespace OmniToolbox.Modules;
+namespace OmniToolbox.TreePublic;
 
 public sealed partial class PartyFinderInDuty
 {

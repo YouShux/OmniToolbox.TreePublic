@@ -20,7 +20,7 @@ using OmniToolbox.Common.Module.Models;
 using OmniToolbox.PublicBridge;
 using TreeToolKit;
 
-namespace OmniToolbox.Modules;
+namespace OmniToolbox.TreePublic;
 
 [ModuleApiVersion(1)]
 public sealed unsafe partial class PartyFinderInDuty
@@ -109,7 +109,7 @@ public sealed unsafe partial class PartyFinderInDuty
         activation.OnStopping(IsActivatableHook.Disable);
         IsActivatableHook.Enable();
 
-        OpenListingHook = DService.Instance().Hook.HookFromMemberFunction(
+        OpenListingHook = DalamudServices.Hook.HookFromMemberFunction(
             typeof(AgentLookingForGroup.MemberFunctionPointers),
             nameof(AgentLookingForGroup.OpenListing),
             (AgentLookingForGroup.Delegates.OpenListing)OpenListingDetour);
@@ -117,7 +117,7 @@ public sealed unsafe partial class PartyFinderInDuty
         activation.OnStopping(OpenListingHook.Disable);
         OpenListingHook.Enable();
 
-        RequestListingsUpdateHook = DService.Instance().Hook.HookFromMemberFunction(
+        RequestListingsUpdateHook = DalamudServices.Hook.HookFromMemberFunction(
             typeof(AgentLookingForGroup.MemberFunctionPointers),
             nameof(AgentLookingForGroup.RequestListingsUpdate),
             (AgentLookingForGroup.Delegates.RequestListingsUpdate)RequestListingsUpdateDetour);
@@ -125,7 +125,7 @@ public sealed unsafe partial class PartyFinderInDuty
         activation.OnStopping(RequestListingsUpdateHook.Disable);
         RequestListingsUpdateHook.Enable();
 
-        RequestCategoryListingsHook = DService.Instance().Hook.HookFromMemberFunction(
+        RequestCategoryListingsHook = DalamudServices.Hook.HookFromMemberFunction(
             typeof(AgentLookingForGroup.MemberFunctionPointers),
             nameof(AgentLookingForGroup.RequestCategoryListings),
             (AgentLookingForGroup.Delegates.RequestCategoryListings)RequestCategoryListingsDetour);
@@ -145,14 +145,14 @@ public sealed unsafe partial class PartyFinderInDuty
         addonEvents.Register(AddonEvent.PreReceiveEvent, "LookingForGroup", OnPartyFinderReceiveEvent);
         addonEvents.Register(AddonEvent.PreHide, "LookingForGroup", OnPartyFinderHidden);
         addonEvents.Register(AddonEvent.PreFinalize, "LookingForGroup", OnPartyFinderClosed);
-        var agentLifecycle = DService.Instance().AgentLifecycle;
+        var agentLifecycle = DalamudServices.AgentLifecycle;
         agentLifecycle.RegisterListener(AgentEvent.PreReceiveEvent,
             Dalamud.Game.Agent.AgentId.LookingForGroup, OnAgentEvent);
         activation.OnStopping(() => agentLifecycle.UnregisterListener(OnAgentEvent));
-        var partyFinder = DService.Instance().PartyFinder;
+        var partyFinder = DalamudServices.PartyFinder;
         partyFinder.ReceiveListing += OnReceiveListing;
         activation.OnStopping(() => partyFinder.ReceiveListing -= OnReceiveListing);
-        FrameworkManager.Instance().Reg(OnFrameworkUpdate);
+        FrameworkManager.Instance().Reg(OnFrameworkUpdate, 100);
         activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
 
         var addon = AddonHelper.GetByName<AddonLookingForGroup>("LookingForGroup");
@@ -387,22 +387,20 @@ public sealed unsafe partial class PartyFinderInDuty
 
     private bool CanUseInDuty()
     {
-        var service = DService.Instance();
         return CanOperatePartyFinder() && IsInDuty &&
-               !service.Condition.IsBetweenAreas && !service.Condition.IsOccupiedInEvent;
+               !DalamudServices.Condition.IsBetweenAreas && !DalamudServices.Condition.IsOccupiedInEvent;
     }
 
     private bool CanOperatePartyFinder()
     {
-        var service = DService.Instance();
         var currentWorldID = DalamudServices.PlayerState.CurrentWorld.RowId;
         return IsEnabled && !Activation.IsStopping && !DalamudServices.IsUnloading &&
-               featureGate.CanUsePrivateFeature(out _) && service.ClientState.IsLoggedIn &&
+               featureGate.CanUsePrivateFeature(out _) && DalamudServices.ClientState.IsLoggedIn &&
                DalamudServices.PlayerState.IsLoaded && currentWorldID != 0 &&
-               Sheets.CNWorlds.ContainsKey(currentWorldID) && !service.Condition.IsBetweenAreas;
+               Sheets.CNWorlds.ContainsKey(currentWorldID) && !DalamudServices.Condition.IsBetweenAreas;
     }
 
-    private bool IsInDuty => DService.Instance().Condition.Any(
+    private bool IsInDuty => DalamudServices.Condition.Any(
         ConditionFlag.BoundByDuty, ConditionFlag.BoundByDuty56, ConditionFlag.BoundByDuty95);
 
     private bool UsesSharedData => CanOperatePartyFinder() && (IsInDuty || remoteDataCenterID != 0);

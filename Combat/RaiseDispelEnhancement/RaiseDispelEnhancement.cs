@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using OmniToolbox.UI.Widgets;
 using Dalamud.Interface.Textures;
 using Dalamud.Plugin.Services;
@@ -68,8 +69,8 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
             ["Feature.RaiseDispelEnhancement.WorldTextScale"] = "Feature.RaiseDispelEnhancement.WorldTextScale"
         });
 
-    private static readonly HashSet<uint>                           PartialDisplayJobs =
-        [23, 24, 25, 27, 28, 31, 33, 35, 36, 40];
+    private static readonly FrozenSet<uint>                           PartialDisplayJobs =
+        new uint[] { 23, 24, 25, 27, 28, 31, 33, 35, 36, 40 }.ToFrozenSet();
     private static readonly string[]                                DisplayColumns     =
         ["Party", "Alliance", "ShowWorldIcon", "ShowWorldText", "CasterName", "CastProgress", "List"];
     private readonly Dictionary<ulong, ActorState>                  states             = [];
@@ -82,7 +83,7 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
 
     protected override void OnStart(FeatureLifetime activation)
     {
-        dispelIcon ??= DService.Instance().Texture.GetFromGameIcon(new GameIconLookup(DISPEL_ICON_ID));
+        dispelIcon ??= DalamudServices.TextureProvider.GetFromGameIcon(new GameIconLookup(DISPEL_ICON_ID));
         defaultRaiseIconID = LuminaGetter.TryGetRow<LuminaStatus>(RAISE_STATUS_ID, out var status) ? status.Icon : 0;
         var lifetime = Activation;
         lifetime.Add(() =>
@@ -324,8 +325,7 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
             return;
         }
 
-        var services = DService.Instance();
-        if (!services.ClientState.IsLoggedIn || GameState.IsInPVPArea)
+        if (!DalamudServices.ClientState.IsLoggedIn || GameState.IsInPVPArea)
         {
             Clear();
             return;
@@ -393,10 +393,9 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
             return;
         }
 
-        var services = DService.Instance();
-        var gameObject = services.ObjectTable[actor.Index];
+        var gameObject = DalamudServices.ObjectTable[actor.Index];
         if (gameObject != null && gameObject.GameObjectID == actor.ObjectID &&
-            services.GameGUI.WorldToScreen(gameObject.Position, out var screenPosition))
+            DalamudServices.GameGUI.WorldToScreen(gameObject.Position, out var screenPosition))
         {
             DrawWorldMarker(drawList, screenPosition, state);
         }
@@ -701,8 +700,7 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
 
     private void OnFrameworkUpdate(IFramework _)
     {
-        var services = DService.Instance();
-        if (!services.ClientState.IsLoggedIn || GameState.IsInPVPArea)
+        if (!DalamudServices.ClientState.IsLoggedIn || GameState.IsInPVPArea)
         {
             Clear();
             return;
@@ -711,7 +709,7 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         try
         {
             if (config.DisplayRange == RaiseDispelDisplayRange.Partial &&
-                !PartialDisplayJobs.Contains(services.ObjectTable.LocalPlayer?.ClassJob.RowId ?? 0))
+                !PartialDisplayJobs.Contains(DalamudServices.ObjectTable.LocalPlayer?.ClassJob.RowId ?? 0))
             {
                 Clear();
                 return;
@@ -735,7 +733,7 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
             return;
 
         CombatCharacterSnapshot.Refresh();
-        var localPlayerEntityID = DService.Instance().ObjectTable.LocalPlayer?.EntityID ?? 0;
+        var localPlayerEntityID = DalamudServices.ObjectTable.LocalPlayer?.EntityID ?? 0;
         foreach (var player in CombatCharacterSnapshot.Players)
         {
             var actorKey = GetActorKey(player);
@@ -877,7 +875,7 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         }
         else if (!statusIconTextures.TryGetValue(iconID, out texture))
         {
-            texture                    = DService.Instance().Texture.GetFromGameIcon(new GameIconLookup(iconID));
+            texture                    = DalamudServices.TextureProvider.GetFromGameIcon(new GameIconLookup(iconID));
             statusIconTextures[iconID] = texture;
         }
 
@@ -1068,8 +1066,8 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
 
     private static ulong GetActorKey(IBattleChara player)
     {
-        var localPlayer = DService.Instance().ObjectTable.LocalPlayer;
-        var contentID = DService.Instance().PlayerState.ContentId;
+        var localPlayer = DalamudServices.ObjectTable.LocalPlayer;
+        var contentID = DalamudServices.PlayerState.ContentId;
         if (contentID != 0 && localPlayer != null && player.EntityID == localPlayer.EntityID)
         {
             return contentID;

@@ -83,7 +83,7 @@ public sealed partial class AutoIshgardRestoration
         activeItemID        = recipe.Value.ItemID;
         nextCheckAt         = DateTime.UtcNow;
 
-        if (DService.Instance().ClientState.TerritoryType != FIRMAMENT_TERRITORY_ID)
+        if (DalamudServices.ClientState.TerritoryType != FIRMAMENT_TERRITORY_ID)
         {
             firmamentTravelStartedByModule = tryTeleport(FIRMAMENT_TELEPORT_DESTINATION);
             if (!firmamentTravelStartedByModule)

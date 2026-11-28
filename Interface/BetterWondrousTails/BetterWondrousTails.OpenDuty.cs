@@ -73,9 +73,8 @@ public sealed unsafe partial class BetterWondrousTails
                 eventParam == 0 && eventData != null && eventData->MouseData.ButtonId == 0 && TryOpenDuty((NativeDutySlot*)slot))
                 return;
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            DService.Instance().Log.Error(exception, "Failed to open the Wondrous Tails duty.");
         }
 
         hook.Original(slot, eventType, eventParam, atkEvent, eventData);
@@ -83,7 +82,7 @@ public sealed unsafe partial class BetterWondrousTails
 
     private static bool TryOpenDuty(NativeDutySlot* slot)
     {
-        if ((uint)slot->index >= 16 || DService.Instance().Condition.IsBoundByDuty)
+        if ((uint)slot->index >= 16 || DalamudServices.Condition.IsBoundByDuty)
             return false;
 
         var addon = AddonHelper.GetByName(ADDON_NAME);

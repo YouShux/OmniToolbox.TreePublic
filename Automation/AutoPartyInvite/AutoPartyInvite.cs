@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Diagnostics;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Text;
@@ -96,15 +97,15 @@ public sealed unsafe partial class AutoPartyInvite : OmniModuleBase
     ];
 
     private static readonly HashSet<ushort>               SupportedChannelIDs    = [];
-    private static readonly HashSet<TerritoryIntendedUse> InvitableInstanceTypes =
-    [
+    private static readonly FrozenSet<TerritoryIntendedUse> InvitableInstanceTypes = new TerritoryIntendedUse[]
+    {
         TerritoryIntendedUse.Eureka,
         TerritoryIntendedUse.Diadem,
         TerritoryIntendedUse.Bozja,
         TerritoryIntendedUse.DelubrumReginae,
         TerritoryIntendedUse.DelubrumReginaeSavage,
         TerritoryIntendedUse.OccultCrescent
-    ];
+    }.ToFrozenSet();
 
     private readonly AutoPartyInviteConfig config;
     private readonly Queue<PendingInvite>  pendingInvites = [];
@@ -144,13 +145,13 @@ public sealed unsafe partial class AutoPartyInvite : OmniModuleBase
     protected override void OnStart(FeatureLifetime activation)
     {
         activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnUpdate));
-        MessageSourceHook = DService.Instance().Hook.HookFromMemberFunction(
+        MessageSourceHook = DalamudServices.Hook.HookFromMemberFunction(
             typeof(RaptureLogModule.MemberFunctionPointers),
             nameof(RaptureLogModule.MemberFunctionPointers.AddMsgSourceEntry),
             (AddMsgSourceEntryDelegate)OnAddMsgSourceEntry);
         activation.Add(MessageSourceHook);
         activation.OnStopping(MessageSourceHook.Disable);
-        if (!FrameworkManager.Instance().Reg(OnUpdate))
+        if (!FrameworkManager.Instance().Reg(OnUpdate, 100))
         {
             throw new InvalidOperationException("Auto party invite framework registration failed.");
         }
@@ -208,11 +209,10 @@ public sealed unsafe partial class AutoPartyInvite : OmniModuleBase
         XivChatType       chatType
     )
     {
-        var services = DService.Instance();
         if (!IsEnabled ||
-            !services.ClientState.IsLoggedIn ||
+            !DalamudServices.ClientState.IsLoggedIn ||
             contentID == 0 ||
-            contentID == services.PlayerState.ContentId ||
+            contentID == DalamudServices.PlayerState.ContentId ||
             !IsInAllowedTerritory() ||
             !IsAllowedChannel(chatType) ||
             logModule == null ||
@@ -282,7 +282,7 @@ public sealed unsafe partial class AutoPartyInvite : OmniModuleBase
             return;
         }
 
-        if (DService.Instance().Condition[ConditionFlag.BoundByDuty56] &&
+        if (DalamudServices.Condition[ConditionFlag.BoundByDuty56] &&
             InvitableInstanceTypes.Contains(GameState.TerritoryIntendedUse))
         {
             inviteProxy->InviteToPartyInInstanceByContentId(invite.ContentID);
@@ -333,8 +333,8 @@ public sealed unsafe partial class AutoPartyInvite : OmniModuleBase
 
     private bool IsInAllowedTerritory() =>
         config.UseWhitelist
-            ? config.WhitelistTerritoryIds.Contains(DService.Instance().ClientState.TerritoryType)
-            : !config.BlacklistTerritoryIds.Contains(DService.Instance().ClientState.TerritoryType);
+            ? config.WhitelistTerritoryIds.Contains(DalamudServices.ClientState.TerritoryType)
+            : !config.BlacklistTerritoryIds.Contains(DalamudServices.ClientState.TerritoryType);
 
     private bool IsAllowedChannel(XivChatType chatType) =>
         SupportedChannelIDs.Contains((ushort)chatType) &&
@@ -342,18 +342,17 @@ public sealed unsafe partial class AutoPartyInvite : OmniModuleBase
 
     private static bool CanInvite(ulong contentID)
     {
-        var services = DService.Instance();
-        if (!services.ClientState.IsLoggedIn ||
-            !services.PlayerState.IsLoaded ||
+        if (!DalamudServices.ClientState.IsLoggedIn ||
+            !DalamudServices.PlayerState.IsLoaded ||
             contentID == 0 ||
-            contentID == services.PlayerState.ContentId)
+            contentID == DalamudServices.PlayerState.ContentId)
         {
             return false;
         }
 
-        for (var index = 0; index < services.PartyList.Length; index++)
+        for (var index = 0; index < DalamudServices.PartyList.Length; index++)
         {
-            if (services.PartyList[index]?.ContentId == contentID)
+            if (DalamudServices.PartyList[index]?.ContentId == contentID)
             {
                 return false;
             }
@@ -373,8 +372,8 @@ public sealed unsafe partial class AutoPartyInvite : OmniModuleBase
         }
 
         return memberCount == 0 ||
-               services.PlayerState.EntityId != 0 &&
-               groupManager->MainGroup.IsEntityIdPartyLeader(services.PlayerState.EntityId);
+               DalamudServices.PlayerState.EntityId != 0 &&
+               groupManager->MainGroup.IsEntityIdPartyLeader(DalamudServices.PlayerState.EntityId);
     }
 
     internal readonly record struct Channel

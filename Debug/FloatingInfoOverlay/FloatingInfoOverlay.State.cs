@@ -63,10 +63,9 @@ internal sealed partial class FloatingInfoOverlay
                 }
             }
 
-            var services = DService.Instance();
-            IsActive = services.ClientState.IsLoggedIn &&
-                       !services.Condition.IsBetweenAreas &&
-                       services.ObjectTable.LocalPlayer is not null;
+            IsActive = DalamudServices.ClientState.IsLoggedIn &&
+                       !DalamudServices.Condition.IsBetweenAreas &&
+                       DalamudServices.ObjectTable.LocalPlayer is not null;
             if (!IsActive)
             {
                 ClearObjects();
@@ -79,7 +78,7 @@ internal sealed partial class FloatingInfoOverlay
             if (currentTick >= nextScanTick)
             {
                 nextScanTick = currentTick + 100 * Stopwatch.Frequency / 1000;
-                ScanObjects(services.ObjectTable.LocalPlayer!);
+                ScanObjects(DalamudServices.ObjectTable.LocalPlayer!);
                 return;
             }
 
@@ -97,7 +96,7 @@ internal sealed partial class FloatingInfoOverlay
             for (var index = 0; index < objects.Count; index++)
             {
                 var item = objects[index];
-                if (DService.Instance().GameGUI.WorldToScreen(item.Position, out var screenPosition))
+                if (DalamudServices.GameGUI.WorldToScreen(item.Position, out var screenPosition))
                 {
                     screenPositions[item.EntityID] = screenPosition;
                 }
@@ -131,7 +130,7 @@ internal sealed partial class FloatingInfoOverlay
             ClearGroups();
             seenEntityIds.Clear();
 
-            var objectTable = DService.Instance().ObjectTable;
+            var objectTable = DalamudServices.ObjectTable;
             var localPosition = localPlayer.Position;
             var range = Math.Clamp(config.Range, 5f, 200f);
             var maxObjects = Math.Clamp(config.MaxObjects, 1, 100);
@@ -160,7 +159,7 @@ internal sealed partial class FloatingInfoOverlay
                 var distance = Vector3.Distance(localPosition, gameObject.Position);
                 if (distance > range ||
                     config.OnlyCasting && gameObject is not IBattleChara { IsCasting: true } ||
-                    !DService.Instance().GameGUI.WorldToScreen(gameObject.Position, out var screenPosition))
+                    !DalamudServices.GameGUI.WorldToScreen(gameObject.Position, out var screenPosition))
                 {
                     continue;
                 }
@@ -417,7 +416,7 @@ internal sealed partial class FloatingInfoOverlay
         private void OnNonEntityTargetDetected(nint address)
         {
             if (!IsActive || !config.ShowNonEntityTargets || address == nint.Zero ||
-                DService.Instance().ObjectTable.LocalPlayer is not { } localPlayer)
+                DalamudServices.ObjectTable.LocalPlayer is not { } localPlayer)
             {
                 return;
             }
@@ -442,7 +441,7 @@ internal sealed partial class FloatingInfoOverlay
             }
 
             var distance = Vector3.Distance(localPosition, character->Position);
-            if (distance > range || !DService.Instance().GameGUI.WorldToScreen(character->Position, out var screenPosition))
+            if (distance > range || !DalamudServices.GameGUI.WorldToScreen(character->Position, out var screenPosition))
             {
                 return false;
             }
@@ -483,7 +482,7 @@ internal sealed partial class FloatingInfoOverlay
                 var distance = Vector3.Distance(localPosition, character->Position);
                 if (!NonEntityTargetVisibility.IsNonEntityTreasureTarget(character) ||
                     distance > range ||
-                    !DService.Instance().GameGUI.WorldToScreen(character->Position, out var screenPosition))
+                    !DalamudServices.GameGUI.WorldToScreen(character->Position, out var screenPosition))
                 {
                     nonEntityTargets.Remove(entityID);
                     continue;

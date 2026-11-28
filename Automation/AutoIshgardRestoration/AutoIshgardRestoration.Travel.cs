@@ -15,7 +15,7 @@ public sealed partial class AutoIshgardRestoration
 
     private void DriveWaitForFirmament()
     {
-        if (DService.Instance().ClientState.TerritoryType == FIRMAMENT_TERRITORY_ID)
+        if (DalamudServices.ClientState.TerritoryType == FIRMAMENT_TERRITORY_ID)
         {
             StopOwnedTeleport();
             movableSince = null;
@@ -39,7 +39,7 @@ public sealed partial class AutoIshgardRestoration
 
     private void DriveWaitForPlayerMovable()
     {
-        if (DService.Instance().ClientState.TerritoryType != FIRMAMENT_TERRITORY_ID)
+        if (DalamudServices.ClientState.TerritoryType != FIRMAMENT_TERRITORY_ID)
         {
             movableSince = null;
             status       = OmniLoc.Get(this, "Feature.AutoIshgardRestoration.WaitingForStableTerritory");
@@ -89,13 +89,13 @@ public sealed partial class AutoIshgardRestoration
 
     private void DriveMoveToInitialPoint(RecipeOption recipe)
     {
-        if (DService.Instance().ClientState.TerritoryType != FIRMAMENT_TERRITORY_ID)
+        if (DalamudServices.ClientState.TerritoryType != FIRMAMENT_TERRITORY_ID)
         {
             FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.LeftFirmamentDuringTravel"));
             return;
         }
 
-        var player = DService.Instance().ObjectTable.LocalPlayer;
+        var player = DalamudServices.ObjectTable.LocalPlayer;
         if (player is null)
         {
             status = OmniLoc.Get(this, "Feature.AutoIshgardRestoration.WaitingForPlayerPosition");

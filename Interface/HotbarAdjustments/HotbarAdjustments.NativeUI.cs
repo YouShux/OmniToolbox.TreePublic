@@ -17,7 +17,7 @@ public sealed unsafe partial class HotbarAdjustments
             if (!config.HideLocks)
                 return true;
 
-            var keyState = DService.Instance().KeyState;
+            var keyState = DalamudServices.KeyState;
             return config.ModifierKey switch
             {
                 1 => keyState[VirtualKey.MENU] || keyState[(VirtualKey)0xA4] || keyState[(VirtualKey)0xA5],

@@ -84,7 +84,7 @@ public sealed partial class FoodReminder : OmniModuleBase
             seenTargets.Clear();
             ClearReminderLinks();
         });
-        if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate))
+        if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate, 200))
         {
             throw new InvalidOperationException("Food reminder update registration failed.");
         }
@@ -98,7 +98,7 @@ public sealed partial class FoodReminder : OmniModuleBase
 
     public void CheckNow()
     {
-        if (!DService.Instance().ClientState.IsLoggedIn)
+        if (!DalamudServices.ClientState.IsLoggedIn)
         {
             return;
         }
@@ -128,7 +128,7 @@ public sealed partial class FoodReminder : OmniModuleBase
                 return;
             }
 
-            if (!DService.Instance().ClientState.IsLoggedIn ||
+            if (!DalamudServices.ClientState.IsLoggedIn ||
                 !IsAllowedTerritory() ||
                 countdownProcessed)
             {
@@ -146,26 +146,25 @@ public sealed partial class FoodReminder : OmniModuleBase
     private void CheckAndNotify()
     {
         seenTargets.Clear();
-        var services = DService.Instance();
-        if (services.ObjectTable.LocalPlayer is { } localPlayer)
+        if (DalamudServices.ObjectTable.LocalPlayer is { } localPlayer)
         {
             TryRemind(new(
                 localPlayer.Name,
                 GetJobName(localPlayer.ClassJob),
-                services.PlayerState.ContentId,
+                DalamudServices.PlayerState.ContentId,
                 localPlayer.GameObjectID,
                 localPlayer.EntityID,
                 GetFoodRemainingSeconds(localPlayer)));
         }
 
-        foreach (var member in services.PartyList)
+        foreach (var member in DalamudServices.PartyList)
         {
             if (member.EntityId == 0)
             {
                 continue;
             }
 
-            var memberObject = services.ObjectTable.SearchByEntityID(
+            var memberObject = DalamudServices.ObjectTable.SearchByEntityID(
                                    member.EntityId,
                                    OmenObjectTable.CharactersRange) as IBattleChara;
             TryRemind(new(
@@ -258,7 +257,7 @@ public sealed partial class FoodReminder : OmniModuleBase
 
     private void SendTestReminder()
     {
-        var local = DService.Instance().ObjectTable.LocalPlayer;
+        var local = DalamudServices.ObjectTable.LocalPlayer;
         var displayName = config.TargetNameMode == 1 && local is not null
             ? GetJobName(local.ClassJob)
             : local?.Name;
@@ -286,8 +285,8 @@ public sealed partial class FoodReminder : OmniModuleBase
 
     private bool IsAllowedTerritory() =>
         config.UseWhitelist
-            ? config.WhitelistTerritoryIds.Contains(DService.Instance().ClientState.TerritoryType)
-            : !config.BlacklistTerritoryIds.Contains(DService.Instance().ClientState.TerritoryType);
+            ? config.WhitelistTerritoryIds.Contains(DalamudServices.ClientState.TerritoryType)
+            : !config.BlacklistTerritoryIds.Contains(DalamudServices.ClientState.TerritoryType);
 
     private static float GetFoodRemainingSeconds(IBattleChara? target)
     {

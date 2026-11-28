@@ -96,7 +96,7 @@ public sealed partial class AutoSwitchConfiguration : OmniModuleBase
         Activation.OnStopping(CancelFlow);
         taskHelper.TaskTimeout += _ => CancelFlow();
         taskHelper.TaskGetException += _ => CancelFlow();
-        var clientState = DService.Instance().ClientState;
+        var clientState = DalamudServices.ClientState;
         Activation.OnStopping(() => clientState.TerritoryChanged -= OnTerritoryChanged);
         clientState.TerritoryChanged += OnTerritoryChanged;
         Activation.OnStopping(() => clientState.Login -= OnLogin);
@@ -123,7 +123,7 @@ public sealed partial class AutoSwitchConfiguration : OmniModuleBase
             QueueMatchingRule(territory);
     }
 
-    private void OnLogin() => QueueMatchingRule(DService.Instance().ClientState.TerritoryType);
+    private void OnLogin() => QueueMatchingRule(DalamudServices.ClientState.TerritoryType);
 
     private void OnLogout
     (
@@ -139,7 +139,7 @@ public sealed partial class AutoSwitchConfiguration : OmniModuleBase
     {
         CancelFlow();
         triggeredTerritory = territory;
-        if (taskHelper is null || !DService.Instance().ClientState.IsLoggedIn || territory == 0)
+        if (taskHelper is null || !DalamudServices.ClientState.IsLoggedIn || territory == 0)
             return;
 
         flowCancellation = CancellationTokenSource.CreateLinkedTokenSource(Activation.CancellationToken);
@@ -269,11 +269,11 @@ public sealed partial class AutoSwitchConfiguration : OmniModuleBase
         CancellationToken token,
         uint              territory
     ) => !token.IsCancellationRequested &&
-        IsEnabled && !DalamudServices.IsUnloading && DService.Instance().ClientState.IsLoggedIn &&
-        DService.Instance().ClientState.TerritoryType == territory;
+        IsEnabled && !DalamudServices.IsUnloading && DalamudServices.ClientState.IsLoggedIn &&
+        DalamudServices.ClientState.TerritoryType == territory;
 
     private static bool IsReady() => !DalamudServices.IsUnloading && GameState.IsLoggedIn && LocalPlayerState.Object is not null &&
-        GameState.IsTerritoryLoaded && !DService.Instance().Condition.IsBetweenAreas && UIModule.IsScreenReady();
+        GameState.IsTerritoryLoaded && !DalamudServices.Condition.IsBetweenAreas && UIModule.IsScreenReady();
 
     private static unsafe bool TryResolveGearset
     (

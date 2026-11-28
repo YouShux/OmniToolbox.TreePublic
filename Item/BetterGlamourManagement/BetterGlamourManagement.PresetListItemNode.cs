@@ -51,7 +51,7 @@ public sealed partial class BetterGlamourManagement
             var name = string.IsNullOrWhiteSpace(itemData.Name)
                 ? OmniLoc.Get("Feature.BetterGlamourManagement.WindowTitle")
                 : itemData.Name;
-            var gearsets = itemData.GetGearsetIndices(DService.Instance().PlayerState.ContentId);
+            var gearsets = itemData.GetGearsetIndices(DalamudServices.PlayerState.ContentId);
             var label = gearsets.Count > 0
                 ? string.Format(
                     OmniLoc.Get("Feature.BetterGlamourManagement.PresetList.Bound"),

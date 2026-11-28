@@ -41,13 +41,13 @@ public sealed partial class SkillMonitor
 
         public void Draw()
         {
-            if (!DService.Instance().ClientState.IsLoggedIn)
+            if (!DalamudServices.ClientState.IsLoggedIn)
             {
                 return;
             }
 
-            var localPlayer = DService.Instance().ObjectTable.LocalPlayer;
-            if ((config.HideOutOfCombat && !DService.Instance().Condition[ConditionFlag.InCombat]) ||
+            var localPlayer = DalamudServices.ObjectTable.LocalPlayer;
+            if ((config.HideOutOfCombat && !DalamudServices.Condition[ConditionFlag.InCombat]) ||
                 (config.HideWeaponSheathed && localPlayer is not null &&
                  !localPlayer.StatusFlags.HasFlag(StatusFlags.WeaponOut)))
             {

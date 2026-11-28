@@ -244,7 +244,7 @@ public sealed partial class BetterGlamourManagement
                     TextureCoordinates = buttonData.Coordinates,
                     TextureSize = new(24, 24),
                     Size = new(24, 24),
-                    TextTooltip = DService.Instance().SeStringEvaluator.Evaluate(LuminaWrapper.GetAddonTextSeString(buttonData.TooltipID)),
+                    TextTooltip = DalamudServices.SeStringEvaluator.Evaluate(LuminaWrapper.GetAddonTextSeString(buttonData.TooltipID)),
                     OnClick = () => portraitPreview.ClickNativeButton(nativeNode)
                 };
                 button.AttachNode(this);
@@ -257,7 +257,7 @@ public sealed partial class BetterGlamourManagement
 
         protected override unsafe void OnUpdate(AtkUnitBase* addon)
         {
-            var contentID = DService.Instance().ClientState.IsLoggedIn ? DService.Instance().PlayerState.ContentId : 0;
+            var contentID = DalamudServices.ClientState.IsLoggedIn ? DalamudServices.PlayerState.ContentId : 0;
             if (pendingGearsetRefresh || contentID != gearsetContentID)
             {
                 pendingGearsetRefresh = false;
@@ -601,7 +601,7 @@ public sealed partial class BetterGlamourManagement
         {
             gearsetOptions.Clear();
             gearsetOptions.Add(new(-1, OmniLoc.Get("Feature.BetterGlamourManagement.ClearGearsetBindings")));
-            var boundIndices = selectedPreset?.GetGearsetIndices(DService.Instance().PlayerState.ContentId);
+            var boundIndices = selectedPreset?.GetGearsetIndices(DalamudServices.PlayerState.ContentId);
             for (var index = 0; index < 100; index++)
             {
                 if (BetterGlamourManagement.TryGetGearsetName(index, out var name))
@@ -618,7 +618,7 @@ public sealed partial class BetterGlamourManagement
                 return;
             BuildGearsetOptions();
             gearsetDropDownNode.Options = gearsetOptions.ConvertAll(static option => option.Label);
-            var contentID = DService.Instance().ClientState.IsLoggedIn ? DService.Instance().PlayerState.ContentId : 0;
+            var contentID = DalamudServices.ClientState.IsLoggedIn ? DalamudServices.PlayerState.ContentId : 0;
             gearsetDropDownNode.IsEnabled = contentID != 0;
             var indices = preset.GetGearsetIndices(contentID);
             gearsetDropDownNode.SelectedOption = indices.Count > 0

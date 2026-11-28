@@ -33,7 +33,7 @@ public sealed unsafe partial class AutoMount
 
     private void InitializeInteractionHooks(FeatureLifetime activation)
     {
-        var hooks = DService.Instance().Hook;
+        var hooks = DalamudServices.Hook;
         UseInteractionActionHook = hooks.HookFromMemberFunction(
             typeof(ActionManager.MemberFunctionPointers), nameof(ActionManager.MemberFunctionPointers.UseAction),
             (ActionManager.Delegates.UseAction)UseInteractionActionDetour);
@@ -61,14 +61,14 @@ public sealed unsafe partial class AutoMount
         activation.OnStopping(OpenObjectInteractionHook.Disable);
         activation.OnStopping(CancelDismount);
 
-        SetInteractionHooksEnabled(DService.Instance().Condition[ConditionFlag.Mounted]);
+        SetInteractionHooksEnabled(DalamudServices.Condition[ConditionFlag.Mounted]);
     }
 
     private void SetInteractionHooksEnabled(bool enabled)
     {
         if (UseInteractionItemHook is null || UseInteractionItemHook.IsDisposed)
             return;
-        enabled = enabled && config.DismountOnInteraction && DService.Instance().Condition[ConditionFlag.Mounted];
+        enabled = enabled && config.DismountOnInteraction && DalamudServices.Condition[ConditionFlag.Mounted];
         UseInteractionActionHook.Toggle(enabled);
         UseInteractionLocationHook.Toggle(enabled);
         UseInteractionItemHook.Toggle(enabled);
@@ -188,14 +188,13 @@ public sealed unsafe partial class AutoMount
     {
         if (observingInteraction || replayingInteraction || issuingAutomaticAction)
             return false;
-        var services = DService.Instance();
         var sceneBlock = GetInteractionSceneBlockReason();
         var sceneReady = sceneBlock is null;
         var canObserve = config.DismountOnInteraction && dismountTasks is { IsDisposed: false } &&
-            services.Framework.IsInFrameworkUpdateThread && sceneReady &&
-            services.Condition[ConditionFlag.Mounted] &&
-            (!services.Condition[ConditionFlag.Jumping] || services.Condition[ConditionFlag.InFlight]) &&
-            !services.Condition[ConditionFlag.Mounting] && !services.Condition[ConditionFlag.Mounting71];
+            DalamudServices.Framework.IsInFrameworkUpdateThread && sceneReady &&
+            DalamudServices.Condition[ConditionFlag.Mounted] &&
+            (!DalamudServices.Condition[ConditionFlag.Jumping] || DalamudServices.Condition[ConditionFlag.InFlight]) &&
+            !DalamudServices.Condition[ConditionFlag.Mounting] && !DalamudServices.Condition[ConditionFlag.Mounting71];
         if (canObserve)
             return true;
         if (pendingInteraction is not null)
@@ -205,13 +204,12 @@ public sealed unsafe partial class AutoMount
 
     private string? GetInteractionSceneBlockReason()
     {
-        var services = DService.Instance();
-        var condition = services.Condition;
+        var condition = DalamudServices.Condition;
         return Activation.IsStopping ? "stopping" :
             IsAutomaticActionSuppressed?.Invoke() == true ? "automation-suppressed" :
-            !services.ClientState.IsLoggedIn ? "logged-out" :
-            services.ClientState.IsPvP ? "pvp" :
-            services.ObjectTable.LocalPlayer is null ? "player-unavailable" :
+            !DalamudServices.ClientState.IsLoggedIn ? "logged-out" :
+            DalamudServices.ClientState.IsPvP ? "pvp" :
+            DalamudServices.ObjectTable.LocalPlayer is null ? "player-unavailable" :
             condition.IsBetweenAreas ? "between-areas" :
             condition.IsOccupiedInEvent ? "occupied" :
             condition.IsCasting ? "casting" :
@@ -280,12 +278,9 @@ public sealed unsafe partial class AutoMount
             {
                 QueueInteractionDismount(request);
             }
-            catch (Exception exception)
+            catch (Exception)
             {
                 CancelDismount();
-                DalamudServices.PluginLog.Error(exception,
-                    "[AutoMount] 交互下坐骑请求排队失败：{Kind}，动作 {ActionID}，目标 {TargetID}",
-                    request.Kind, request.ActionID, request.TargetID);
             }
         }
         return result;
@@ -296,7 +291,7 @@ public sealed unsafe partial class AutoMount
         if (messageID is 7704 or 7710 or 7764)
             return true;
         if (messageID == 7777)
-            return DService.Instance().Condition[ConditionFlag.InFlight];
+            return DalamudServices.Condition[ConditionFlag.InFlight];
 
         // 579 是通用状态拒绝，物品还须明确禁止骑乘使用。
         if (messageID != 579 || request.ActionType != ActionType.Item ||
@@ -304,7 +299,7 @@ public sealed unsafe partial class AutoMount
             !item.ItemAction.IsValid || !item.ItemAction.Value.Action.IsValid)
             return false;
 
-        return DService.Instance().Condition[ConditionFlag.InFlight] ||
+        return DalamudServices.Condition[ConditionFlag.InFlight] ||
                !item.ItemAction.Value.Action.Value.CanUseWhileMounted;
     }
 
@@ -312,15 +307,15 @@ public sealed unsafe partial class AutoMount
     {
         var tasks = dismountTasks;
         if (tasks is null || tasks.IsDisposed || !IsInteractionCurrent(request) ||
-            !DService.Instance().Condition[ConditionFlag.Mounted] ||
+            !DalamudServices.Condition[ConditionFlag.Mounted] ||
             pendingInteraction == request && tasks.IsBusy)
         {
             return;
         }
 
-        var inFlight = DService.Instance().Condition[ConditionFlag.InFlight];
+        var inFlight = DalamudServices.Condition[ConditionFlag.InFlight];
         var landingPosition = Vector3.Zero;
-        if (inFlight && (DService.Instance().ObjectTable.LocalPlayer is not { } player ||
+        if (inFlight && (DalamudServices.ObjectTable.LocalPlayer is not { } player ||
                          !RaycastHelper.TryGetGroundPosition(player.Position, out landingPosition)))
         {
             return;
@@ -349,7 +344,7 @@ public sealed unsafe partial class AutoMount
                     CancelDismount();
                     return true;
                 }
-                var condition = DService.Instance().Condition;
+                var condition = DalamudServices.Condition;
                 if (condition[ConditionFlag.InFlight] || condition[ConditionFlag.Jumping])
                     return false;
                 landingController.Enabled = false;
@@ -363,13 +358,13 @@ public sealed unsafe partial class AutoMount
             if (!ReferenceEquals(pendingInteraction, request))
                 return;
             if (!IsInteractionCurrent(request) ||
-                DService.Instance().Condition[ConditionFlag.InFlight] ||
-                DService.Instance().Condition[ConditionFlag.Jumping])
+                DalamudServices.Condition[ConditionFlag.InFlight] ||
+                DalamudServices.Condition[ConditionFlag.Jumping])
             {
                 CancelDismount();
                 return;
             }
-            if (!DService.Instance().Condition[ConditionFlag.Mounted])
+            if (!DalamudServices.Condition[ConditionFlag.Mounted])
                 return;
             issuingAutomaticAction = true;
             try
@@ -392,7 +387,7 @@ public sealed unsafe partial class AutoMount
                 pendingInteraction = null;
                 return true;
             }
-            var condition = DService.Instance().Condition;
+            var condition = DalamudServices.Condition;
             var manager = ActionManager.Instance();
             if (condition.IsOnMount || condition[ConditionFlag.InFlight] ||
                 condition[ConditionFlag.Jumping] || condition[ConditionFlag.Mounting] ||
@@ -424,7 +419,7 @@ public sealed unsafe partial class AutoMount
     private bool IsInteractionCurrent(InteractionRequest request) =>
         config.DismountOnInteraction && GetInteractionSceneBlockReason() is null && request.ContentID != 0 &&
         request.ContentID == DalamudServices.PlayerState.ContentId &&
-        request.TerritoryID == DService.Instance().ClientState.TerritoryType &&
+        request.TerritoryID == DalamudServices.ClientState.TerritoryType &&
         request.ClassJob == LocalPlayerState.ClassJob;
 
     private static InteractionRequest? CaptureInteractionInventory(InteractionRequest request)
@@ -552,7 +547,7 @@ public sealed unsafe partial class AutoMount
     private sealed record InteractionRequest(InteractionKind Kind)
     {
         public ulong ContentID { get; } = DalamudServices.PlayerState.ContentId;
-        public uint TerritoryID { get; } = DService.Instance().ClientState.TerritoryType;
+        public uint TerritoryID { get; } = DalamudServices.ClientState.TerritoryType;
         public uint ClassJob { get; } = LocalPlayerState.ClassJob;
         public ulong SelectedTargetID { get; } = GetInteractionTargetID();
         public ActionType ActionType { get; init; }

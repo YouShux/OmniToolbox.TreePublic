@@ -243,7 +243,7 @@ public sealed partial class DalamudDirectoryCleanup : OmniModuleBase
                 .Select(static plugin => plugin.InternalName).ToHashSet(StringComparer.OrdinalIgnoreCase);
             protectedPluginNames.Add(ownDirectory.Name);
             protectedPluginNames.Add("AEAssistV3");
-            if (!FrameworkManager.Instance().Reg(CollectResults))
+            if (!FrameworkManager.Instance().Reg(CollectResults, 100))
                 throw new InvalidOperationException("Directory cleanup completion registration failed.");
 
             cancellation?.Dispose();

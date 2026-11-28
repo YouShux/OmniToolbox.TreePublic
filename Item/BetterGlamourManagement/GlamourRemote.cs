@@ -143,7 +143,7 @@ public sealed unsafe partial class BetterGlamourManagement
             if (action is "save" or "delete" or "apply" or "preview-draft")
             {
                 if (!request.TryGetProperty("revision", out var revision) ||
-                    revision.GetString() != Revision(config.Presets, DService.Instance().PlayerState.ContentId))
+                    revision.GetString() != Revision(config.Presets, DalamudServices.PlayerState.ContentId))
                     throw new InvalidOperationException("方案已在另一端更改，请刷新后重试。");
             }
 
@@ -260,7 +260,7 @@ public sealed unsafe partial class BetterGlamourManagement
                         var gearsetIndex = gearsetValue.GetInt32();
                         if (gearsetIndex < -1 || gearsetIndex > 99)
                             throw new InvalidDataException("职业套装无效。");
-                        var currentIndices = preset.GetGearsetIndices(DService.Instance().PlayerState.ContentId);
+                        var currentIndices = preset.GetGearsetIndices(DalamudServices.PlayerState.ContentId);
                         if (gearsetIndex != currentIndices.FirstOrDefault(-1))
                             gearsetIndices = gearsetIndex < 0 ? [] : [gearsetIndex];
                     }
@@ -385,7 +385,7 @@ public sealed unsafe partial class BetterGlamourManagement
 
     private string RemoteSnapshot(bool includeAssets)
     {
-        var contentID = DService.Instance().PlayerState.ContentId;
+        var contentID = DalamudServices.PlayerState.ContentId;
         var gearsets = new List<object>();
         for (var i = 0; i < 100; i++)
         {

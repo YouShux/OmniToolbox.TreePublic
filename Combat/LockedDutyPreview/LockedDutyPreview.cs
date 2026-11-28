@@ -1,3 +1,5 @@
+using Dalamud.Game.Addon.Lifecycle;
+using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
@@ -49,6 +51,7 @@ public sealed unsafe partial class LockedDutyPreview
     private readonly List<LockedDutyPreviewRow> incompleteRows           = [];
     private readonly List<LockedDutyPreviewRow> excludedRows             = [];
     private LockedDutyPreviewNativeUI?          nativeUI;
+    private bool                                contentsFinderOpen;
     private bool                                contentsFinderWasVisible;
     private LockedDutyPreviewView               currentView;
     private long                                nextRefreshTick;
@@ -56,8 +59,11 @@ public sealed unsafe partial class LockedDutyPreview
     protected override void OnStart(FeatureLifetime activation)
     {
         var lifetime = Activation;
+        contentsFinderOpen = AddonHelper.TryGetByName(CONTENTS_FINDER_ADDON_NAME, out var initialAddon) &&
+                             initialAddon->IsVisible;
         lifetime.Add(() =>
         {
+            contentsFinderOpen       = false;
             contentsFinderWasVisible = false;
             nextRefreshTick          = 0;
             currentView              = LockedDutyPreviewView.Locked;
@@ -68,6 +74,18 @@ public sealed unsafe partial class LockedDutyPreview
         nativeUI = new(OnViewChanged, OnExclude, OnRestore, row => OpenWiki(row.Name), name => ImGui.SetClipboardText(name));
         lifetime.Add(DisposeNativeUI);
 
+        DalamudServices.AddonLifecycle.RegisterListener(AddonEvent.PostSetup, CONTENTS_FINDER_ADDON_NAME, OnContentsFinderOpened);
+        DalamudServices.AddonLifecycle.RegisterListener(AddonEvent.PostShow, CONTENTS_FINDER_ADDON_NAME, OnContentsFinderOpened);
+        DalamudServices.AddonLifecycle.RegisterListener(AddonEvent.PostHide, CONTENTS_FINDER_ADDON_NAME, OnContentsFinderClosed);
+        DalamudServices.AddonLifecycle.RegisterListener(AddonEvent.PreFinalize, CONTENTS_FINDER_ADDON_NAME, OnContentsFinderClosed);
+        lifetime.OnStopping(() =>
+        {
+            DalamudServices.AddonLifecycle.UnregisterListener(AddonEvent.PostSetup, CONTENTS_FINDER_ADDON_NAME, OnContentsFinderOpened);
+            DalamudServices.AddonLifecycle.UnregisterListener(AddonEvent.PostShow, CONTENTS_FINDER_ADDON_NAME, OnContentsFinderOpened);
+            DalamudServices.AddonLifecycle.UnregisterListener(AddonEvent.PostHide, CONTENTS_FINDER_ADDON_NAME, OnContentsFinderClosed);
+            DalamudServices.AddonLifecycle.UnregisterListener(AddonEvent.PreFinalize, CONTENTS_FINDER_ADDON_NAME, OnContentsFinderClosed);
+        });
+
         if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate))
         {
             throw new InvalidOperationException("Locked-duty preview update registration failed.");
@@ -76,6 +94,15 @@ public sealed unsafe partial class LockedDutyPreview
         lifetime.OnStopping(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
         lifetime.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= DrawOverlay);
         DalamudServices.PluginInterface.UiBuilder.Draw += DrawOverlay;
+    }
+
+    private void OnContentsFinderOpened(AddonEvent type, AddonArgs args) => contentsFinderOpen = true;
+
+    private void OnContentsFinderClosed(AddonEvent type, AddonArgs args)
+    {
+        contentsFinderOpen       = false;
+        contentsFinderWasVisible = false;
+        nativeUI?.Close();
     }
 
     public override bool HasSettings => true;
@@ -99,7 +126,14 @@ public sealed unsafe partial class LockedDutyPreview
             return;
         }
 
-        if (!DService.Instance().ClientState.IsLoggedIn ||
+        if (!contentsFinderOpen)
+        {
+            if (nativeUI.IsOpen)
+                nativeUI.Close();
+            return;
+        }
+
+        if (!DalamudServices.ClientState.IsLoggedIn ||
             !TryGetContentsFinder(out var addon))
         {
             nativeUI.Close();
@@ -140,7 +174,7 @@ public sealed unsafe partial class LockedDutyPreview
             return;
         }
 
-        if (!DService.Instance().ClientState.IsLoggedIn ||
+        if (!contentsFinderOpen || !DalamudServices.ClientState.IsLoggedIn ||
             !TryGetContentsFinder(out _))
         {
             contentsFinderWasVisible = false;

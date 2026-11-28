@@ -25,7 +25,7 @@ public sealed partial class SkillMonitor
 
         public void Register(FeatureLifetime lifetime)
         {
-            ReceiveHook = DService.Instance().Hook.HookFromAddress<ActionEffectHandler.Delegates.Receive>(
+            ReceiveHook = DalamudServices.Hook.HookFromAddress<ActionEffectHandler.Delegates.Receive>(
                 ActionEffectHandler.MemberFunctionPointers.Receive,
                 OnActionEffect);
             lifetime.Add(ReceiveHook.Dispose);
@@ -37,7 +37,7 @@ public sealed partial class SkillMonitor
             }
 
             lifetime.Add(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
-            var clientState = DService.Instance().ClientState;
+            var clientState = DalamudServices.ClientState;
             clientState.Logout += OnLogout;
             lifetime.Add(() => clientState.Logout -= OnLogout);
             clientState.TerritoryChanged += OnTerritoryChanged;
@@ -86,7 +86,7 @@ public sealed partial class SkillMonitor
 
         private void OnFrameworkUpdate(IFramework framework)
         {
-            if (!DService.Instance().ClientState.IsLoggedIn)
+            if (!DalamudServices.ClientState.IsLoggedIn)
             {
                 Clear();
                 return;
@@ -279,7 +279,7 @@ public sealed partial class SkillMonitor
 
         private void UpdateLocalCooldowns(long now)
         {
-            var localEntityID = DService.Instance().ObjectTable.LocalPlayer?.EntityID ?? 0;
+            var localEntityID = DalamudServices.ObjectTable.LocalPlayer?.EntityID ?? 0;
             var actionManager = ActionManager.Instance();
             if (localEntityID == 0 || actionManager == null)
             {

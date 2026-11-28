@@ -82,7 +82,7 @@ public sealed partial class DisplayIDInformation
 
             try
             {
-                zoneInfoEntry = DService.Instance().DTRBar.Get("OmniToolbox-DisplayIdInformation-ZoneInfo");
+                zoneInfoEntry = DalamudServices.DTRBar.Get("OmniToolbox-DisplayIdInformation-ZoneInfo");
                 lifetime.Add(RemoveDtrEntry);
                 lifetime.Add(statusTooltipTexts.Clear);
 
@@ -95,12 +95,10 @@ public sealed partial class DisplayIDInformation
                     ShowTooltipHook = TooltipSig.GetHook<ShowTooltipDelegate>(OnTooltip);
                     ShowTooltipHook.Enable();
                 }
-                catch (Exception exception)
+                catch (Exception)
                 {
                     ShowTooltipHook?.Dispose();
                     ShowTooltipHook = null;
-                    DalamudServices.PluginLog.Warning(exception,
-                        "[DisplayIDInformation] Weather tooltip hook initialization failed.");
                 }
 
                 if (ShowTooltipHook is not null)
@@ -129,7 +127,7 @@ public sealed partial class DisplayIDInformation
         public void UpdateDtr()
         {
             var mapID = GetCurrentMapID();
-            var territoryID = DService.Instance().ClientState.TerritoryType;
+            var territoryID = DalamudServices.ClientState.TerritoryType;
             var weatherManager = WeatherManager.Instance();
             var weatherID = weatherManager == null ? 0u : weatherManager->WeatherId;
             if (mapID == lastMapID &&
@@ -243,7 +241,7 @@ public sealed partial class DisplayIDInformation
 
             var targetPointer = TargetSystem.Instance()->Target;
             if (targetPointer == null ||
-                DService.Instance().ObjectTable.CreateObjectReference((nint)targetPointer) is not { } target)
+                DalamudServices.ObjectTable.CreateObjectReference((nint)targetPointer) is not { } target)
             {
                 RestoreTargetText();
                 return;
@@ -382,7 +380,7 @@ public sealed partial class DisplayIDInformation
         {
             var targetPointer = TargetSystem.Instance()->Target;
             var targetName = targetPointer != null &&
-                             DService.Instance().ObjectTable.CreateObjectReference((nint)targetPointer) is { } target
+                             DalamudServices.ObjectTable.CreateObjectReference((nint)targetPointer) is { } target
                 ? target.Name.ToString()
                 : string.Empty;
 

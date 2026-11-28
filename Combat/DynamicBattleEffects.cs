@@ -45,14 +45,14 @@ public sealed class DynamicBattleEffects(DynamicBattleEffects.Settings config) :
     {
         activation.OnStopping(RestoreOriginal);
         activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnUpdate));
-        activation.OnStopping(() => DService.Instance().ClientState.Logout -= OnLogout);
+        activation.OnStopping(() => DalamudServices.ClientState.Logout -= OnLogout);
 
         if (!FrameworkManager.Instance().Reg(OnUpdate, 500))
         {
             throw new InvalidOperationException("Dynamic battle effects update registration failed.");
         }
 
-        DService.Instance().ClientState.Logout += OnLogout;
+        DalamudServices.ClientState.Logout += OnLogout;
     }
 
     public override bool HasSettings => true;
@@ -185,8 +185,7 @@ public sealed class DynamicBattleEffects(DynamicBattleEffects.Settings config) :
         if (!IsEnabled || Activation.IsStopping)
             return;
 
-        var services = DService.Instance();
-        if (!GameState.IsLoggedIn || services.Condition.IsBetweenAreas)
+        if (!GameState.IsLoggedIn || DalamudServices.Condition.IsBetweenAreas)
         {
             return;
         }
@@ -226,7 +225,7 @@ public sealed class DynamicBattleEffects(DynamicBattleEffects.Settings config) :
             return;
         }
 
-        var uiConfig = services.GameConfig.UiConfig;
+        var uiConfig = DalamudServices.GameConfig.UiConfig;
         var currentValues = new uint[ConfigKeys.Length];
         for (var index = 0; index < ConfigKeys.Length; index++)
         {
@@ -262,10 +261,9 @@ public sealed class DynamicBattleEffects(DynamicBattleEffects.Settings config) :
             return;
         }
 
-        var services = DService.Instance();
-        if (!services.ClientState.IsLoggedIn || DalamudServices.PlayerState.ContentId == originalContentID)
+        if (!DalamudServices.ClientState.IsLoggedIn || DalamudServices.PlayerState.ContentId == originalContentID)
         {
-            var uiConfig = services.GameConfig.UiConfig;
+            var uiConfig = DalamudServices.GameConfig.UiConfig;
             for (var index = 0; index < ConfigKeys.Length; index++)
             {
                 if (uiConfig.TryGetUInt(ConfigKeys[index], out var current) &&

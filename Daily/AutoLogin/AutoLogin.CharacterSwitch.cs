@@ -109,10 +109,10 @@ public sealed partial class AutoLogin
             (target.AccountID != 0 && target.AccountID != accountInfo->AccountID))
             return RejectCharacterSwitch("AccountMismatch");
 
-        var player = DService.Instance().ObjectTable.LocalPlayer;
+        var player = DalamudServices.ObjectTable.LocalPlayer;
         if (loggedIn && player is not null && LocalPlayerState.ContentID != 0 &&
             player.Name.ToString().Equals(target.CharacterName, StringComparison.Ordinal) &&
-            DService.Instance().PlayerState.HomeWorld.RowId == target.WorldID)
+            DalamudServices.PlayerState.HomeWorld.RowId == target.WorldID)
             return Task.FromResult(new CharacterSwitchResult(OperationState.Succeeded, string.Empty));
 
         var agent = AgentLobby.Instance();
@@ -236,9 +236,9 @@ public sealed partial class AutoLogin
     {
         if (!GameState.IsLoggedIn)
             return false;
-        var player = DService.Instance().ObjectTable.LocalPlayer;
+        var player = DalamudServices.ObjectTable.LocalPlayer;
         var contentID = LocalPlayerState.ContentID;
-        var homeWorldID = DService.Instance().PlayerState.HomeWorld.RowId;
+        var homeWorldID = DalamudServices.PlayerState.HomeWorld.RowId;
         if (player is null || contentID == 0 || homeWorldID == 0)
             return false;
 

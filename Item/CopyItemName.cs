@@ -47,7 +47,7 @@ public sealed class CopyItemName : OmniModuleBase
     {
         if (!CopyShortcut.IsPressed(ref hotkeyHeld))
             return;
-        var hoveredItem = DService.Instance().GameGUI.HoveredItem;
+        var hoveredItem = DalamudServices.GameGUI.HoveredItem;
         if (hoveredItem == 0)
         {
             return;

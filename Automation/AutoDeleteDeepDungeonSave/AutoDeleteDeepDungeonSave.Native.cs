@@ -61,7 +61,7 @@ public sealed unsafe partial class AutoDeleteDeepDungeonSave
         var offset = SAVE_VALUES_OFFSET + (index * SAVE_VALUES_STRIDE);
         if (addon->AtkValues[offset].Type != AtkValueType.Int || addon->AtkValues[offset].Int != 1 ||
             addon->AtkValues[offset + 2].Type is not (AtkValueType.Int or AtkValueType.UInt) ||
-            GetText(addon, offset + 1) != DService.Instance().SeStringEvaluator.EvaluateFromAddon(10403, [(uint)index + 1]).ExtractText() ||
+            GetText(addon, offset + 1) != DalamudServices.SeStringEvaluator.EvaluateFromAddon(10403, [(uint)index + 1]).ExtractText() ||
             !TryGetFloor(GetText(addon, offset + 3), dungeonID, out var floor))
             return false;
 
@@ -113,7 +113,7 @@ public sealed unsafe partial class AutoDeleteDeepDungeonSave
 
         for (uint style = 1; style <= 3; style++)
         {
-            if (DService.Instance().SeStringEvaluator.EvaluateFromAddon(FLOOR_TEXT_ROW_ID, [(uint)floor, style]).ExtractText() == text)
+            if (DalamudServices.SeStringEvaluator.EvaluateFromAddon(FLOOR_TEXT_ROW_ID, [(uint)floor, style]).ExtractText() == text)
                 return true;
         }
         return false;
@@ -142,7 +142,7 @@ public sealed unsafe partial class AutoDeleteDeepDungeonSave
                 new ReadOnlySeString(saveAddon->AtkValues[3].String.AsSpan()),
                 style
             ];
-            var expected = DService.Instance().SeStringEvaluator.EvaluateFromAddon(10412, parameters)
+            var expected = DalamudServices.SeStringEvaluator.EvaluateFromAddon(10412, parameters)
                 .ExtractText().ReplaceLineEndings("\n");
             var paragraphEnd = expected.IndexOf("\n\n", StringComparison.Ordinal);
             var opening = paragraphEnd < 0 ? expected : expected[..paragraphEnd];

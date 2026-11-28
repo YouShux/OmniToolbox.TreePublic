@@ -2,8 +2,6 @@ using OmniToolbox.UI.Widgets;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
 using OmenTools;
-using OmniToolbox.UI;
-using OmniToolbox.UI.Controls;
 using OmniToolbox.UI.Theme;
 using TreeToolKit;
 
@@ -13,7 +11,7 @@ public sealed partial class LootRollHistory
 {
     private sealed partial class HistoryWindow(LootRollHistory feature) : IEscapeClosableWindow
     {
-        private readonly EscapeCloseController escape = new(DService.Instance().KeyState);
+        private readonly EscapeCloseController escape = new(DalamudServices.KeyState);
         private readonly OmniRecordWindow frame = new(feature.config, WINDOW_NAME, COLLAPSED_NAME,
             new Vector2(460f, 150f), () => feature.SaveHostConfig?.Invoke());
         private bool capturingKey;
@@ -150,7 +148,7 @@ public sealed partial class LootRollHistory
             }
             if (!capturingKey)
                 return false;
-            var keys = DService.Instance().KeyState;
+            var keys = DalamudServices.KeyState;
             if (keys[VirtualKey.ESCAPE])
             {
                 capturingKey = false;
@@ -200,7 +198,7 @@ public sealed partial class LootRollHistory
         {
             if (capturingKey && ImGui.GetFrameCount() - keySettingFrame > 1)
                 capturingKey = false;
-            var keys = DService.Instance().KeyState;
+            var keys = DalamudServices.KeyState;
             var key = feature.config.HideKey;
             var control = keys[VirtualKey.CONTROL] || keys[VirtualKey.LCONTROL] || keys[VirtualKey.RCONTROL];
             var shift = keys[VirtualKey.SHIFT] || keys[VirtualKey.LSHIFT] || keys[VirtualKey.RSHIFT];
@@ -213,7 +211,7 @@ public sealed partial class LootRollHistory
                 _ => !control && !shift && !alt
             };
             if (capturingKey || key == 0 || !keys.IsVirtualKeyValid(key) ||
-                !DService.Instance().ClientState.IsLoggedIn || ImGui.GetIO().WantTextInput ||
+                !DalamudServices.ClientState.IsLoggedIn || ImGui.GetIO().WantTextInput ||
                 !modifierMatches)
             {
                 hideKeyHeld = false;

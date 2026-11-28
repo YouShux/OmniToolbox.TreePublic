@@ -1,5 +1,3 @@
-using System.Numerics;
-
 namespace OmniToolbox.TreePublic;
 
 public sealed partial class BetterWondrousTails

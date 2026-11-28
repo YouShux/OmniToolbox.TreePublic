@@ -80,7 +80,7 @@ public sealed unsafe partial class DutyLootPreview
 
         protected override void OnUpdate(AtkUnitBase* addon)
         {
-            if (DService.Instance().Condition.IsBetweenAreas || !UIModule.IsScreenReady())
+            if (DalamudServices.Condition.IsBetweenAreas || !UIModule.IsScreenReady())
             {
                 return;
             }
@@ -191,7 +191,7 @@ public sealed unsafe partial class DutyLootPreview
             }
 
             favorite.IsVisible  = item.IsFavorite;
-            checkmark.IsVisible = DService.Instance().ClientState.IsLoggedIn && item.IsUnlocked;
+            checkmark.IsVisible = DalamudServices.ClientState.IsLoggedIn && item.IsUnlocked;
         }
 
         private void OnMouseClick
@@ -204,7 +204,7 @@ public sealed unsafe partial class DutyLootPreview
         )
         {
             if (eventData->MouseData.ButtonId != 1 || ItemData is not { } item ||
-                !DService.Instance().ClientState.IsLoggedIn)
+                !DalamudServices.ClientState.IsLoggedIn)
             {
                 return;
             }

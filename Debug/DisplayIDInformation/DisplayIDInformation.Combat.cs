@@ -53,8 +53,8 @@ public sealed partial class DisplayIDInformation
             try
             {
                 lifetime.Add(ShutdownActionEffectHook);
-                DService.Instance().FlyText.FlyTextCreated += OnFlyTextCreated;
-                lifetime.Add(() => DService.Instance().FlyText.FlyTextCreated -= OnFlyTextCreated);
+                DalamudServices.FlyText.FlyTextCreated += OnFlyTextCreated;
+                lifetime.Add(() => DalamudServices.FlyText.FlyTextCreated -= OnFlyTextCreated);
                 lifetime.Add(RemoveCastNodes);
                 lifetime.Add(addonEvents.Dispose);
                 addonEvents.Register(AddonEvent.PreDraw, "_CastBar", OnCastBarAddon);
@@ -77,8 +77,8 @@ public sealed partial class DisplayIDInformation
             UpdateActionEffectHook();
             if (config.DisplayActionID &&
                 config.DisplayCastBarActionID &&
-                DService.Instance().ClientState.IsLoggedIn &&
-                !DService.Instance().Condition[ConditionFlag.BetweenAreas])
+                DalamudServices.ClientState.IsLoggedIn &&
+                !DalamudServices.Condition[ConditionFlag.BetweenAreas])
             {
                 RefreshCastActionIds();
                 return;
@@ -131,7 +131,7 @@ public sealed partial class DisplayIDInformation
 
             try
             {
-                ActionEffectHook = DService.Instance().Hook.HookFromAddress<ActionEffectHandler.Delegates.Receive>(
+                ActionEffectHook = DalamudServices.Hook.HookFromAddress<ActionEffectHandler.Delegates.Receive>(
                     ActionEffectHandler.MemberFunctionPointers.Receive, OnActionEffect);
                 ActionEffectHook.Enable();
             }
@@ -354,7 +354,7 @@ public sealed partial class DisplayIDInformation
             statusID    = 0;
             matchedName = string.Empty;
             var bestLength = -1;
-            foreach (var gameObject in DService.Instance().ObjectTable)
+            foreach (var gameObject in DalamudServices.ObjectTable)
             {
                 if (gameObject is not IBattleChara battleChara)
                 {
@@ -470,7 +470,7 @@ public sealed partial class DisplayIDInformation
         private void RefreshCastActionIds()
         {
             currentCastActionIds.Clear();
-            foreach (var gameObject in DService.Instance().ObjectTable)
+            foreach (var gameObject in DalamudServices.ObjectTable)
             {
                 if (gameObject is not IBattleChara { IsCasting: true } battleChara ||
                     battleChara.CastActionID == 0 ||
@@ -542,7 +542,7 @@ public sealed partial class DisplayIDInformation
             }
 
             var battleChara = args.AddonName == "_CastBar"
-                ? DService.Instance().ObjectTable.LocalPlayer
+                ? DalamudServices.ObjectTable.LocalPlayer
                 : GetCurrentTarget();
             if (battleChara is not { IsCasting: true } ||
                 battleChara.CastActionID == 0 ||
@@ -757,14 +757,14 @@ public sealed partial class DisplayIDInformation
             var target = TargetSystem.Instance()->Target;
             return target == null
                 ? null
-                : DService.Instance().ObjectTable.CreateObjectReference((nint)target) as IBattleChara;
+                : DalamudServices.ObjectTable.CreateObjectReference((nint)target) as IBattleChara;
         }
 
         private ExcelSheet<LuminaAction> GetActionSheet() =>
-            actionSheet ??= DService.Instance().Data.GetExcelSheet<LuminaAction>();
+            actionSheet ??= DalamudServices.DataManager.GetExcelSheet<LuminaAction>();
 
         private ExcelSheet<LuminaStatus> GetStatusSheet() =>
-            statusSheet ??= DService.Instance().Data.GetExcelSheet<LuminaStatus>();
+            statusSheet ??= DalamudServices.DataManager.GetExcelSheet<LuminaStatus>();
 
         private bool ActionExists(uint actionID) => GetActionSheet().HasRow(actionID);
 

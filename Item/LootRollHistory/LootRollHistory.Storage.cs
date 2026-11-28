@@ -259,11 +259,10 @@ public sealed partial class LootRollHistory
             catch (DirectoryNotFoundException)
             {
             }
-            catch (Exception exception)
+            catch (Exception)
             {
                 history.Status = HistoryStatus.ReadFailed;
                 history.Dirty = false;
-                DalamudServices.PluginLog.Error(exception, "Failed to read random roll history: {Path}", path);
             }
 
             await ReadLootAsync(characterID, history).ConfigureAwait(false);
@@ -311,11 +310,10 @@ public sealed partial class LootRollHistory
             catch (DirectoryNotFoundException)
             {
             }
-            catch (Exception exception)
+            catch (Exception)
             {
                 history.LootStatus = HistoryStatus.ReadFailed;
                 history.LootDirty = false;
-                DalamudServices.PluginLog.Error(exception, "Failed to read loot history: {Path}", path);
             }
         }
 
@@ -336,10 +334,8 @@ public sealed partial class LootRollHistory
                         history.Dirty = false;
                         history.Status = HistoryStatus.Ready;
                     }
-                    catch (Exception exception)
+                    catch (Exception)
                     {
-                        if (history.Status != HistoryStatus.SaveFailed)
-                            DalamudServices.PluginLog.Error(exception, "Failed to save random roll history: {Path}", path);
                         history.Status = HistoryStatus.SaveFailed;
                     }
                 }
@@ -356,10 +352,8 @@ public sealed partial class LootRollHistory
                         history.LootDirty = false;
                         history.LootStatus = HistoryStatus.Ready;
                     }
-                    catch (Exception exception)
+                    catch (Exception)
                     {
-                        if (history.LootStatus != HistoryStatus.SaveFailed)
-                            DalamudServices.PluginLog.Error(exception, "Failed to save loot history: {Path}", path);
                         history.LootStatus = HistoryStatus.SaveFailed;
                     }
                 }

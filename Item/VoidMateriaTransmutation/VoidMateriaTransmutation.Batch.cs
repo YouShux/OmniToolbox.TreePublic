@@ -64,10 +64,9 @@ public sealed unsafe partial class VoidMateriaTransmutation
 
     private bool CanContinueBatch()
     {
-        var services = DService.Instance();
-        if (IsEnabled && !Activation.IsStopping && canUseFeature() && hasSceneOverrides && services.ClientState.IsLoggedIn &&
-            services.ClientState.TerritoryType == destinationTerritoryID && !services.Condition.IsBetweenAreas &&
-            !services.Condition[ConditionFlag.InCombat])
+        if (IsEnabled && !Activation.IsStopping && canUseFeature() && hasSceneOverrides && DalamudServices.ClientState.IsLoggedIn &&
+            DalamudServices.ClientState.TerritoryType == destinationTerritoryID && !DalamudServices.Condition.IsBetweenAreas &&
+            !DalamudServices.Condition[ConditionFlag.InCombat])
             return true;
 
         batchTasks?.Abort();

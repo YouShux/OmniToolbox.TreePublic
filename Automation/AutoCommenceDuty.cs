@@ -34,11 +34,10 @@ public sealed unsafe class AutoCommenceDuty : OmniModuleBase
 
     protected override void OnStart(FeatureLifetime activation)
     {
-        var services = DService.Instance();
-        activation.OnStopping(() => services.ClientState.ClassJobChanged -= OnClassJobChanged);
-        activation.OnStopping(() => services.Condition.ConditionChange -= OnConditionChanged);
+        activation.OnStopping(() => DalamudServices.ClientState.ClassJobChanged -= OnClassJobChanged);
+        activation.OnStopping(() => DalamudServices.Condition.ConditionChange -= OnConditionChanged);
 
-        SetQueueStateHook = services.Hook.HookFromMemberFunction(
+        SetQueueStateHook = DalamudServices.Hook.HookFromMemberFunction(
             typeof(ContentsFinderQueueInfo.MemberFunctionPointers),
             nameof(ContentsFinderQueueInfo.MemberFunctionPointers.SetQueueState),
             (ContentsFinderQueueInfo.Delegates.SetQueueState)SetQueueStateDetour);
@@ -46,8 +45,8 @@ public sealed unsafe class AutoCommenceDuty : OmniModuleBase
         activation.OnStopping(SetQueueStateHook.Disable);
         SetQueueStateHook.Enable();
 
-        services.ClientState.ClassJobChanged += OnClassJobChanged;
-        services.Condition.ConditionChange += OnConditionChanged;
+        DalamudServices.ClientState.ClassJobChanged += OnClassJobChanged;
+        DalamudServices.Condition.ConditionChange += OnConditionChanged;
         TryCommence();
     }
 

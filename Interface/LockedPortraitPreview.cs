@@ -52,26 +52,26 @@ public sealed unsafe class LockedPortraitPreview : OmniModuleBase
         addonEvents.Register(AddonEvent.PostSetup, "BannerEditor", OnEditorEvent);
         addonEvents.Register(AddonEvent.PreFinalize, "BannerEditor", OnEditorEvent);
 
-        GetBannerConditionUnlockStateHook = DService.Instance().Hook.HookFromAddress<ExdModule.Delegates.GetBannerConditionUnlockState>(
+        GetBannerConditionUnlockStateHook = DalamudServices.Hook.HookFromAddress<ExdModule.Delegates.GetBannerConditionUnlockState>(
             ExdModule.MemberFunctionPointers.GetBannerConditionUnlockState,
             OnGetBannerConditionUnlockState);
         activation.Add(GetBannerConditionUnlockStateHook);
         activation.OnStopping(GetBannerConditionUnlockStateHook.Disable);
         GetBannerConditionUnlockStateHook.Enable();
 
-        PlateDesignShowHook = DService.Instance().Hook.HookFromAddress<AgentInterface.Delegates.Show>(
+        PlateDesignShowHook = DalamudServices.Hook.HookFromAddress<AgentInterface.Delegates.Show>(
             agent->VirtualTable->Show, OnPlateDesignShow);
         activation.Add(PlateDesignShowHook);
         activation.OnStopping(PlateDesignShowHook.Disable);
         PlateDesignShowHook.Enable();
 
-        PlateDesignReceiveEventHook = DService.Instance().Hook.HookFromAddress<AtkModuleInterface.AtkEventInterface.Delegates.ReceiveEvent>(
+        PlateDesignReceiveEventHook = DalamudServices.Hook.HookFromAddress<AtkModuleInterface.AtkEventInterface.Delegates.ReceiveEvent>(
             agent->VirtualTable->ReceiveEvent, OnPlateDesignReceiveEvent);
         activation.Add(PlateDesignReceiveEventHook);
         activation.OnStopping(PlateDesignReceiveEventHook.Disable);
         PlateDesignReceiveEventHook.Enable();
 
-        PlateDesignUpdateHook = DService.Instance().Hook.HookFromAddress<AgentInterface.Delegates.Update>(
+        PlateDesignUpdateHook = DalamudServices.Hook.HookFromAddress<AgentInterface.Delegates.Update>(
             agent->VirtualTable->Update, OnPlateDesignUpdate);
         activation.Add(PlateDesignUpdateHook);
         activation.OnStopping(PlateDesignUpdateHook.Disable);

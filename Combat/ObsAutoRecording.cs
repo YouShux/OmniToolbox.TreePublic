@@ -66,7 +66,7 @@ public sealed partial class ObsAutoRecording : OmniModuleBase
         Activation.OnStopping(() =>
         {
             FrameworkManager.Instance().Unreg(OnFrameworkUpdate);
-            DService.Instance().DutyState.DutyWiped -= OnDutyWiped;
+            DalamudServices.DutyState.DutyWiped -= OnDutyWiped;
             current.Closing = true;
             current.Cancellation.Cancel();
         });
@@ -78,7 +78,7 @@ public sealed partial class ObsAutoRecording : OmniModuleBase
             throw new InvalidOperationException("OBS auto-recording update registration failed.");
         }
 
-        DService.Instance().DutyState.DutyWiped += OnDutyWiped;
+        DalamudServices.DutyState.DutyWiped += OnDutyWiped;
     }
 
     protected override void OnStop()
@@ -145,7 +145,7 @@ public sealed partial class ObsAutoRecording : OmniModuleBase
         var agentActive = agentPresent && agent->Active;
         var showingCountdown = agentPresent && agent->ShowingCountdown;
         var timeRemaining = agentPresent ? agent->TimeRemaining : 0f;
-        var isLoggedIn = DService.Instance().ClientState.IsLoggedIn;
+        var isLoggedIn = DalamudServices.ClientState.IsLoggedIn;
         var isCountdown = isLoggedIn &&
                           agentPresent &&
                           (agentActive || showingCountdown) &&

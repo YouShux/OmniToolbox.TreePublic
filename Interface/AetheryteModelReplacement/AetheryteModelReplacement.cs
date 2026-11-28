@@ -115,12 +115,12 @@ public sealed unsafe partial class AetheryteModelReplacement
         }
 
         lifetime.OnStopping(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
-        GetResourceSyncHook = DService.Instance().Hook.HookFromMemberFunction(
+        GetResourceSyncHook = DalamudServices.Hook.HookFromMemberFunction(
             typeof(ResourceManager.MemberFunctionPointers),
             "GetResourceSync",
             (ResourceManager.Delegates.GetResourceSync)GetResourceSyncDetour);
         lifetime.Add(ReleaseResourceHooks);
-        GetResourceAsyncHook = DService.Instance().Hook.HookFromMemberFunction(
+        GetResourceAsyncHook = DalamudServices.Hook.HookFromMemberFunction(
             typeof(ResourceManager.MemberFunctionPointers),
             "GetResourceAsync",
             (ResourceManager.Delegates.GetResourceAsync)GetResourceAsyncDetour);
@@ -129,9 +129,9 @@ public sealed unsafe partial class AetheryteModelReplacement
         GetResourceSyncHook.Enable();
         lifetime.OnStopping(GetResourceAsyncHook.Disable);
         GetResourceAsyncHook.Enable();
-        Volatile.Write(ref currentTerritoryID, DService.Instance().ClientState.TerritoryType);
+        Volatile.Write(ref currentTerritoryID, DalamudServices.ClientState.TerritoryType);
         UpdateResourceRedirect(true);
-        var clientState = DService.Instance().ClientState;
+        var clientState = DalamudServices.ClientState;
         lifetime.OnStopping(() => clientState.TerritoryChanged -= OnTerritoryChanged);
         clientState.TerritoryChanged += OnTerritoryChanged;
     }
@@ -164,16 +164,15 @@ public sealed unsafe partial class AetheryteModelReplacement
 
     private void OnFrameworkUpdate(IFramework _)
     {
-        var services = DService.Instance();
-        Volatile.Write(ref currentTerritoryID, services.ClientState.TerritoryType);
-        if (!services.ClientState.IsLoggedIn)
+        Volatile.Write(ref currentTerritoryID, DalamudServices.ClientState.TerritoryType);
+        if (!DalamudServices.ClientState.IsLoggedIn)
         {
             DisableResourceRedirect();
             return;
         }
 
         UpdateResourceRedirect(false);
-        if (services.Condition[ConditionFlag.BetweenAreas])
+        if (DalamudServices.Condition[ConditionFlag.BetweenAreas])
         {
             return;
         }
@@ -183,7 +182,7 @@ public sealed unsafe partial class AetheryteModelReplacement
 
     private void OnTerritoryChanged(uint _)
     {
-        Volatile.Write(ref currentTerritoryID, DService.Instance().ClientState.TerritoryType);
+        Volatile.Write(ref currentTerritoryID, DalamudServices.ClientState.TerritoryType);
         UpdateResourceRedirect(true);
     }
 

@@ -230,7 +230,7 @@ public sealed class CoordinateNearestAetheryte
         }
 
         if (mapLink is null ||
-            !DService.Instance().ClientState.IsLoggedIn ||
+            !DalamudServices.ClientState.IsLoggedIn ||
             !routeResolver.TryResolve(mapLink, config.IgnoredAetheryteIds, out var route))
         {
             return false;

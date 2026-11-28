@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Hooking;
@@ -69,7 +70,7 @@ public sealed unsafe partial class HideNotificationPopups : OmniModuleBase
         addonEvents.Register(AddonEvent.PostRequestedUpdate, MISSION_ADDON_NAME, OnBanner);
         addonEvents.Register(AddonEvent.PreDraw, MISSION_ADDON_NAME, OnBanner);
 
-        SetImageHook = DService.Instance().Hook.HookFromMemberFunction(
+        SetImageHook = DalamudServices.Hook.HookFromMemberFunction(
             typeof(AddonImage.MemberFunctionPointers),
             nameof(AddonImage.MemberFunctionPointers.SetImage),
             (AddonImage.Delegates.SetImage)SetImageDetour);
@@ -165,9 +166,8 @@ public sealed unsafe partial class HideNotificationPopups : OmniModuleBase
             else
                 imageBanners.Remove((nint)addon);
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            DalamudServices.PluginLog.Error(exception, "Failed to process a notification banner.");
         }
 
         hook.Original(addon, iconID, folder, soundEffectID);
@@ -305,9 +305,9 @@ public sealed unsafe partial class HideNotificationPopups : OmniModuleBase
         128527, 128528, 128529, 128530, 128531, 128532
     ];
 
-    private static readonly HashSet<uint> DefaultHiddenBannerIDs = [120031, 120032, 120055, 120095, 120096, 120141, 120142];
+    private static readonly FrozenSet<uint> DefaultHiddenBannerIDs = new uint[] { 120031, 120032, 120055, 120095, 120096, 120141, 120142 }.ToFrozenSet();
 
-    private static readonly HashSet<uint> MissionBannerIDs = [128527, 128528, 128529, 128530, 128531, 128532];
+    private static readonly FrozenSet<uint> MissionBannerIDs = new uint[] { 128527, 128528, 128529, 128530, 128531, 128532 }.ToFrozenSet();
 
     #endregion
 }
