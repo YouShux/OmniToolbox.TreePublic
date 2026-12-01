@@ -160,9 +160,7 @@ public sealed partial class DuplicateStatusPrevention
 
         private static void DrawAction(LuminaAction action)
         {
-            var iconSize = new Vector2(MathF.Max(
-                OmniTheme.Scale(24f),
-                ImGui.GetTextLineHeightWithSpacing() + OmniTheme.Scale(6f)));
+            var iconSize = new Vector2(OmniTheme.ActionIconSize());
             FramedGameIcon.DrawAction(action, iconSize);
             ImGui.SameLine();
 

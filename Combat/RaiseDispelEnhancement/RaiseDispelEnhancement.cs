@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using OmniToolbox.UI.Widgets;
 using Dalamud.Interface.Textures;
 using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Group;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
@@ -757,7 +758,7 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
                     MarkDispellable(actorKey);
                 }
 
-                var castType = player.IsCasting ? GetCastType(player.CastActionID) : CastType.None;
+                var castType = player.IsCasting ? GetCastType(player.CastActionType, player.CastActionID) : CastType.None;
                 if (player.IsCasting &&
                     (castType == CastType.Raise && raiseEnabled || castType == CastType.Dispel && dispelEnabled))
                 {
@@ -1033,12 +1034,15 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         return true;
     }
 
-    private static CastType GetCastType(uint actionID) => actionID switch
-    {
-        173 or 125 or 3603 or 18317 or 208 or 4247 or 4248 or 24859 or 7523 or 22345 or 20730 or 12996 or 24287 or 41634 => CastType.Raise,
-        7568 or 3561 or 18318 => CastType.Dispel,
-        _ => CastType.None
-    };
+    private static CastType GetCastType(ActionType actionType, uint actionID) =>
+        actionType != ActionType.Action
+            ? CastType.None
+            : actionID switch
+            {
+                173 or 125 or 3603 or 18317 or 208 or 4247 or 4248 or 24859 or 7523 or 22345 or 20730 or 12996 or 24287 or 41634 => CastType.Raise,
+                7568 or 3561 or 18318 => CastType.Dispel,
+                _ => CastType.None
+            };
 
     private static ulong GetCastTargetKey(IBattleChara player)
     {

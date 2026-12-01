@@ -15,7 +15,7 @@ using ContentsType = FFXIVClientStructs.FFXIV.Client.UI.Agent.ContentsType;
 namespace OmniToolbox.TreePublic;
 
 [ModuleApiVersion(1)]
-public sealed unsafe class AutoCommenceDuty : OmniModuleBase
+public sealed unsafe class AutoCommenceDuty(EquipmentOperationCoordinator? equipmentOperations = null) : OmniModuleBase
 {
     public override ModuleInfo Info { get; } = new()
     {
@@ -36,6 +36,8 @@ public sealed unsafe class AutoCommenceDuty : OmniModuleBase
     {
         activation.OnStopping(() => DalamudServices.ClientState.ClassJobChanged -= OnClassJobChanged);
         activation.OnStopping(() => DalamudServices.Condition.ConditionChange -= OnConditionChanged);
+        if (equipmentOperations is not null)
+            activation.OnStopping(() => equipmentOperations.Released -= TryCommence);
 
         SetQueueStateHook = DalamudServices.Hook.HookFromMemberFunction(
             typeof(ContentsFinderQueueInfo.MemberFunctionPointers),
@@ -47,6 +49,8 @@ public sealed unsafe class AutoCommenceDuty : OmniModuleBase
 
         DalamudServices.ClientState.ClassJobChanged += OnClassJobChanged;
         DalamudServices.Condition.ConditionChange += OnConditionChanged;
+        if (equipmentOperations is not null)
+            equipmentOperations.Released += TryCommence;
         TryCommence();
     }
 
@@ -77,7 +81,7 @@ public sealed unsafe class AutoCommenceDuty : OmniModuleBase
 
     private void TryCommence()
     {
-        if (!Activation.IsStopping)
+        if (!Activation.IsStopping && equipmentOperations?.IsBusy != true)
             TryCommence(0);
     }
 

@@ -18,9 +18,19 @@ internal sealed unsafe class EquipmentOperation
 {
     private static readonly ConditionFlag[] AutoIdleAllowedConditions =
     [
+        ConditionFlag.None,
         ConditionFlag.NormalConditions,
+        ConditionFlag.Emoting,
+        ConditionFlag.InDuelingArea,
+        ConditionFlag.Stealthed,
+        ConditionFlag.WaitingForDutyFinder,
+        ConditionFlag.UsingPartyFinder,
+        ConditionFlag.OnFreeTrial,
         ConditionFlag.Swimming,
-        ConditionFlag.OnFreeTrial
+        ConditionFlag.ParticipatingInCrossWorldPartyOrAlliance,
+        ConditionFlag.InDutyQueue,
+        ConditionFlag.UsingFashionAccessory,
+        ConditionFlag.RecruitingWorldOnly
     ];
 
     internal OperationTracker Tracker { get; } = new(service);
@@ -30,6 +40,23 @@ internal sealed unsafe class EquipmentOperation
     internal bool IsBusy => Tracker.Current is not null;
 
     internal bool IsCoordinatorBusy => coordinator.IsBusy;
+
+    internal bool IsAutoCoolingDown => coordinator.IsAutoCoolingDown;
+
+    internal void RegisterAutoParticipant(int priority, Func<bool> hasPendingAutoWork) =>
+        coordinator.RegisterAutoParticipant(this, priority, hasPendingAutoWork);
+
+    internal void UnregisterAutoParticipant() =>
+        coordinator.UnregisterAutoParticipant(this);
+
+    internal bool HasHigherPriorityAutoPending(int priority) =>
+        coordinator.HasHigherPriorityAutoPending(this, priority);
+
+    internal static bool IsInDuty() =>
+        DalamudServices.Condition.Any(
+            ConditionFlag.BoundByDuty,
+            ConditionFlag.BoundByDuty56,
+            ConditionFlag.BoundByDuty95);
 
     internal static bool IsIdleForAutomation()
     {
@@ -43,7 +70,7 @@ internal sealed unsafe class EquipmentOperation
         var condition = DalamudServices.Condition;
         if (condition[ConditionFlag.Diving] || condition[ConditionFlag.InFlight] ||
             condition[ConditionFlag.Mounted] || condition[ConditionFlag.RidingPillion] ||
-            condition[ConditionFlag.Jumping] || condition[ConditionFlag.UsingFashionAccessory])
+            condition[ConditionFlag.Jumping])
             return false;
 
         if (condition.AsReadOnlySet().Except(AutoIdleAllowedConditions).Any())
@@ -53,7 +80,7 @@ internal sealed unsafe class EquipmentOperation
         return actionManager != null && actionManager->AnimationLock <= 0;
     }
 
-    internal bool TryBegin(bool enabled, string kind, out string operationID, out string error)
+    internal bool TryBegin(bool enabled, string kind, out string operationID, out string error, bool allowMounted = false)
     {
         operationID = string.Empty;
         if (!enabled || !access.CanUsePrivateFeature(out _))
@@ -61,7 +88,7 @@ internal sealed unsafe class EquipmentOperation
             error = "module_unavailable";
             return false;
         }
-        if (!IsPlayerReady(out error))
+        if (!IsPlayerReady(out error, allowMounted: allowMounted))
             return false;
         if (DalamudServices.ObjectTable.LocalPlayer is not { } player)
         {
@@ -69,8 +96,9 @@ internal sealed unsafe class EquipmentOperation
             return false;
         }
         var condition = DalamudServices.Condition;
-        if (player.IsCasting ||
+        if (player.IsCasting || condition.IsCasting ||
             condition[ConditionFlag.Occupied39] || condition[ConditionFlag.Occupied] ||
+            condition[ConditionFlag.OccupiedInEvent] || condition[ConditionFlag.MeldingMateria] ||
             condition[ConditionFlag.OccupiedSummoningBell] || condition[ConditionFlag.TradeOpen])
         {
             error = "player_busy";
@@ -95,14 +123,14 @@ internal sealed unsafe class EquipmentOperation
         return true;
     }
 
-    internal bool Validate(out string error, bool allowQuestEvent = false)
+    internal bool Validate(out string error, bool allowQuestEvent = false, bool allowMounted = false)
     {
         if (!access.CanUsePrivateFeature(out _))
         {
             error = "access_denied";
             return false;
         }
-        if (!IsPlayerReady(out error, allowQuestEvent))
+        if (!IsPlayerReady(out error, allowQuestEvent, allowMounted))
             return false;
         if (DalamudServices.ObjectTable.LocalPlayer is not { } player || Tracker.Current is not { } current ||
             current.CharacterContentID != DalamudServices.PlayerState.ContentId ||
@@ -130,7 +158,7 @@ internal sealed unsafe class EquipmentOperation
         }
     }
 
-    private static bool IsPlayerReady(out string error, bool allowQuestEvent = false)
+    private static bool IsPlayerReady(out string error, bool allowQuestEvent = false, bool allowMounted = false)
     {
         if (!DalamudServices.ClientState.IsLoggedIn || DalamudServices.PlayerState.ContentId == 0 ||
             DalamudServices.ObjectTable.LocalPlayer is not { IsDead: false })
@@ -143,7 +171,7 @@ internal sealed unsafe class EquipmentOperation
             condition[ConditionFlag.BetweenAreas51] || condition[ConditionFlag.OccupiedInCutSceneEvent] ||
             condition[ConditionFlag.WatchingCutscene] || condition[ConditionFlag.WatchingCutscene78] ||
             condition[ConditionFlag.Crafting] || condition[ConditionFlag.Gathering] ||
-            condition[ConditionFlag.Mounted] ||
+            (!allowMounted && condition[ConditionFlag.Mounted]) ||
             (!allowQuestEvent && condition[ConditionFlag.OccupiedInQuestEvent]))
         {
             error = "player_busy";

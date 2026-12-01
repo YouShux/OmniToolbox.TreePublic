@@ -32,9 +32,7 @@ public sealed partial class DirectionalActionRelease
             using var framePadding = ImRaii.PushStyle(
                 ImGuiStyleVar.FramePadding,
                 new Vector2(ImGui.GetStyle().FramePadding.X, OmniTheme.Scale(3f)));
-            var iconSize = new Vector2(MathF.Max(
-                OmniTheme.Scale(24f),
-                ImGui.GetTextLineHeightWithSpacing() + OmniTheme.Scale(6f)));
+            var iconSize = new Vector2(OmniTheme.ActionIconSize());
             var checkboxSize = OmniControls.MeasureCheckbox(string.Empty);
             var rowHeight = MathF.Max(iconSize.Y, checkboxSize.Y);
             var toggleWidth = MathF.Max(checkboxSize.X, ImGui.GetFontSize() * 3f);

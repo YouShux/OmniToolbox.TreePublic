@@ -4,6 +4,7 @@ using Dalamud.Interface.ImGuiNotification;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using OmenTools;
+using OmenTools.ImGuiOm;
 using OmenTools.OmenService;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
@@ -217,7 +218,7 @@ public sealed partial class HouseExpirationReminder
                 var record = config.CharacterRecords[index];
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(GetCharacterDisplayName(record));
+                DrawCharacterDisplayName(record);
                 OmniControls.NextTableField(OmniLoc.Get("Feature.HouseExpirationReminder.PersonalInfo"), detailLayout);
                 ImGui.TextUnformatted(FormatHouseInfo(record.PersonalLastVisitUTC, feature));
                 OmniControls.NextTableField(OmniLoc.Get("Feature.HouseExpirationReminder.FreeCompanyInfo"), detailLayout);
@@ -237,16 +238,25 @@ public sealed partial class HouseExpirationReminder
             return false;
         }
 
-        private static string GetCharacterDisplayName(HouseExpirationReminderCharacterRecord record)
+        private static void DrawCharacterDisplayName(HouseExpirationReminderCharacterRecord record)
         {
-            if (string.IsNullOrWhiteSpace(record.CharacterName) && string.IsNullOrWhiteSpace(record.HomeWorld))
+            if (!string.IsNullOrWhiteSpace(record.CharacterName) &&
+                !string.IsNullOrWhiteSpace(record.HomeWorld))
             {
-                return string.IsNullOrWhiteSpace(record.CharacterKey)
-                    ? OmniLoc.Get("Feature.HouseExpirationReminder.UnknownCharacter")
-                    : record.CharacterKey;
+                ImGuiOm.RenderPlayerInfo(record.CharacterName, record.HomeWorld);
+                return;
             }
 
-            return $"{record.CharacterName}@{record.HomeWorld}";
+            if (!string.IsNullOrWhiteSpace(record.CharacterName))
+            {
+                ImGui.TextUnformatted(record.CharacterName);
+                return;
+            }
+
+            ImGui.TextUnformatted(
+                string.IsNullOrWhiteSpace(record.CharacterKey)
+                    ? OmniLoc.Get("Feature.HouseExpirationReminder.UnknownCharacter")
+                    : record.CharacterKey);
         }
 
         private static string FormatHouseInfo

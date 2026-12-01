@@ -119,7 +119,9 @@ public sealed partial class LootRollHistory
             randomRows = snapshot?.Rolls.Select(roll => new DisplayRow(
                 roll.SessionID,
                 roll.Time.ToLocalTime().ToString("MM-dd HH:mm:ss", CultureInfo.CurrentCulture),
-                GetPlayerName(roll.PlayerName, roll.HomeWorldID), roll.Value.ToString(CultureInfo.CurrentCulture),
+                roll.PlayerName,
+                GetWorldName(roll.HomeWorldID),
+                roll.Value.ToString(CultureInfo.CurrentCulture),
                 roll.Maximum.ToString(CultureInfo.CurrentCulture))).ToArray() ?? [];
             lootSessions = snapshot?.Loot.GroupBy(record => record.SessionID)
                 .Select(group =>
@@ -341,7 +343,8 @@ public sealed partial class LootRollHistory
             if (record.Winner is { } winner)
                 participants = [winner, .. participants.Where(player => player.EntityID != winner.EntityID)];
             participantRows = participants.Select(player => new ParticipantDisplay(player,
-                GetPlayerName(player.PlayerName, player.HomeWorldID),
+                player.PlayerName,
+                GetWorldName(player.HomeWorldID),
                 player.Choice == LootChoice.Pending ? Text(record.Unassigned.Length > 0 ? "Unknown" : "Pending")
                     : GetChoiceName(player.Choice), player.Value?.ToString(CultureInfo.CurrentCulture) ?? "—")).ToArray();
             detailHeading = $"{record.Time.ToLocalTime():MM-dd HH:mm:ss} · {GetAreaName(record.TerritoryID, record.DutyID)}";
@@ -387,7 +390,7 @@ public sealed partial class LootRollHistory
                             ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0,
                                 ImGui.GetColorU32(OmniTheme.Tokens.Success with { W = 0.2f }));
                         ImGui.TableNextColumn();
-                        DrawCenteredCell(participant.Name);
+                        OmniControls.TablePlayerInfoCentered(participant.PlayerName, participant.WorldName, ImGui.GetTextLineHeight());
                         ImGui.TableNextColumn();
                         if (player.Choice == LootChoice.Pending)
                         {
@@ -429,7 +432,7 @@ public sealed partial class LootRollHistory
                 ImGui.TableNextColumn();
                 DrawCenteredCell(observation.Time.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture));
                 ImGui.TableNextColumn();
-                DrawCenteredCell(GetPlayerName(observation.Player.PlayerName, observation.Player.HomeWorldID));
+                OmniControls.TablePlayerInfoCentered(observation.Player.PlayerName, GetWorldName(observation.Player.HomeWorldID), ImGui.GetTextLineHeight());
                 ImGui.TableNextColumn();
                 DrawCenteredCell(observation.IsAward ? Text("Obtained") : GetChoiceName(observation.Player.Choice));
                 ImGui.TableNextColumn();
@@ -476,7 +479,7 @@ public sealed partial class LootRollHistory
                     ImGui.TableNextColumn();
                     DrawCenteredCell(row.Time);
                     ImGui.TableNextColumn();
-                    DrawCenteredCell(row.Player);
+                    OmniControls.TablePlayerInfoCentered(row.PlayerName, row.WorldName, ImGui.GetTextLineHeight());
                     ImGui.TableNextColumn();
                     DrawCenteredCell(row.Value);
                     ImGui.TableNextColumn();
@@ -504,13 +507,19 @@ public sealed partial class LootRollHistory
             _ => "Unknown"
         });
 
-        private string GetPlayerName(string name, uint homeWorldID)
+        private string GetWorldName(uint homeWorldID)
         {
             if (!worldNames.TryGetValue(homeWorldID, out var world))
             {
                 world = homeWorldID == 0 ? string.Empty : LuminaWrapper.GetWorldName(homeWorldID);
                 worldNames[homeWorldID] = world;
             }
+            return world;
+        }
+
+        private string GetPlayerName(string name, uint homeWorldID)
+        {
+            var world = GetWorldName(homeWorldID);
             return string.IsNullOrEmpty(world) ? name : $"{name}@{world}";
         }
 
@@ -530,12 +539,12 @@ public sealed partial class LootRollHistory
 
         private string Text(string key) => OmniLoc.Get(feature, $"Feature.LootRollHistory.{key}");
 
-        private sealed record DisplayRow(Guid SessionID, string Time, string Player, string Value, string Maximum);
+        private sealed record DisplayRow(Guid SessionID, string Time, string PlayerName, string WorldName, string Value, string Maximum);
         private sealed record LootDisplayRow(LootRecord Record, string Time, string Name, string PendingPlayers, string Info)
         {
             public string WinnerValue { get; } = Record.Winner?.Value?.ToString(CultureInfo.CurrentCulture) ?? "—";
         }
-        private sealed record ParticipantDisplay(LootParticipant Player, string Name, string Choice, string Value);
+        private sealed record ParticipantDisplay(LootParticipant Player, string PlayerName, string WorldName, string Choice, string Value);
         private sealed record SessionOption(Guid ID, string Label);
 
         private enum HistoryPage
