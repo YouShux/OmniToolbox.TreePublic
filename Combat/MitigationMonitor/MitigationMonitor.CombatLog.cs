@@ -253,18 +253,21 @@ public sealed partial class MitigationMonitor
             }
         }
 
-        public string AddImported(MitigationCombatHistory item)
+        public string? AddImported(MitigationCombatHistory item)
         {
             lock (syncRoot)
             {
-                var key = CreateUniqueHistoryKeyNoLock(item.Key);
-                history.Insert(0, item with
+                foreach (var existing in history)
                 {
-                    Key = key
-                });
+                    if (existing.MatchesReplay(item))
+                        return existing.Key;
+                }
+                if (history.Count >= replaySaveCount)
+                    return null;
+
+                history.Insert(0, item);
                 historyVersion++;
-                TrimHistoryNoLock();
-                return key;
+                return item.Key;
             }
         }
 
@@ -359,25 +362,6 @@ public sealed partial class MitigationMonitor
             }
 
             return null;
-        }
-
-        private string CreateUniqueHistoryKeyNoLock(string baseKey)
-        {
-            var key = string.IsNullOrWhiteSpace(baseKey) ? $"I{DateTime.UtcNow.Ticks:X}" : baseKey;
-            if (!FindHistoryNoLock(key).HasValue)
-            {
-                return key;
-            }
-
-            for (var index = 2; index < 1000; index++)
-            {
-                if (!FindHistoryNoLock($"{key}_{index}").HasValue)
-                {
-                    return $"{key}_{index}";
-                }
-            }
-
-            return $"{key}_{Guid.NewGuid():N}";
         }
 
         private static string BuildDefeatedActionName(MitigationRecord record) =>

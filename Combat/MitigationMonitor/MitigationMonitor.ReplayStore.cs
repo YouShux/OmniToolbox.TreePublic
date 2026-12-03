@@ -139,7 +139,7 @@ public sealed partial class MitigationMonitor
                 }
             }
 
-            Array.Sort(records, static (left, right) => left.TimestampUTC.CompareTo(right.TimestampUTC));
+            records = [.. records.OrderBy(static record => record.TimestampUTC)];
             var startUTC = dto.StartUTC == default ? records[0].TimestampUTC : dto.StartUTC;
             var endUTC = dto.EndUTC == default ? records[^1].TimestampUTC : dto.EndUTC;
             if (startUTC == default || endUTC == default || endUTC < startUTC)
@@ -149,7 +149,7 @@ public sealed partial class MitigationMonitor
             }
 
             history = new(
-                $"I{startUTC.Ticks:X}_{DateTime.UtcNow.Ticks:X}",
+                $"I{Guid.NewGuid():N}",
                 records,
                 startUTC,
                 endUTC,

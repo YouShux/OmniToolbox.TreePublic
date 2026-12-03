@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using System.Threading.Tasks;
-using Microsoft.VisualBasic.FileIO;
 using TreeTools.IO;
 
 namespace OmniToolbox.TreePublic;
@@ -63,8 +62,7 @@ public sealed partial class LootRollHistory
             if (characterID == 0 || !IsValid(loot))
                 throw new ArgumentException("Invalid loot history entry.", nameof(loot));
 
-            var copy = loot with { Participants = [.. loot.Participants], Unassigned = [.. loot.Unassigned] };
-            requests.Writer.TryWrite(new(characterID, Loot: copy));
+            requests.Writer.TryWrite(new(characterID, Loot: loot));
         }
 
         public void SetLootLimit(int limit)
@@ -171,7 +169,7 @@ public sealed partial class LootRollHistory
                     if (request.RandomImport is { } randomImport)
                         await ApplyRandomImportAsync(request.CharacterID, history, randomImport).ConfigureAwait(false);
 
-                    if (request.IsClear && history.LootStatus != HistoryStatus.ReadFailed)
+                    if (request.IsClear && history.LootStatus != HistoryStatus.ReadFailed && history.Loot.Count != 0)
                     {
                         history.Loot.Clear();
                         history.LootDirty = true;
@@ -212,25 +210,9 @@ public sealed partial class LootRollHistory
                 return;
             }
 
-            if (root.Exists)
-            {
-                var pending = new Stack<DirectoryInfo>();
-                pending.Push(root);
-                while (pending.TryPop(out var current))
-                {
-                    foreach (var entry in current.EnumerateFileSystemInfos())
-                    {
-                        if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
-                            throw new InvalidDataException("Roll history directory contains a reparse point.");
-                        if (entry is DirectoryInfo child)
-                            pending.Push(child);
-                    }
-                }
-                FileSystem.DeleteDirectory(directory, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin,
-                                           UICancelOption.ThrowException);
-            }
-
-            Directory.CreateDirectory(directory);
+            if (root.Exists && root.EnumerateFileSystemInfos().Any(entry => (entry.Attributes & FileAttributes.ReparsePoint) != 0))
+                throw new InvalidDataException("Roll history directory contains a reparse point.");
+            root.Create();
             await AtomicFile.WriteAllTextAsync(formatPath, STORAGE_FORMAT_VERSION, Encoding.UTF8).ConfigureAwait(false);
         }
 
@@ -286,23 +268,16 @@ public sealed partial class LootRollHistory
                     loot.Select(entry => entry.ID).Distinct().Count() != loot.Length)
                     throw new InvalidDataException("Loot history contains invalid entries.");
 
-                var restoredRecords = new List<LootRecord>(loot.Length);
-                foreach (var entry in loot)
-                {
-                    var restored = entry.Status == LootStatus.Pending
-                        ? entry with { Status = LootStatus.Interrupted }
-                        : CompleteLootSettlement(entry);
-                    restoredRecords.Add(restored);
-                    if (!ReferenceEquals(entry, restored))
-                        history.LootDirty = true;
-                }
-                if (restoredRecords.Select(entry => entry.SessionID).Distinct().Count() > MAX_LOOT_SESSIONS)
+                if (loot.Select(entry => entry.SessionID).Distinct().Count() > MAX_LOOT_SESSIONS)
                     throw new InvalidDataException("Loot history contains too many sessions.");
 
-                history.Loot.AddRange(restoredRecords);
+                foreach (var entry in loot)
+                {
+                    if (entry.Status == LootStatus.Pending)
+                        history.LootDirty = true;
+                    history.Loot.Add(entry.Status == LootStatus.Pending ? entry with { Status = LootStatus.Interrupted } : entry);
+                }
                 history.Loot.Sort(static (left, right) => right.Time.CompareTo(left.Time));
-                if (TrimLoot(history.Loot))
-                    history.LootDirty = true;
             }
             catch (FileNotFoundException)
             {

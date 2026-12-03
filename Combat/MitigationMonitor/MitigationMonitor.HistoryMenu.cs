@@ -163,8 +163,13 @@ public sealed partial class MitigationMonitor
                         try
                         {
                             var imported = replayStore.Import(file);
-                            ActiveHistoryKey = combatLog.AddImported(imported);
-                            historyVersion   = -1;
+                            if (combatLog.AddImported(imported) is not { } key)
+                            {
+                                OmniNotifier.Popup(OmniLoc.Get("Feature.MitigationMonitor.Title"),
+                                    OmniLoc.Get("Transfer.ImportHistoryLimit"), NotificationType.Error);
+                                continue;
+                            }
+                            ActiveHistoryKey = key;
                             ImGui.CloseCurrentPopup();
                             OmniNotifier.Popup(OmniLoc.Get("Feature.MitigationMonitor.Title"),
                                 string.Format(OmniLoc.Get("Transfer.ImportFileSucceeded"), file), NotificationType.Success);

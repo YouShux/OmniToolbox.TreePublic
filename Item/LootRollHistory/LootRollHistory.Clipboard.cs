@@ -64,9 +64,9 @@ public sealed partial class LootRollHistory
                     }
                     transferResults.Enqueue(new(owner, importing, sessions, copiedContent));
                 }
-                catch (OperationCanceledException)
+                catch (HistoryImportException exception)
                 {
-                    transferResults.Enqueue(new(owner, importing, null, null));
+                    transferResults.Enqueue(new(owner, importing, null, null, exception));
                 }
                 catch (Exception)
                 {
@@ -85,7 +85,13 @@ public sealed partial class LootRollHistory
                 return;
             if (result.Sessions is not { } sessions)
             {
-                OmniNotifier.Popup(feature.Title, Text("TransferFailed"), NotificationType.Error);
+                var errorMessage = result.ImportError switch
+                {
+                    { RecordID: { } id } => string.Format(CultureInfo.CurrentCulture, Text("ImportConflict"), id),
+                    not null => Text("ImportLimit"),
+                    null => Text("TransferFailed")
+                };
+                OmniNotifier.Popup(feature.Title, errorMessage, NotificationType.Error);
                 return;
             }
             try
@@ -108,6 +114,7 @@ public sealed partial class LootRollHistory
 
         private sealed record TransferSession(DateTimeOffset Time, uint TerritoryID, uint DutyID);
 
-        private sealed record TransferResult(ulong CharacterID, bool Importing, TransferSession[]? Sessions, string? Content);
+        private sealed record TransferResult(ulong CharacterID, bool Importing, TransferSession[]? Sessions, string? Content,
+                                             HistoryImportException? ImportError = null);
     }
 }

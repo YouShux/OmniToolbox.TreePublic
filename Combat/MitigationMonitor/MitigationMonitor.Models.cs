@@ -81,7 +81,26 @@ public sealed partial class MitigationMonitor
         DateTime           EndUTC,
         string             ElapsedLabel,
         string             ZoneName
-    );
+    )
+    {
+        public bool MatchesReplay(MitigationCombatHistory other)
+        {
+            if (StartUTC != other.StartUTC || EndUTC != other.EndUTC || ZoneName != other.ZoneName ||
+                ElapsedLabel != other.ElapsedLabel || Records.Length != other.Records.Length)
+                return false;
+
+            for (var i = 0; i < Records.Length; i++)
+            {
+                var record = Records[i];
+                var otherRecord = other.Records[i];
+                // 回放文件省略当次游戏的实体 ID，状态数组按内容比较。
+                var comparable = record with { TargetEntityID = otherRecord.TargetEntityID, Statuses = otherRecord.Statuses };
+                if (comparable != otherRecord || !record.Statuses.AsSpan().SequenceEqual(otherRecord.Statuses))
+                    return false;
+            }
+            return true;
+        }
+    }
 
     internal enum MitigationRecordKind
     {

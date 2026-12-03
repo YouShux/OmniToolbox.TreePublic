@@ -197,10 +197,16 @@ public sealed partial class HouseExpirationReminder
 
             var clearLabel = OmniLoc.Get("Feature.HouseExpirationReminder.Clear");
             var clearButtonSize = OmniControls.CompactButtonSize(clearLabel);
+            ReadOnlySpan<string> headers =
+            [
+                OmniLoc.Get("Feature.HouseExpirationReminder.Character"),
+                OmniLoc.Get("Feature.HouseExpirationReminder.PersonalInfo"),
+                OmniLoc.Get("Feature.HouseExpirationReminder.FreeCompanyInfo"),
+                clearLabel
+            ];
             using var table = OmniControls.DataTable(
                 "##houseExpirationCharacterRecords",
-                [OmniLoc.Get("Feature.HouseExpirationReminder.Character"), OmniLoc.Get("Feature.HouseExpirationReminder.PersonalInfo"),
-                OmniLoc.Get("Feature.HouseExpirationReminder.FreeCompanyInfo"), clearLabel],
+                headers,
                 [ImGui.GetFontSize() * 8f, ImGui.GetFontSize() * 10f, ImGui.GetFontSize() * 10f, clearButtonSize.X],
                 [ImGui.GetFontSize() * 12f, ImGui.GetFontSize() * 14f, ImGui.GetFontSize() * 14f, clearButtonSize.X], out var detailLayout,
                 ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp,
@@ -210,7 +216,9 @@ public sealed partial class HouseExpirationReminder
                 return false;
             }
 
-            ImGui.TableHeadersRow();
+            OmniControls.BeginTableHeaderRow();
+            for (var column = 0; column < (detailLayout ? 1 : headers.Length); column++)
+                OmniControls.TableHeader(headers[column]);
             using var wrap = ImRaii.TextWrapPos(0f);
 
             for (var index = 0; index < config.CharacterRecords.Count; index++)

@@ -1,5 +1,4 @@
 using OmniToolbox.UI.Widgets;
-using System.Threading.Tasks;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using FFXIVClientStructs.Expansion.FFXIV.Client.Game;
@@ -7,7 +6,6 @@ using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
 using OmenTools;
-using OmenTools.Dalamud.Abstractions;
 using OmenTools.Extensions;
 using OmenTools.Info.Game.Data;
 using OmenTools.Info.Lumina;
@@ -54,20 +52,14 @@ public sealed unsafe partial class AutoLogin
             ["Feature.AutoLogin.Column.CharacterName"] = "Feature.AutoLogin.Column.CharacterName",
             ["Feature.AutoLogin.Column.World"] = "Feature.AutoLogin.Column.World",
             ["Feature.AutoLogin.CommandDescription"] = "Feature.AutoLogin.CommandDescription",
-            ["Feature.AutoLogin.DataCenterUnavailable"] = "Feature.AutoLogin.DataCenterUnavailable",
             ["Feature.AutoLogin.Delete"] = "Feature.AutoLogin.Delete"
         });
 
-    private TaskHelper                                 tasks                           = null!;
-    private readonly IPCSubscriber<string, Task<bool>> selectDataCenterAndLogin        = new(
-        "DCTravelerX.SelectDCAndLogin",
-        static () => Task.FromException<bool>(
-            new InvalidOperationException("DCTravelerX.SelectDCAndLogin IPC is unavailable.")));
-    private AddonEventRegistry?                        addonEvents;
-    private AutoLoginTarget?                           manualTarget;
-    private bool                                       suspendedUntilLogin;
-    private bool                                       crossDataCenterTravelInProgress;
-    private long                                       nextLoginAttemptAt;
+    private TaskHelper          tasks               = null!;
+    private AddonEventRegistry? addonEvents;
+    private AutoLoginTarget?    manualTarget;
+    private bool                suspendedUntilLogin;
+    private long                nextLoginAttemptAt;
 
     protected override void OnStart(FeatureLifetime activation)
     {
@@ -121,10 +113,9 @@ public sealed unsafe partial class AutoLogin
             CompleteCharacterSwitch(request, OperationState.Cancelled, "ModuleStopped");
             PublishCharacterSwitchResult(request);
         }
-        tasks                           = null!;
-        addonEvents                     = null;
-        manualTarget                    = null;
-        crossDataCenterTravelInProgress = false;
+        tasks        = null!;
+        addonEvents  = null;
+        manualTarget = null;
     }
 
     protected override bool OnInterruptAutomation()
@@ -142,11 +133,6 @@ public sealed unsafe partial class AutoLogin
 
         SuspendUntilNextLogin();
         return true;
-    }
-
-    protected override void OnDestroy()
-    {
-        selectDataCenterAndLogin.Dispose();
     }
 
     public override bool HasSettings => true;
@@ -308,12 +294,6 @@ public sealed unsafe partial class AutoLogin
         manualTarget = null;
     }
 
-    public void BeginCrossDataCenterTravel()
-    {
-        crossDataCenterTravelInProgress = true;
-        SuspendUntilNextLogin();
-    }
-
     private void OnLogin()
     {
         if (characterSwitch is null)
@@ -321,9 +301,8 @@ public sealed unsafe partial class AutoLogin
             tasks.Abort();
             manualTarget = null;
         }
-        crossDataCenterTravelInProgress = false;
-        suspendedUntilLogin             = false;
-        nextLoginAttemptAt              = 0;
+        suspendedUntilLogin = false;
+        nextLoginAttemptAt  = 0;
         GetCurrentAccountTargets();
     }
 
@@ -333,7 +312,7 @@ public sealed unsafe partial class AutoLogin
         int unusedReason
     )
     {
-        if (crossDataCenterTravelInProgress || characterSwitch is not null)
+        if (characterSwitch is not null)
             return;
 
         tasks.Abort();
@@ -404,14 +383,6 @@ public sealed unsafe partial class AutoLogin
             return false;
         }
 
-        if (GameState.IsCN &&
-            LuminaWrapper.GetWorldDC(target.WorldID) != LuminaWrapper.GetWorldDC(GameState.CurrentWorld) &&
-            !IsDataCenterLoginAvailable())
-        {
-            NotifyHelper.Instance().NotificationWarning("切换大区需要启用 DCTravelerX，当前登录接口未就绪，已取消切号。");
-            return false;
-        }
-
         manualTarget = target;
         tasks.Abort();
         EnqueueLoginStep(null,
@@ -458,7 +429,7 @@ public sealed unsafe partial class AutoLogin
         AddonArgs? args
     )
     {
-        if (Activation.IsStopping || suspendedUntilLogin || crossDataCenterTravelInProgress ||
+        if (Activation.IsStopping || suspendedUntilLogin ||
             characterSwitch is not null || GameState.IsLoggedIn ||
             Environment.TickCount64 < nextLoginAttemptAt ||
             (manualTarget is null && !config.Targets.Any(candidate => candidate.Enabled)) ||
@@ -483,7 +454,7 @@ public sealed unsafe partial class AutoLogin
         AddonArgs? args
     )
     {
-        if (Activation.IsStopping || suspendedUntilLogin || crossDataCenterTravelInProgress ||
+        if (Activation.IsStopping || suspendedUntilLogin ||
             Environment.TickCount64 < nextLoginAttemptAt)
         {
             return;
@@ -521,7 +492,6 @@ public sealed unsafe partial class AutoLogin
             request.AwaitingLogin = true;
 
         uint dataCenterID = 0;
-        var requiresDataCenterLogin = target is not null && GameState.IsCN;
         if (target is not null)
         {
             if (!Sheets.Worlds.TryGetValue(target.WorldID, out var targetWorld))
@@ -544,7 +514,7 @@ public sealed unsafe partial class AutoLogin
         EnqueueLoginStep(request,
             () =>
             {
-                if (target is null || IsLobbyTravelReady())
+                if (target is null || GameState.IsCN || IsLobbyTravelReady())
                     return true;
 
                 var agent = AgentLobby.Instance();
@@ -553,7 +523,11 @@ public sealed unsafe partial class AutoLogin
                     return false;
                 }
 
-                var loadedDataCenterID = GetLoadedDataCenterID(agent);
+                if (HasLoadedWorld(agent, target.WorldID))
+                {
+                    return true;
+                }
+
                 var characters = agent->LobbyData.LobbyUIClient.CurrentDataCenterCharacters;
                 for (var index = 0; index < characters.Count; index++)
                 {
@@ -561,18 +535,10 @@ public sealed unsafe partial class AutoLogin
                     if (entry.HomeWorldId == target.WorldID &&
                         entry.NameString.Equals(target.CharacterName, StringComparison.Ordinal) &&
                         entry.LoginFlags == CharaSelectCharacterEntryLoginFlags.DCTraveling &&
-                        Sheets.Worlds.TryGetValue(entry.CurrentWorldId, out var currentWorld) &&
-                        currentWorld.DataCenter.RowId == loadedDataCenterID)
+                        HasLoadedWorld(agent, entry.CurrentWorldId))
                     {
-                        dataCenterID = currentWorld.DataCenter.RowId;
-                        break;
+                        return true;
                     }
-                }
-
-                if (requiresDataCenterLogin && loadedDataCenterID != 0 && loadedDataCenterID == dataCenterID)
-                {
-                    requiresDataCenterLogin = false;
-                    return true;
                 }
 
                 if (AddonHelper.TryGetByName("_CharaSelectListMenu", out var characterSelect) &&
@@ -594,9 +560,6 @@ public sealed unsafe partial class AutoLogin
                     return false;
                 }
 
-                if (GameState.IsCN)
-                    return true;
-
                 var button = titleMenu->GetComponentButtonById(5);
                 if (button == null || !button->IsEnabled || button->OwnerNode == null ||
                     !button->OwnerNode->IsVisible() ||
@@ -610,29 +573,14 @@ public sealed unsafe partial class AutoLogin
             },
             "Open data center selection",
             timeoutMS: CHARACTER_SELECT_TIMEOUT_MS);
-        if (target is not null && GameState.IsCN)
-        {
-            tasks.EnqueueAsync(
-                cancellationToken =>
-                {
-                    if (Activation.IsStopping)
-                        return Task.FromResult(true);
-
-                    var operation = request is null
-                        ? RequestDataCenterLoginAsync(dataCenterID, requiresDataCenterLogin)
-                        : RequestCharacterSwitchDataCenterAsync(dataCenterID, requiresDataCenterLogin, request, cancellationToken);
-                    Activation.Track(operation);
-                    return operation;
-                },
-                request is null ? "Select target data center via DCTravelerX" : $"{nameof(SwitchCharacterAsync)}: Select target data center via DCTravelerX",
-                timeoutMS: CHARACTER_SELECT_TIMEOUT_MS,
-                timeoutAction: request is null ? null : () => CompleteCharacterSwitch(request, OperationState.Failed, "TaskTimeout"),
-                exceptionAction: request is null ? null : () => CompleteCharacterSwitch(request, OperationState.Failed, "TaskFailed"));
-        }
         EnqueueLoginStep(request,
             () =>
             {
                 if (target is null || IsLobbyTravelReady() || GameState.IsCN)
+                    return true;
+
+                var agent = AgentLobby.Instance();
+                if (agent != null && HasLoadedWorld(agent, target.WorldID))
                     return true;
 
                 if (!AddonHelper.TryGetByName("TitleDCWorldMap", out var dataCenterSelect) ||
@@ -655,11 +603,6 @@ public sealed unsafe partial class AutoLogin
                 if (GameState.IsLoggedIn)
                 {
                     tasks.Abort();
-                    return true;
-                }
-
-                if (requiresDataCenterLogin)
-                {
                     return true;
                 }
 
@@ -701,9 +644,8 @@ public sealed unsafe partial class AutoLogin
                      connecting->IsAddonAndNodesReady()))
                     return false;
 
-                var loadedDataCenterID = GetLoadedDataCenterID(agent);
-                return loadedDataCenterID != 0 &&
-                       (target is null || loadedDataCenterID == dataCenterID);
+                var worlds = agent->LobbyData.LobbyUIClient.CurrentDataCenterWorlds;
+                return worlds.Count > 0 && (target is null || HasLoadedWorld(agent, target.WorldID));
             },
             "Wait for character selection",
             timeoutMS: CHARACTER_SELECT_TIMEOUT_MS);
@@ -722,15 +664,14 @@ public sealed unsafe partial class AutoLogin
                 }
 
                 var client = agent->LobbyData.LobbyUIClient;
-                var currentDataCenterID = GetLoadedDataCenterID(agent);
-                if (currentDataCenterID == 0)
+                if (client.CurrentDataCenterWorlds.Count == 0)
                     return false;
 
                 var loginTarget = target ?? config.Targets.FirstOrDefault(candidate =>
                     candidate.Enabled && client.CurrentDataCenterCharacters.Any(entry =>
                         entry.HomeWorldId == candidate.WorldID &&
                         entry.NameString.Equals(candidate.CharacterName, StringComparison.Ordinal) &&
-                        LuminaWrapper.GetWorldDC(entry.CurrentWorldId) == currentDataCenterID));
+                        HasLoadedWorld(agent, entry.CurrentWorldId)));
                 if (loginTarget is null)
                 {
                     SuspendUntilNextLogin();
@@ -817,14 +758,20 @@ public sealed unsafe partial class AutoLogin
             timeoutMS: CHARACTER_SELECT_TIMEOUT_MS);
     }
 
-    private static uint GetLoadedDataCenterID(AgentLobby* agent)
+    private static bool HasLoadedWorld
+    (
+        AgentLobby* agent,
+        uint        worldID
+    )
     {
         var worlds = agent->LobbyData.LobbyUIClient.CurrentDataCenterWorlds;
-        return worlds.Count > 0 ? LuminaWrapper.GetWorldDC(worlds[0].Id) : 0;
+        for (var index = 0; index < worlds.Count; index++)
+        {
+            if (worlds[index].Id == worldID)
+                return true;
+        }
+        return false;
     }
-
-    private static bool IsDataCenterLoginAvailable() =>
-        DalamudServices.PluginInterface.GetIpcSubscriber<string, Task<bool>>("DCTravelerX.SelectDCAndLogin").HasFunction;
 
     private bool IsLobbyTravelReady()
     {

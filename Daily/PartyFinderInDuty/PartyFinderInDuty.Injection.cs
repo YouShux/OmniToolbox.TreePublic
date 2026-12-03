@@ -36,7 +36,6 @@ public sealed partial class PartyFinderInDuty
 
         if (!windowOpen)
             BeginViewing();
-        EnsureNativeHeader(addon);
         if (!UsesSharedData)
         {
             if (nativeListInjected || shareService.IsLoading)
@@ -61,7 +60,7 @@ public sealed partial class PartyFinderInDuty
         }
         if (refreshRequested)
         {
-            var dataCenterID = SelectedDataCenterID;
+            var dataCenterID = shareService.DataCenterID;
             if (dataCenterID != 0 && shareService.IsConfigured)
             {
                 refreshRequested = false;
@@ -146,7 +145,7 @@ public sealed partial class PartyFinderInDuty
         var agent = AgentLookingForGroup.Instance();
         if (proxy == null || agent == null)
             return false;
-        if (shareService.SnapshotDataCenterID != SelectedDataCenterID ||
+        if (shareService.SnapshotDataCenterID != shareService.DataCenterID ||
             !shareService.IsConnected && shareService.ListingCount == 0)
         {
             return false;
@@ -339,14 +338,14 @@ public sealed partial class PartyFinderInDuty
     ) =>
         listing.ObservedAt + listing.SecondsRemaining > now;
 
-    private bool MatchesSearchArea
+    private static bool MatchesSearchArea
     (
         PartyFinderShareModels.Listing listing,
         byte                           searchArea
     ) => searchArea switch
     {
         0 => true,
-        1 => SelectedDataCenterID == shareService.DataCenterID && (listing.SearchArea & 8) != 0 &&
+        1 => (listing.SearchArea & 8) != 0 &&
              listing.CurrentWorldID == DalamudServices.PlayerState.CurrentWorld.RowId,
         _ => false
     };

@@ -8,7 +8,6 @@ using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Nodes;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Info.Lumina;
@@ -72,11 +71,7 @@ public sealed unsafe partial class PartyFinderInDuty
     private readonly int[]                                               scopeCounts                 = new int[3];
     private readonly NativeCounterState[]                                categoryNodeStates          = new NativeCounterState[17];
     private readonly bool[]                                              scopeCountVisible           = new bool[3];
-    private readonly Dictionary<uint, TabBarRadioButtonNode>             dataCenterButtons           = [];
-    private ResNode?                                                     headerNode;
     private PartyFinderShareModels.Listing[]                             viewListings                = [];
-    private uint                                                         remoteDataCenterID;
-    private uint                                                         headerDataCenterID;
     private int                                                          currentPage;
     private int                                                          filteredListingCount;
     private int                                                          pageListingCount;
@@ -170,7 +165,6 @@ public sealed unsafe partial class PartyFinderInDuty
                 ClearNativeList();
             RestoreNativeCountState();
         }
-        ReleaseNativeHeader();
         shareService.CancelSnapshotRequest();
         selectedListing     = null;
         openingSharedDetail = false;
@@ -183,7 +177,6 @@ public sealed unsafe partial class PartyFinderInDuty
         refreshRequested        = false;
         nativeRefreshRequested  = false;
         windowOpen              = false;
-        remoteDataCenterID      = 0;
         viewListings            = [];
         nativeCountsCaptured    = false;
         nativeListInjected      = false;
@@ -249,8 +242,7 @@ public sealed unsafe partial class PartyFinderInDuty
 
     private void OnPartyFinderHidden(AddonEvent _, AddonArgs args)
     {
-        windowOpen         = false;
-        remoteDataCenterID = 0;
+        windowOpen = false;
         shareService.CancelSnapshotRequest();
     }
 
@@ -261,13 +253,9 @@ public sealed unsafe partial class PartyFinderInDuty
     )
     {
         shareService.CancelSnapshotRequest();
-        headerNode = null;
-        dataCenterButtons.Clear();
-        headerDataCenterID      = 0;
         nativeCountsCaptured    = false;
         nativeListInjected      = false;
         windowOpen              = false;
-        remoteDataCenterID      = 0;
         selectedListing         = null;
         viewListings            = [];
         injectedVersion         = -1;
@@ -282,8 +270,7 @@ public sealed unsafe partial class PartyFinderInDuty
     private void BeginViewing()
     {
         CloseSharedDetail();
-        remoteDataCenterID = 0;
-        currentPage        = 0;
+        currentPage = 0;
         var shared = UsesSharedData;
         if (shared && nativeListInjected)
             ClearNativeList();
@@ -294,7 +281,21 @@ public sealed unsafe partial class PartyFinderInDuty
         nextSnapshotRetryAt     = 0;
         injectionRequested      = shared;
         categoryCountsRequested = shared;
-        UpdateDataCenterSelection();
+    }
+
+    private void SwitchToNativeData()
+    {
+        CloseSharedDetail();
+        shareService.CancelSnapshotRequest();
+        if (nativeListInjected)
+            ClearNativeList();
+        RestoreNativeCountState();
+        selectedListing         = null;
+        injectedVersion         = -1;
+        injectionRequested      = false;
+        categoryCountsRequested = false;
+        refreshRequested        = false;
+        nativeRefreshRequested  = true;
     }
 
     private void OnFrameworkUpdate(IFramework _)
@@ -306,13 +307,11 @@ public sealed unsafe partial class PartyFinderInDuty
         if (nativeListInjected)
             ClearNativeList();
         RestoreNativeCountState();
-        ReleaseNativeHeader();
         windowOpen             = false;
         selectedListing        = null;
         refreshRequested       = false;
         nativeRefreshRequested = false;
         nextSnapshotRetryAt    = 0;
-        remoteDataCenterID     = 0;
     }
 
     private void OnAgentEvent
@@ -403,11 +402,7 @@ public sealed unsafe partial class PartyFinderInDuty
     private bool IsInDuty => DalamudServices.Condition.Any(
         ConditionFlag.BoundByDuty, ConditionFlag.BoundByDuty56, ConditionFlag.BoundByDuty95);
 
-    private bool UsesSharedData => CanOperatePartyFinder() && (IsInDuty || remoteDataCenterID != 0);
-
-    private uint SelectedDataCenterID => remoteDataCenterID == 0
-        ? shareService.DataCenterID
-        : remoteDataCenterID;
+    private bool UsesSharedData => CanOperatePartyFinder() && IsInDuty;
 
     private readonly record struct NativeCounterState
     (

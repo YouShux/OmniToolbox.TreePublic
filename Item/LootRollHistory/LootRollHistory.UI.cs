@@ -206,7 +206,7 @@ public sealed partial class LootRollHistory
                 flexibleWidth * 0.3f + controlsWidth];
             ImGui.GetWindowDrawList().AddRectFilled(headerPosition,
                 headerPosition + new Vector2(available.X, headerHeight),
-                ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.035f)));
+                ImGui.GetColorU32(ImGuiCol.TableHeaderBg));
             var x = headerPosition.X;
             DrawLootHeader(Text("Time"), ref x, headerPosition.Y, widths[0], headerHeight);
             DrawLootHeader(Text("Item"), ref x, headerPosition.Y, widths[1], headerHeight);

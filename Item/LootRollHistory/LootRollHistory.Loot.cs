@@ -1,8 +1,5 @@
 using System.Collections.Concurrent;
-using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
-using FFXIVClientStructs.FFXIV.Client.UI.Misc;
-using FFXIVClientStructs.FFXIV.Component.Text;
 using OmenTools;
 using OmenTools.Dalamud.Services.Game.Object.Abstractions.ObjectKinds;
 using TreeTools;
@@ -15,7 +12,7 @@ public sealed partial class LootRollHistory
     private readonly ConcurrentQueue<(RecordingSession Session, LootRollNotice Notice)> lootNotices = new();
     private readonly Dictionary<(uint ChestID, uint ItemIndex), LiveLoot> liveLoot = [];
     private readonly Dictionary<(uint ChestID, uint ItemIndex), uint> untrackedLoot = [];
-    private readonly Dictionary<uint, LootGroup> lootGroups = [];
+    private readonly Dictionary<uint, List<LiveLoot>> lootGroups = [];
     private bool lootTrackingSupported;
 
     private void OnLootNotice(LootRollNotice notice)
@@ -25,73 +22,6 @@ public sealed partial class LootRollHistory
             if (recordingSession is { } session)
                 lootNotices.Enqueue((session, notice));
         }
-    }
-
-    private unsafe void OnLootLogMessage(uint logMessageID, LogMessageQueueItem item)
-    {
-        if (item.SourceKind == EntityRelationKind.None || string.IsNullOrWhiteSpace(item.SourceNameString) ||
-            item.Parameters.Count == 0 || item.Parameters[0].Type != TextParameterType.Integer)
-            return;
-        if (logMessageID is LOOT_ROLL_LOG_MESSAGE_ID or LOOT_AWARD_LOG_MESSAGE_ID or LOOT_AWARD_COUNT_LOG_MESSAGE_ID)
-        {
-            if (logMessageID != LOOT_ROLL_LOG_MESSAGE_ID)
-            {
-                if (logMessageID == LOOT_AWARD_COUNT_LOG_MESSAGE_ID &&
-                    (item.Parameters.Count < 2 || item.Parameters[1].Type != TextParameterType.Integer))
-                    return;
-                var awardCount = logMessageID == LOOT_AWARD_COUNT_LOG_MESSAGE_ID
-                    ? item.Parameters[1].IntValue : 1;
-                if (awardCount <= 0)
-                    return;
-                OnLootNotice(new LootRollNotice
-                {
-                    Time = DateTimeOffset.UtcNow,
-                    Kind = LootRollNoticeKind.Award,
-                    ItemID = (uint)item.Parameters[0].IntValue,
-                    Count = (uint)awardCount,
-                    ActorName = item.SourceNameString,
-                    ActorWorldID = item.SourceHomeWorld
-                });
-                return;
-            }
-            if (item.Parameters.Count < 4 ||
-                item.Parameters[1].Type != TextParameterType.String ||
-                item.Parameters[2].Type != TextParameterType.Integer ||
-                item.Parameters[3].Type != TextParameterType.Integer)
-                return;
-        }
-        else
-        {
-            return;
-        }
-        var choiceText = item.Parameters[1].StringValue.ExtractText();
-        var needText = OmniLoc.Get(this, "Feature.LootRollHistory.Need");
-        var greedText = OmniLoc.Get(this, "Feature.LootRollHistory.Greed");
-        var choice = choiceText.Contains(needText, StringComparison.OrdinalIgnoreCase)
-            ? LootChoice.Need
-            : choiceText.Contains(greedText, StringComparison.OrdinalIgnoreCase)
-                ? LootChoice.Greed
-                : LootChoice.Pending;
-        if (choice == LootChoice.Pending)
-            return;
-        var itemID = (uint)item.Parameters[0].IntValue;
-        var count = (uint)item.Parameters[3].IntValue;
-        var value = item.Parameters[2].IntValue;
-        if (itemID == 0 || count == 0 || value is < 1 or > 99 ||
-            item.SourceKind == EntityRelationKind.None ||
-            string.IsNullOrWhiteSpace(item.SourceNameString))
-            return;
-        OnLootNotice(new LootRollNotice
-        {
-            Time = DateTimeOffset.UtcNow,
-            Kind = LootRollNoticeKind.Score,
-            ItemID = itemID,
-            Count = count,
-            Value = value,
-            ActorName = item.SourceNameString,
-            ActorWorldID = item.SourceHomeWorld,
-            Code = choice == LootChoice.Need ? 1u : 2u
-        });
     }
 
     private void DrainLootNotices()
@@ -136,12 +66,10 @@ public sealed partial class LootRollHistory
                 DutyID = session.DutyID,
                 SessionID = session.ID
             };
-            var added = new LiveLoot(record, group);
-            if (group.Members.Count >= HISTORY_LIMIT)
-                group.Members.RemoveAll(entry => entry.Record.Status != LootStatus.Pending);
-            group.Members.Add(added);
-            if (group.Members.Count > 1 || untrackedLoot.ContainsValue(notice.ItemID))
-                group.Ambiguous = true;
+            var added = new LiveLoot(record);
+            if (group.Count >= HISTORY_LIMIT)
+                group.RemoveAll(entry => entry.Record.Status != LootStatus.Pending);
+            group.Add(added);
             liveLoot.Add(key, added);
             storage?.RecordLoot(characterID, record);
             return;
@@ -189,42 +117,38 @@ public sealed partial class LootRollHistory
             return;
         }
 
-        if ((notice.ActorID is 0 or 0xE0000000) && string.IsNullOrWhiteSpace(notice.ActorName) ||
+        if (notice.ActorID is 0 or 0xE0000000 ||
             !lootGroups.TryGetValue(notice.ItemID, out var candidates))
             return;
         if (notice.Kind == LootRollNoticeKind.Score &&
             (notice.Code is not (1 or 2) || notice.Value is < 1 or > 99))
             return;
-        var playerChoice = notice.Kind == LootRollNoticeKind.Score ? notice.Code switch
-        {
-            1 => LootChoice.Need,
-            2 => LootChoice.Greed,
-            _ => LootChoice.Selected
-        } : LootChoice.Selected;
-        int? points = notice.Kind == LootRollNoticeKind.Score && notice.Value is >= 1 and <= 99
-            ? notice.Value : null;
+        var playerChoice = notice.Kind != LootRollNoticeKind.Score ? LootChoice.Selected :
+            notice.Code == 1 ? LootChoice.Need : LootChoice.Greed;
+        int? points = notice.Kind == LootRollNoticeKind.Score ? notice.Value : null;
         var isAward = notice.Kind == LootRollNoticeKind.Award;
-        if (!isAward && candidates.Members.Any(candidate => candidate.Record.Participants.Any(player =>
-                MatchesLootPlayer(player, notice) && player.Choice == playerChoice && player.Value == points)))
+        var matching = candidates.Where(candidate => candidate.Record.Count == notice.Count).ToArray();
+        var target = matching.FirstOrDefault(candidate => candidate.Record.Status == LootStatus.Pending);
+        if (target is null)
             return;
-        var eligible = candidates.Members.Where(candidate =>
-            candidate.Record.Count == notice.Count && candidate.Record.Status == LootStatus.Pending).ToArray();
-        if (eligible.Length == 0)
-            return;
-        var target = eligible.FirstOrDefault(candidate => HasPendingLootPlayer(candidate.Record, notice)) ?? eligible[0];
-        var player = notice.ActorID is not (0 or 0xE0000000)
-            ? ResolveLootPlayer(notice.ActorID, target.Record)
-            : ResolveLootPlayer(notice.ActorName, notice.ActorWorldID, target.Record);
-        if (player is null)
-            return;
-        if (!isAward)
-            UpdateLootPlayer(target, player with { Choice = playerChoice, Value = points });
-        if (isAward)
+        var ambiguous = matching.Length > 1 || untrackedLoot.ContainsValue(notice.ItemID);
+        var player = ResolveLootPlayer(notice.ActorID, target.Record);
+        if (ambiguous)
         {
-            var winner = target.Record.Participants.FirstOrDefault(entry => entry.EntityID == notice.ActorID) ?? player;
-            target.Record = CompleteLootSettlement(target.Record with { Status = LootStatus.Awarded, Winner = winner });
+            target = matching.FirstOrDefault(candidate => candidate.Record.Status == LootStatus.Pending &&
+                                                          candidate.Record.Unassigned.Length < MAX_UNASSIGNED_EVENTS);
+            if (target is null)
+                return;
+            var observation = new LootObservation(notice.Time, player with { Choice = playerChoice, Value = points }, isAward);
+            target.Record = target.Record with { Unassigned = [.. target.Record.Unassigned, observation] };
             storage?.RecordLoot(characterID, target.Record);
-            lootGroups.Remove(notice.ItemID);
+        }
+        else if (!isAward)
+            UpdateLootPlayer(target, player with { Choice = playerChoice, Value = points });
+        else
+        {
+            target.Record = target.Record with { Status = LootStatus.Awarded, Winner = player };
+            storage?.RecordLoot(characterID, target.Record);
         }
     }
 
@@ -236,6 +160,8 @@ public sealed partial class LootRollHistory
         {
             var previous = participants[index];
             if (player.Choice == LootChoice.Selected && previous.Choice != LootChoice.Pending)
+                return;
+            if (player.Choice == previous.Choice && player.Value is null && previous.Value.HasValue)
                 return;
             if (player == previous)
                 return;
@@ -283,44 +209,6 @@ public sealed partial class LootRollHistory
             return new(entityID, player.Name, player.HomeWorld.RowId, LootChoice.Pending, null);
         return new(entityID, $"{OmniLoc.Get(this, "Feature.LootRollHistory.Unknown")} ({entityID:X8})",
             0, LootChoice.Pending, null);
-    }
-
-    private LootParticipant? ResolveLootPlayer(string? playerName, uint homeWorldID, LootRecord record)
-    {
-        if (string.IsNullOrWhiteSpace(playerName))
-            return null;
-        var known = record.Participants.FirstOrDefault(player =>
-            string.Equals(player.PlayerName, playerName, StringComparison.OrdinalIgnoreCase) &&
-            (homeWorldID == 0 || player.HomeWorldID == homeWorldID));
-        if (known is not null)
-            return known;
-        foreach (var member in DalamudServices.PartyList)
-        {
-            if (string.Equals(member.Name.TextValue, playerName, StringComparison.OrdinalIgnoreCase) &&
-                (homeWorldID == 0 || member.World.RowId == homeWorldID))
-                return new(member.EntityId, member.Name.TextValue, member.World.RowId, LootChoice.Pending, null);
-        }
-        foreach (var gameObject in DalamudServices.ObjectTable)
-        {
-            if (gameObject is IPlayerCharacter player &&
-                string.Equals(player.Name, playerName, StringComparison.OrdinalIgnoreCase) &&
-                (homeWorldID == 0 || player.HomeWorld.RowId == homeWorldID))
-                return new(player.EntityID, player.Name, player.HomeWorld.RowId, LootChoice.Pending, null);
-        }
-        return null;
-    }
-
-    private static bool HasPendingLootPlayer(LootRecord record, LootRollNotice notice)
-    {
-        return record.Participants.Any(player => player.Choice == LootChoice.Pending && MatchesLootPlayer(player, notice));
-    }
-
-    private static bool MatchesLootPlayer(LootParticipant player, LootRollNotice notice)
-    {
-        return notice.ActorID is not (0 or 0xE0000000)
-            ? player.EntityID == notice.ActorID
-            : string.Equals(player.PlayerName, notice.ActorName, StringComparison.OrdinalIgnoreCase) &&
-              (notice.ActorWorldID == 0 || player.HomeWorldID == notice.ActorWorldID);
     }
 
     private unsafe void CaptureLoot()
@@ -435,38 +323,11 @@ public sealed partial class LootRollHistory
         if (loot.Record.Status == LootStatus.Pending)
         {
             loot.Record = loot.Record with { Status = status };
-            if (!loot.Group.Ambiguous)
-                loot.Record = CompleteLootSettlement(loot.Record);
             storage?.RecordLoot(characterID, loot.Record);
         }
         liveLoot.Remove(key);
-        if (lootGroups.TryGetValue(loot.Record.ItemID, out var group) && ReferenceEquals(group, loot.Group) &&
-            !liveLoot.Values.Any(entry => ReferenceEquals(entry.Group, group)))
+        if (!liveLoot.Values.Any(entry => entry.Record.ItemID == loot.Record.ItemID))
             lootGroups.Remove(loot.Record.ItemID);
-    }
-
-    private static LootRecord CompleteLootSettlement(LootRecord record)
-    {
-        if (record.Participants.Length != 2 || record.Unassigned.Length != 0 ||
-            !record.Participants.Any(player => player.Choice == LootChoice.Selected && player.Value is null))
-            return record;
-
-        var allPassed = record.Status == LootStatus.Ended && record.Winner is null &&
-                        record.Participants.Any(player => player.Choice == LootChoice.Pass) &&
-                        record.Participants.All(player => player.Value is null &&
-                                                          player.Choice is LootChoice.Selected or LootChoice.Pass);
-        var greedAwarded = record.Status == LootStatus.Awarded &&
-                           record.Winner is { Choice: LootChoice.Greed, Value: >= 1 and <= 99 } winner &&
-                           record.Participants.Any(player => player.EntityID == winner.EntityID &&
-                                                             player.Choice == LootChoice.Greed);
-        if (!allPassed && !greedAwarded)
-            return record;
-
-        return record with
-        {
-            Participants = record.Participants.Select(player => player.Choice == LootChoice.Selected && player.Value is null
-                ? player with { Choice = LootChoice.Pass } : player).ToArray()
-        };
     }
 
     private void FinishLootTracking()
@@ -478,23 +339,8 @@ public sealed partial class LootRollHistory
         lootNotices.Clear();
     }
 
-    private sealed class LiveLoot(LootRecord record, LootGroup group)
+    private sealed class LiveLoot(LootRecord record)
     {
         public LootRecord Record = record;
-        public LootGroup Group { get; } = group;
     }
-
-    private sealed class LootGroup
-    {
-        public List<LiveLoot> Members { get; } = [];
-        public bool Ambiguous;
-    }
-
-    #region 常量
-
-    private const uint LOOT_ROLL_LOG_MESSAGE_ID = 1231;
-    private const uint LOOT_AWARD_LOG_MESSAGE_ID = 1232;
-    private const uint LOOT_AWARD_COUNT_LOG_MESSAGE_ID = 1233;
-
-    #endregion
 }

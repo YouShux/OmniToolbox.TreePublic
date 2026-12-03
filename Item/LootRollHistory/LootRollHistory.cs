@@ -75,6 +75,8 @@ public sealed unsafe partial class LootRollHistory : OmniModuleBase
             ["Feature.LootRollHistory.Imported"] = "Feature.LootRollHistory.Imported",
             ["Feature.LootRollHistory.Exported"] = "Feature.LootRollHistory.Exported",
             ["Feature.LootRollHistory.TransferFailed"] = "Feature.LootRollHistory.TransferFailed",
+            ["Feature.LootRollHistory.ImportConflict"] = "Feature.LootRollHistory.ImportConflict",
+            ["Feature.LootRollHistory.ImportLimit"] = "Transfer.ImportHistoryLimit",
             ["Feature.LootRollHistory.Busy"] = "Feature.LootRollHistory.Busy",
             ["Feature.LootRollHistory.Collapse"] = "Feature.LootRollHistory.Collapse",
             ["Feature.LootRollHistory.Expand"] = "Feature.LootRollHistory.Expand",
@@ -156,10 +158,6 @@ public sealed unsafe partial class LootRollHistory : OmniModuleBase
         randomPatterns = [CreateRandomPattern(DEFAULT_RANDOM_MESSAGE_ID), CreateRandomPattern(CUSTOM_RANDOM_MESSAGE_ID)];
         activation.OnStopping(() => DalamudServices.ChatGUI.ChatMessage -= OnRandomMessage);
         DalamudServices.ChatGUI.ChatMessage += OnRandomMessage;
-
-        activation.OnStopping(() => LogMessageManager.Instance().Unreg(OnLootLogMessage));
-        if (!LogMessageManager.Instance().RegPost(OnLootLogMessage))
-            throw new InvalidOperationException("Loot roll message registration failed.");
 
         RefreshCharacter();
         var observer = new LootRollObserver(OnLootNotice);

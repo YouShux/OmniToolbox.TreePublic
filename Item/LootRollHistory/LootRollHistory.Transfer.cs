@@ -29,16 +29,20 @@ public sealed partial class LootRollHistory
             var imported = JsonSerializer.Deserialize<LootExport>(content, serializerOptions);
             if (imported is null || imported.Version != EXPORT_VERSION || imported.ExportedAt == default ||
                 imported.Records is not { Length: <= MAX_LOOT_RECORDS } ||
-                imported.Records.Any(entry => !IsValidImport(entry)) ||
-                imported.Records.Select(entry => entry.ID).Distinct().Count() != imported.Records.Length)
+                imported.Records.Any(entry => !IsValidImport(entry)))
                 throw new InvalidDataException("Loot export contains invalid entries or an unsupported version.");
+
+            var records = new Dictionary<Guid, LootRecord>();
+            foreach (var entry in imported.Records)
+                if (!records.TryAdd(entry.ID, entry) && !SameLootRecord(records[entry.ID], entry))
+                    throw new HistoryImportException(entry.ID);
 
             if (imported.Records.Select(entry => entry.SessionID).Distinct().Count() > MAX_LOOT_SESSIONS)
                 throw new InvalidDataException("Loot export contains too many sessions.");
 
             cancellationToken.ThrowIfCancellationRequested();
             var completion = new TaskCompletionSource<LootRecord[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var request = new LootImport(imported.Records, cancellationToken, completion);
+            var request = new LootImport([.. records.Values], cancellationToken, completion);
             if (!requests.Writer.TryWrite(new(characterID, Import: request)))
                 throw new ObjectDisposedException(nameof(HistoryStorage));
 
@@ -83,30 +87,29 @@ public sealed partial class LootRollHistory
                 if (history.LootStatus == HistoryStatus.ReadFailed)
                     throw new InvalidOperationException("Existing loot history could not be read; import was not applied.");
 
-                var originalIDs = history.Loot.Select(entry => entry.ID).ToHashSet();
-                var existingIDs = new HashSet<Guid>(originalIDs);
-                var merged = new List<LootRecord>(history.Loot);
+                var existing = history.Loot.ToDictionary(entry => entry.ID);
+                var added = new List<LootRecord>();
                 foreach (var entry in import.Records)
                 {
-                    if (existingIDs.Add(entry.ID))
-                        merged.Add(entry.Status == LootStatus.Pending
-                            ? entry with { Status = LootStatus.Interrupted }
-                            : CompleteLootSettlement(entry));
+                    var restored = entry.Status == LootStatus.Pending ? entry with { Status = LootStatus.Interrupted } : entry;
+                    if (!existing.TryGetValue(entry.ID, out var previous))
+                        added.Add(restored);
+                    else if (!SameLootRecord(previous, entry) && !SameLootRecord(previous, restored))
+                        throw new HistoryImportException(entry.ID);
                 }
-                merged.Sort(static (left, right) => right.Time.CompareTo(left.Time));
-                TrimLoot(merged);
-
-                var added = merged.Where(entry => !originalIDs.Contains(entry.ID)).ToArray();
-                if (added.Length == 0)
+                if (added.Count == 0)
                 {
                     import.Completion.TrySetResult([]);
                     return;
                 }
 
+                var merged = history.Loot.Concat(added).OrderByDescending(entry => entry.Time).ToList();
+                if (merged.Count > MAX_LOOT_RECORDS || TrimLoot(merged))
+                    throw new HistoryImportException();
                 var path = Path.Combine(directory, $"{characterID}.loot.json");
                 var content = JsonSerializer.Serialize(merged, serializerOptions);
-                if (merged.Count > MAX_LOOT_RECORDS || Encoding.UTF8.GetByteCount(content) > MAX_LOOT_FILE_BYTES)
-                    throw new InvalidDataException("Merged loot history exceeds the supported file size or record count.");
+                if (Encoding.UTF8.GetByteCount(content) > MAX_LOOT_FILE_BYTES)
+                    throw new HistoryImportException();
                 await AtomicFile.WriteAllTextAsync(path, content, Encoding.UTF8, import.CancellationToken)
                                 .ConfigureAwait(false);
 
@@ -116,7 +119,7 @@ public sealed partial class LootRollHistory
                 history.LootStatus = HistoryStatus.Ready;
                 snapshots[characterID] = new(history.Rolls.ToArray(), history.Loot.ToArray(),
                                              history.Status, history.LootStatus);
-                import.Completion.TrySetResult(added);
+                import.Completion.TrySetResult([.. added]);
             }
             catch (OperationCanceledException)
             {
@@ -128,13 +131,17 @@ public sealed partial class LootRollHistory
             }
         }
 
+        private static bool SameLootRecord(LootRecord left, LootRecord right) =>
+            left with { Participants = right.Participants, Unassigned = right.Unassigned } == right &&
+            left.Participants.SequenceEqual(right.Participants) && left.Unassigned.SequenceEqual(right.Unassigned);
+
         private static bool IsValidImport(LootRecord? record) =>
             IsValid(record) && record is not null &&
             (record.Status == LootStatus.Awarded) == (record.Winner is not null) &&
             record.Participants.Select(player => player.EntityID).Distinct().Count() == record.Participants.Length &&
             record.Participants.All(IsValidImportPlayer) &&
             (record.Winner is null || IsValidImportPlayer(record.Winner)) &&
-            record.Unassigned.All(entry => IsValidImportPlayer(entry.Player));
+            record.Unassigned.All(entry => entry.Player.Value is null || entry.Player.Choice is LootChoice.Need or LootChoice.Greed);
 
         private static bool IsValidImportPlayer(LootParticipant player) =>
             player.EntityID != 0 &&
@@ -150,5 +157,11 @@ public sealed partial class LootRollHistory
         private const int EXPORT_VERSION = 2;
 
         #endregion
+    }
+
+    private sealed class HistoryImportException(Guid? recordID = null) : IOException(
+        recordID.HasValue ? $"Conflicting loot record {recordID}." : "Import would exceed the history limit.")
+    {
+        public Guid? RecordID { get; } = recordID;
     }
 }

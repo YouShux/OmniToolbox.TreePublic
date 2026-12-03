@@ -78,27 +78,29 @@ public sealed partial class LootRollHistory
                 if (history.Status == HistoryStatus.ReadFailed)
                     throw new InvalidOperationException("Existing random roll history could not be read; import was not applied.");
 
-                var original = history.Rolls.ToHashSet();
-                var existing = new HashSet<RandomRoll>(original);
-                var merged = new List<RandomRoll>(history.Rolls);
+                var remaining = history.Rolls.CountBy(roll => roll).ToDictionary();
+                var added = new List<RandomRoll>();
                 foreach (var roll in import.Records)
-                    if (existing.Add(roll))
-                        merged.Add(roll);
-
-                merged.Sort(static (left, right) => right.Time.CompareTo(left.Time));
-                if (merged.Count > HISTORY_LIMIT)
-                    merged.RemoveRange(HISTORY_LIMIT, merged.Count - HISTORY_LIMIT);
-                var added = merged.Where(roll => !original.Contains(roll)).ToArray();
-                if (added.Length == 0)
+                {
+                    if (remaining.TryGetValue(roll, out var count) && count > 0)
+                        remaining[roll] = count - 1;
+                    else
+                        added.Add(roll);
+                }
+                if (added.Count == 0)
                 {
                     import.Completion.TrySetResult([]);
                     return;
                 }
 
+                if (history.Rolls.Count + added.Count > HISTORY_LIMIT)
+                    throw new HistoryImportException();
+
+                var merged = history.Rolls.Concat(added).OrderByDescending(roll => roll.Time).ToArray();
                 var path = Path.Combine(directory, $"{characterID}.json");
                 var content = JsonSerializer.Serialize(merged, serializerOptions);
                 if (Encoding.UTF8.GetByteCount(content) > MAX_FILE_BYTES)
-                    throw new InvalidDataException("Merged random roll history exceeds the supported size.");
+                    throw new HistoryImportException();
                 await AtomicFile.WriteAllTextAsync(path, content, Encoding.UTF8, import.CancellationToken)
                                 .ConfigureAwait(false);
 
@@ -108,7 +110,7 @@ public sealed partial class LootRollHistory
                 history.Status = HistoryStatus.Ready;
                 snapshots[characterID] = new(history.Rolls.ToArray(), history.Loot.ToArray(),
                                              history.Status, history.LootStatus);
-                import.Completion.TrySetResult(added);
+                import.Completion.TrySetResult([.. added]);
             }
             catch (OperationCanceledException)
             {

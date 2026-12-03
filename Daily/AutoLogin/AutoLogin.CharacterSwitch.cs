@@ -8,7 +8,6 @@ using OmenTools.Info.Game.Data;
 using OmenTools.Info.Lumina;
 using OmenTools.Interop.Game.AddonEvent;
 using OmenTools.Interop.Game.Helpers;
-using OmenTools.Interop.Game.Lumina;
 using OmenTools.OmenService;
 using OmniToolbox.Operations;
 
@@ -19,7 +18,7 @@ public sealed partial class AutoLogin
     private CharacterSwitchRequest? characterSwitch;
 
     public bool IsBusy => characterSwitch is not null || tasks?.IsBusy == true ||
-                          manualTarget is not null || crossDataCenterTravelInProgress;
+                          manualTarget is not null;
 
     /// <summary>等待已登记角色实际登录；取消仅停止本次后续操作。</summary>
     public async Task<CharacterSwitchResult> SwitchCharacterAsync
@@ -76,11 +75,11 @@ public sealed partial class AutoLogin
         if (!IsEnabled || tasks is null || tasks.IsDisposed || Activation.IsStopping)
             return RejectCharacterSwitch("ModuleDisabled");
         if (target is null || string.IsNullOrWhiteSpace(target.CharacterName) ||
-            !Sheets.Worlds.TryGetValue(target.WorldID, out var world))
+            !Sheets.Worlds.ContainsKey(target.WorldID))
             return RejectCharacterSwitch("InvalidTarget");
         if (characterSwitch is not null || tasks.IsBusy || manualTarget is not null)
             return RejectCharacterSwitch("LoginBusy");
-        if (crossDataCenterTravelInProgress || Addons.LobbyDKT->IsAddonAndNodesReady() ||
+        if (Addons.LobbyDKT->IsAddonAndNodesReady() ||
             (AddonHelper.TryGetByName("TitleConnect", out var connecting) && connecting->IsAddonAndNodesReady()))
             return RejectCharacterSwitch("UnsafeLoginState");
 
@@ -114,13 +113,6 @@ public sealed partial class AutoLogin
             player.Name.ToString().Equals(target.CharacterName, StringComparison.Ordinal) &&
             DalamudServices.PlayerState.HomeWorld.RowId == target.WorldID)
             return Task.FromResult(new CharacterSwitchResult(OperationState.Succeeded, string.Empty));
-
-        var agent = AgentLobby.Instance();
-        var loadedDataCenterID = agent == null ? 0 : GetLoadedDataCenterID(agent);
-        if (loggedIn)
-            loadedDataCenterID = LuminaWrapper.GetWorldDC(GameState.CurrentWorld);
-        if (GameState.IsCN && loadedDataCenterID != world.DataCenter.RowId && !IsDataCenterLoginAvailable())
-            return RejectCharacterSwitch("DataCenterUnavailable");
 
         var pendingRequest = new CharacterSwitchRequest(registered with { }, cancellationToken);
         foreach (var character in accountInfo->Characters)
@@ -167,7 +159,7 @@ public sealed partial class AutoLogin
     private unsafe bool IsCharacterSwitchLobbyReady()
     {
         var agent = AgentLobby.Instance();
-        if (agent == null || agent->IsLoggedIn || crossDataCenterTravelInProgress ||
+        if (agent == null || agent->IsLoggedIn ||
             Addons.LobbyDKT->IsAddonAndNodesReady() ||
             (AddonHelper.TryGetByName("TitleConnect", out var connecting) && connecting->IsAddonAndNodesReady()))
             return false;
@@ -224,7 +216,7 @@ public sealed partial class AutoLogin
             CompleteCharacterSwitch(request, OperationState.Cancelled, "Cancelled");
             return false;
         }
-        if (crossDataCenterTravelInProgress || Addons.LobbyDKT->IsAddonAndNodesReady())
+        if (Addons.LobbyDKT->IsAddonAndNodesReady())
         {
             CompleteCharacterSwitch(request, OperationState.Failed, "UnsafeLoginState");
             return false;
@@ -252,47 +244,6 @@ public sealed partial class AutoLogin
         CompleteCharacterSwitch(request, matches ? OperationState.Succeeded : OperationState.Failed,
             matches ? string.Empty : "TargetMismatch");
         return true;
-    }
-
-    private async Task<bool> RequestCharacterSwitchDataCenterAsync
-    (
-        uint                   dataCenterID,
-        bool                   requiresDataCenterLogin,
-        CharacterSwitchRequest request,
-        CancellationToken      cancellationToken
-    )
-    {
-        if (!CanContinueCharacterSwitch(request))
-            return true;
-        if (IsCharacterSwitchConnecting())
-            return false;
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, request.CancellationToken);
-        try
-        {
-            cancellation.Token.ThrowIfCancellationRequested();
-            var succeeded = await RequestDataCenterLoginAsync(dataCenterID, requiresDataCenterLogin)
-                .WaitAsync(cancellation.Token).ConfigureAwait(false);
-            if (!succeeded)
-                await DalamudServices.Framework.RunOnFrameworkThread(() =>
-                    CompleteCharacterSwitch(request, OperationState.Failed, "DataCenterLoginFailed")).ConfigureAwait(false);
-            return true;
-        }
-        catch (OperationCanceledException) when (request.CancellationToken.IsCancellationRequested)
-        {
-            await DalamudServices.Framework.RunOnFrameworkThread(() =>
-                CompleteCharacterSwitch(request, OperationState.Cancelled, "Cancelled")).ConfigureAwait(false);
-            return true;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            await DalamudServices.Framework.RunOnFrameworkThread(() =>
-                CompleteCharacterSwitch(request, OperationState.Failed, "TaskFailed")).ConfigureAwait(false);
-            return true;
-        }
     }
 
     private void CompleteCharacterSwitch
