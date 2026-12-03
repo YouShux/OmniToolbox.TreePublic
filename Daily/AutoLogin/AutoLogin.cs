@@ -710,7 +710,7 @@ public sealed unsafe partial class AutoLogin
                                 return true;
                             }
 
-                            return AgentLobbyEvent.SelectWorldByID(worldID);
+                            return SelectWorldByID(worldID);
                         },
                         "Select target world");
                     EnqueueLoginStep(request,
@@ -756,6 +756,27 @@ public sealed unsafe partial class AutoLogin
             },
             "Select target character",
             timeoutMS: CHARACTER_SELECT_TIMEOUT_MS);
+    }
+
+    private static bool SelectWorldByID(uint worldID)
+    {
+        var agent = AgentLobby.Instance();
+        if (agent == null)
+            return false;
+        if (agent->WorldId == worldID)
+            return true;
+
+        var worlds = agent->LobbyData.LobbyUIClient.CurrentDataCenterWorlds;
+        for (var index = 0; index < worlds.Count; index++)
+        {
+            if (worlds[index].Id != worldID)
+                continue;
+
+            AgentLobbyEvent.SelectWorldByIndex((uint)index);
+            return true;
+        }
+
+        return false;
     }
 
     private static bool HasLoadedWorld
