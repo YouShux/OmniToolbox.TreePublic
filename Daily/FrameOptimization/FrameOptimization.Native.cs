@@ -13,7 +13,6 @@ public sealed partial class FrameOptimization
     internal readonly record struct GPUDetectionResult
     (
         string GPUName,
-        bool   IsNvidia,
         bool   IsNvidiaRTX,
         string DLSSFileVersion
     );
@@ -21,7 +20,6 @@ public sealed partial class FrameOptimization
     internal static unsafe GPUDetectionResult DetectHardware()
     {
         var gpuName = string.Empty;
-        var isNvidia = false;
         var isNvidiaRTX = false;
 
         try
@@ -43,7 +41,6 @@ public sealed partial class FrameOptimization
                                 var name = new string((char*)&desc.Description).Trim();
                                 if (desc.VendorId == 0x10DE)
                                 {
-                                    isNvidia = true;
                                     if (name.Contains("RTX", StringComparison.OrdinalIgnoreCase))
                                     {
                                         gpuName     = name;
@@ -81,7 +78,7 @@ public sealed partial class FrameOptimization
         }
 
         var dlssVersion = ReadInstalledDLSSVersion();
-        return new(gpuName, isNvidia, isNvidiaRTX, dlssVersion);
+        return new(gpuName, isNvidiaRTX, dlssVersion);
     }
 
     internal static string ReadInstalledDLSSVersion()
@@ -115,12 +112,7 @@ public sealed partial class FrameOptimization
         public readonly record struct SleepStatus
         (
             int  Result,
-            bool LowLatency,
-            bool FullscreenVRR,
-            bool CplVSyncOn,
             uint SleepIntervalUS,
-            bool UseGameSleep,
-            bool FullscreenIFlip,
             byte FGMultiplier
         );
 
@@ -266,7 +258,7 @@ public sealed partial class FrameOptimization
             var dev = device;
             if (dev == nint.Zero)
             {
-                return new(-1, false, false, false, 0U, false, false, 0);
+                return new(-1, 0U, 0);
             }
 
             var buffer = stackalloc byte[SLEEP_STATUS_SIZE];
@@ -275,12 +267,7 @@ public sealed partial class FrameOptimization
             var status = getSleepStatus(dev, buffer);
             return new(
                 Result: status,
-                LowLatency: buffer[4] != 0,
-                FullscreenVRR: buffer[5] != 0,
-                CplVSyncOn: buffer[6] != 0,
                 SleepIntervalUS: ((uint*)buffer)[2],
-                UseGameSleep: buffer[12] != 0,
-                FullscreenIFlip: buffer[13] != 0,
                 FGMultiplier: buffer[14]);
         }
 
@@ -313,9 +300,7 @@ public sealed partial class FrameOptimization
         public readonly record struct VRRInfo
         (
             int  Status,
-            bool Active,
-            bool Possible,
-            bool Requested
+            bool Active
         );
 
         public readonly record struct DRSSetting
@@ -421,7 +406,7 @@ public sealed partial class FrameOptimization
 
                     if (lookupStatus != 0)
                     {
-                        return new(lookupStatus, false, false, false);
+                        return new(lookupStatus, false);
                     }
 
                     DisplayIDs[gdiName] = displayID;
@@ -439,11 +424,11 @@ public sealed partial class FrameOptimization
                     DisplayIDs.Remove(gdiName);
                 }
 
-                return new(status, false, false, false);
+                return new(status, false);
             }
 
             var flags = ((uint*)buffer)[1];
-            return new(0, (flags & 1U) != 0, (flags & 2U) != 0, (flags & 4U) != 0);
+            return new(0, (flags & 1U) != 0);
         }
 
         public static DriverProfile? ReadProfile(string exeName)

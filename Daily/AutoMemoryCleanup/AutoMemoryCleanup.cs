@@ -27,6 +27,8 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
             ["Feature.AutoMemoryCleanup.StatusProcess"] = "Feature.AutoMemoryCleanup.StatusProcess",
             ["Feature.AutoMemoryCleanup.StatusSystem"] = "Feature.AutoMemoryCleanup.StatusSystem",
             ["Feature.AutoMemoryCleanup.StatusLastResult"] = "Feature.AutoMemoryCleanup.StatusLastResult",
+            ["Feature.AutoMemoryCleanup.StatusLastResultProcess"] = "Feature.AutoMemoryCleanup.StatusLastResultProcess",
+            ["Feature.AutoMemoryCleanup.StatusLastResultGC"] = "Feature.AutoMemoryCleanup.StatusLastResultGC",
             ["Feature.AutoMemoryCleanup.StatusRunning"] = "Feature.AutoMemoryCleanup.StatusRunning",
             ["Feature.AutoMemoryCleanup.StatusAdminAvailable"] = "Feature.AutoMemoryCleanup.StatusAdminAvailable",
             ["Feature.AutoMemoryCleanup.StatusAdminUnavailable"] = "Feature.AutoMemoryCleanup.StatusAdminUnavailable",
@@ -81,13 +83,9 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
             ["Feature.AutoMemoryCleanup.Region.RegistryCache.Help"] = "Feature.AutoMemoryCleanup.Region.RegistryCache.Help",
             ["Feature.AutoMemoryCleanup.Region.CombineMemoryLists"] = "Feature.AutoMemoryCleanup.Region.CombineMemoryLists",
             ["Feature.AutoMemoryCleanup.Region.CombineMemoryLists.Help"] = "Feature.AutoMemoryCleanup.Region.CombineMemoryLists.Help",
-            ["Feature.AutoMemoryCleanup.Region.StandbyList"] = "Feature.AutoMemoryCleanup.Region.StandbyList",
-            ["Feature.AutoMemoryCleanup.Region.StandbyList.Help"] = "Feature.AutoMemoryCleanup.Region.StandbyList.Help",
-            ["Feature.AutoMemoryCleanup.Region.ModifiedList"] = "Feature.AutoMemoryCleanup.Region.ModifiedList",
-            ["Feature.AutoMemoryCleanup.Region.ModifiedList.Help"] = "Feature.AutoMemoryCleanup.Region.ModifiedList.Help",
             ["Feature.AutoMemoryCleanup.NotifyResult"] = "Feature.AutoMemoryCleanup.NotifyResult",
-            ["Feature.AutoMemoryCleanup.NotifyResultWithSystem"] = "Feature.AutoMemoryCleanup.NotifyResultWithSystem",
-            ["Feature.AutoMemoryCleanup.NotifyNoRegion"] = "Feature.AutoMemoryCleanup.NotifyNoRegion"
+            ["Feature.AutoMemoryCleanup.NotifyResultGC"] = "Feature.AutoMemoryCleanup.NotifyResultGC",
+            ["Feature.AutoMemoryCleanup.NotifyResultWithSystem"] = "Feature.AutoMemoryCleanup.NotifyResultWithSystem"
         });
 
     private const int TERRITORY_SETTLE_SECONDS   = 2;
@@ -195,7 +193,9 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
             !DalamudServices.Condition[ConditionFlag.BetweenAreas51] &&
             (nowUTC - territoryChangedUTC).TotalSeconds >= TERRITORY_SETTLE_SECONDS)
         {
-            territoryReady = true;
+            // 切图稳定窗口到达后即消费本次事件，避免因处于冷却/避让期而遗留到数分钟后突然触发。
+            pendingTerritoryCleanup = false;
+            territoryReady          = true;
         }
 
         if (IsBlockedByGameState(policy))
@@ -216,11 +216,6 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
         if (trigger is null)
         {
             return;
-        }
-
-        if (trigger == CleanupTrigger.TerritoryChange)
-        {
-            pendingTerritoryCleanup = false;
         }
 
         BeginCleanup(trigger.Value, policy.Regions);
@@ -315,18 +310,8 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
         CleanupRegion  regions
     )
     {
-        if (IsBusy)
+        if (IsBusy || regions == CleanupRegion.None)
         {
-            return;
-        }
-
-        if (regions == CleanupRegion.None)
-        {
-            if (trigger == CleanupTrigger.Manual)
-            {
-                OmniNotifier.Popup(Title, Text("NotifyNoRegion"), NotificationType.Warning);
-            }
-
             return;
         }
 
@@ -356,18 +341,32 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
 
             if (result.Trigger == CleanupTrigger.Manual || config.NotifyOnCleanup)
             {
-                var hasSystemExecution = (result.ExecutedRegions & SYSTEM_ALL_REGIONS) != 0;
-                var message = hasSystemExecution
-                    ? string.Format(
+                var elapsed = OmniNumberFormatter.FormatMilliseconds(result.ElapsedMS, "0");
+                string message;
+                if ((result.ExecutedRegions & SYSTEM_ALL_REGIONS) != 0)
+                {
+                    message = string.Format(
                         Text("NotifyResultWithSystem"),
                         FormatBytes(result.ProcessWorkingSetFreedBytes),
                         FormatBytes(result.SystemPhysicalFreedBytes),
-                        OmniNumberFormatter.FormatMilliseconds(result.ElapsedMS, "0"))
-                    : string.Format(
+                        elapsed);
+                }
+                else if ((result.ExecutedRegions & CleanupRegion.ProcessWorkingSet) != 0)
+                {
+                    message = string.Format(
                         Text("NotifyResult"),
                         FormatBytes(result.ProcessWorkingSetFreedBytes),
                         FormatBytes(result.ManagedHeapFreedBytes),
-                        OmniNumberFormatter.FormatMilliseconds(result.ElapsedMS, "0"));
+                        elapsed);
+                }
+                else
+                {
+                    message = string.Format(
+                        Text("NotifyResultGC"),
+                        FormatBytes(result.ManagedHeapFreedBytes),
+                        elapsed);
+                }
+
                 OmniNotifier.Popup(Title, message, NotificationType.Success);
             }
         }

@@ -105,27 +105,19 @@ public sealed partial class FrameOptimization
         private double                            phaseCos;
         private int                               phaseCount;
 
-        public uint WindowHz { get; private set; }
-
-        public int GameHzNow { get; private set; }
-
-        public uint LimitMode { get; private set; }
-
-        public bool Fullscreen { get; private set; }
-
-        public double DWMRefreshHz { get; private set; }
+        private uint   windowHz;
+        private uint   limitMode;
+        private bool   fullscreen;
+        private double dwmRefreshHz;
+        private bool   smoothMotionLoaded;
+        private int    driverFGMultiplier;
+        private int    refreshLockRefreshes;
 
         public bool ReflexAvailable => reflex is not null;
 
-        public bool SmoothMotionLoaded { get; private set; }
-
-        public int DriverFGMultiplier { get; private set; }
-
-        public int FrameMultiplier => Math.Max(SmoothMotionLoaded ? 2 : 1, DriverFGMultiplier);
+        public int FrameMultiplier => Math.Max(smoothMotionLoaded ? 2 : 1, driverFGMultiplier);
 
         public bool RefreshLockActive { get; private set; }
-
-        public int RefreshLockRefreshes { get; private set; }
 
         public bool? VRRForGame => vrrForGame;
 
@@ -133,10 +125,10 @@ public sealed partial class FrameOptimization
         {
             get
             {
-                var hz = WindowHz;
-                if (!Fullscreen && DWMRefreshHz > 0.0 && Math.Abs(DWMRefreshHz - hz) < 2.0)
+                var hz = windowHz;
+                if (!fullscreen && dwmRefreshHz > 0.0 && Math.Abs(dwmRefreshHz - hz) < 2.0)
                 {
-                    return DWMRefreshHz;
+                    return dwmRefreshHz;
                 }
 
                 return hz switch
@@ -151,7 +143,7 @@ public sealed partial class FrameOptimization
 
         private int DriverIntervalScale => driverIntervalScale > 0
             ? driverIntervalScale
-            : SmoothMotionLoaded ? 2 : 1;
+            : smoothMotionLoaded ? 2 : 1;
 
         private bool SeparateRenderThread =>
             presentThreadID != 0 && mainThreadID != 0 && presentThreadID != mainThreadID;
@@ -283,7 +275,7 @@ public sealed partial class FrameOptimization
             if (reflex is null)
             {
                 RefreshLockActive    = false;
-                RefreshLockRefreshes = 0;
+                refreshLockRefreshes = 0;
                 return;
             }
 
@@ -316,7 +308,7 @@ public sealed partial class FrameOptimization
                 reflexLive         = shouldRun;
             }
 
-            RefreshLockRefreshes = lockRefreshes;
+            refreshLockRefreshes = lockRefreshes;
             RefreshLockActive    = lockRefreshes > 0 && reflexLive;
         }
 
@@ -334,7 +326,7 @@ public sealed partial class FrameOptimization
                 return;
             }
 
-            DriverFGMultiplier = status.FGMultiplier;
+            driverFGMultiplier = status.FGMultiplier;
             if (reflexApplied is { IntervalUS: > 0U } applied &&
                 status.SleepIntervalUS != 0U &&
                 (nowUTC - reflexAppliedAtUTC).TotalSeconds >= 1.5)
@@ -356,10 +348,9 @@ public sealed partial class FrameOptimization
                 return;
             }
 
-            var profile = profileProvider();
             var hwnd = (nint)device->hWnd;
-            LimitMode  = device->FrameRateLimitPresetPresent;
-            Fullscreen = nativeLayout.DeviceFullscreenOffset is { } fullscreenOffset &&
+            limitMode  = device->FrameRateLimitPresetPresent;
+            fullscreen = nativeLayout.DeviceFullscreenOffset is { } fullscreenOffset &&
                 *((byte*)device + fullscreenOffset) != 0;
 
             var gameHz = device->FrameRate;
@@ -369,25 +360,17 @@ public sealed partial class FrameOptimization
             {
                 var (deviceName, hz) = DescribeMonitor(MonitorFromWindow(hwnd, MONITOR_DEFAULT_TO_NEAREST));
                 windowDeviceName = deviceName;
-                WindowHz         = hz;
+                windowHz         = hz;
             }
 
-            var targetHz = (int)(WindowHz == 59U ? 60U : WindowHz);
-            if (profile.FixRefreshRate && targetHz is >= 24 and <= 1000 && gameHz != targetHz)
+            var targetHz = (int)(windowHz == 59U ? 60U : windowHz);
+            if (targetHz is >= 24 and <= 1000 && gameHz != targetHz)
             {
                 device->FrameRate = targetHz;
                 wroteRefreshRate  = true;
-                gameHz            = targetHz;
-            }
-            else if (!profile.FixRefreshRate && wroteRefreshRate && originalGameHz is { } original && gameHz != original)
-            {
-                device->FrameRate = original;
-                wroteRefreshRate  = false;
-                gameHz            = original;
             }
 
-            GameHzNow          = gameHz;
-            SmoothMotionLoaded = GetModuleHandleW(SMOOTH_MOTION_DLL) != nint.Zero;
+            smoothMotionLoaded = GetModuleHandleW(SMOOTH_MOTION_DLL) != nint.Zero;
 
             ScheduleBackgroundDriverPolls(nowUTC);
             vrrForGame = DecideVRR();
@@ -465,7 +448,7 @@ public sealed partial class FrameOptimization
                 var mode = profile.AppMode.Found
                     ? profile.AppMode.Value
                     : profile.GlobalMode.Found ? profile.GlobalMode.Value : uint.MaxValue;
-                if (mode == 0U || mode == 1U && !Fullscreen)
+                if (mode == 0U || mode == 1U && !fullscreen)
                 {
                     return false;
                 }
@@ -497,7 +480,7 @@ public sealed partial class FrameOptimization
 
             if (timing.RateRefreshDen != 0U)
             {
-                DWMRefreshHz = (double)timing.RateRefreshNum / timing.RateRefreshDen;
+                dwmRefreshHz = (double)timing.RateRefreshNum / timing.RateRefreshDen;
             }
 
             if (timing.QPCVBlank != 0UL && (long)timing.QPCRefreshPeriod > Stopwatch.Frequency / 1000L)
@@ -512,7 +495,7 @@ public sealed partial class FrameOptimization
             float            renderedCap
         )
         {
-            if (!profile.RefreshLock || vrrForGame != false || Fullscreen || renderedCap <= 0f || LimitMode != 0U)
+            if (!profile.RefreshLock || vrrForGame != false || fullscreen || renderedCap <= 0f || limitMode != 0U)
             {
                 return 0;
             }
@@ -531,7 +514,7 @@ public sealed partial class FrameOptimization
         private void RefreshLockWait()
         {
             var anchor = vblankAnchor;
-            var refreshes = RefreshLockRefreshes;
+            var refreshes = refreshLockRefreshes;
             if (!RefreshLockActive || anchor is null || refreshes == 0)
             {
                 lastLockStart = 0L;
@@ -606,7 +589,7 @@ public sealed partial class FrameOptimization
             var measured = (Math.Atan2(sinSum, cosSum) / (Math.PI * 2.0) * periodTicks + periodTicks) % periodTicks;
             var periodMS = periodTicks * 1000.0 / Stopwatch.Frequency;
             var targetMS = (periodMS - DROP_ZONE_MS) / 2.0 -
-                (SmoothMotionLoaded ? SMOOTH_MOTION_PRESENT_DELAY_MS : PLAIN_PRESENT_DELAY_MS);
+                (smoothMotionLoaded ? SMOOTH_MOTION_PRESENT_DELAY_MS : PLAIN_PRESENT_DELAY_MS);
             var delta = Wrap(targetMS * Stopwatch.Frequency / 1000.0, periodTicks) - measured;
             delta -= Math.Round(delta / periodTicks) * periodTicks;
 
@@ -625,7 +608,7 @@ public sealed partial class FrameOptimization
         private void RecordPresentPhase(long qpc)
         {
             var anchor = vblankAnchor;
-            if (anchor is null || Fullscreen)
+            if (anchor is null || fullscreen)
             {
                 return;
             }
@@ -712,7 +695,7 @@ public sealed partial class FrameOptimization
         {
             reflexLive           = false;
             RefreshLockActive    = false;
-            RefreshLockRefreshes = 0;
+            refreshLockRefreshes = 0;
 
             presentHook?.Disable();
             presentHook?.Dispose();
