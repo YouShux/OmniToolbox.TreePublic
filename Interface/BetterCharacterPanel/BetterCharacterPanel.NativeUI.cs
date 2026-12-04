@@ -761,7 +761,7 @@ public sealed partial class BetterCharacterPanel
                 }
             }
 
-            public void Dispose() => container.Dispose();
+            public void Dispose() => NativeNodeDetach.DetachAndDestroy(container);
 
             private void MoveUp()
             {

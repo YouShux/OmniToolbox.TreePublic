@@ -422,7 +422,7 @@ public sealed partial class BetterCharacterPanel
 
             for (var index = injectedNodes.Count - 1; index >= 0; index--)
             {
-                injectedNodes[index].Dispose();
+                NativeNodeDetach.DetachAndDispose(injectedNodes[index]);
             }
 
             foreach (var snapshot in textSnapshots.Values)

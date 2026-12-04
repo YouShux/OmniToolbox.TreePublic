@@ -21,6 +21,7 @@ using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using LuminaAction = Lumina.Excel.Sheets.Action;
+using TreeToolKit;
 
 namespace OmniToolbox.TreePublic;
 
@@ -479,7 +480,7 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
 
         for (var index = lineNumberNodes.Count - 1; index >= 0; index--)
         {
-            lineNumberNodes[index].Dispose();
+            NativeNodeDetach.DetachAndDispose(lineNumberNodes[index]);
         }
 
         lineNumberNodes.Clear();

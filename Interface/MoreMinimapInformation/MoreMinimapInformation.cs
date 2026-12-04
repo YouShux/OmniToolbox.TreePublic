@@ -87,7 +87,7 @@ public sealed partial class MoreMinimapInformation(MoreMinimapInformation.Settin
         addonEvents = null;
         var unitManager = RaptureAtkUnitManager.Instance();
         RestoreNativeEnemyMarkers(unitManager is null ? null : (AddonNaviMap*)unitManager->GetAddonByName(MINIMAP_ADDON_NAME));
-        minimapRoot?.Dispose();
+        NativeNodeDetach.DetachAndDispose(minimapRoot);
         minimapRoot         = null;
         mapController       = null;
         playerMarkerTexture = null;

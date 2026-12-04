@@ -6,6 +6,7 @@ using KamiToolKit.UI.Nodes;
 using KamiToolKit.UI.Nodes.Simplified;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
+using TreeToolKit;
 
 namespace OmniToolbox.TreePublic;
 
@@ -85,7 +86,7 @@ public sealed partial class BetterCharacterPanel
 
         private void ClearInspectItemLevel()
         {
-            inspectItemLevelDisplay?.Dispose();
+            NativeNodeDetach.DetachAndDispose(inspectItemLevelDisplay);
             inspectItemLevelDisplay   = null;
             inspectItemLevelText      = null;
             displayedInspectItemLevel = -1;

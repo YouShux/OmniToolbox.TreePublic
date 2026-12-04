@@ -17,6 +17,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Reference Include="TerraFX.Interop.Windows" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\OmniToolbox.Common\OmniToolbox.Common.csproj" />
     <ProjectReference Include="..\lib\KamiToolKit\KamiToolKit.csproj" />
     <ProjectReference Include="..\lib\OmenTools\OmenTools.csproj" />
