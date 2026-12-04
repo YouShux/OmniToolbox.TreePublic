@@ -12,6 +12,7 @@ using KamiToolKit.Core.Extensions;
 using KamiToolKit.UI.Nodes.Simplified;
 using OmniToolbox.Config;
 using OmniToolbox.Items;
+using TreeToolKit;
 
 namespace OmniToolbox.TreePublic;
 
@@ -1077,7 +1078,7 @@ public sealed partial class RealItemIcon
             replacements.Clear();
             foreach (var entry in overlays.Values)
             {
-                entry.Node.Dispose();
+                NativeNodeDetach.DetachAndDispose(entry.Node);
             }
 
             overlays.Clear();
@@ -1121,7 +1122,7 @@ public sealed partial class RealItemIcon
             var key = (nint)iconNode;
             if (overlays.TryGetValue(key, out var existing) && existing.AddonAddress != addonAddress)
             {
-                existing.Node.Dispose();
+                NativeNodeDetach.DetachAndDispose(existing.Node);
                 overlays.Remove(key);
             }
 
@@ -1166,7 +1167,7 @@ public sealed partial class RealItemIcon
         {
             if (iconNode != null && overlays.Remove((nint)iconNode, out var entry))
             {
-                entry.Node.Dispose();
+                NativeNodeDetach.DetachAndDispose(entry.Node);
             }
         }
 
@@ -1177,7 +1178,7 @@ public sealed partial class RealItemIcon
             {
                 if (pair.Value.AddonAddress == addonAddress)
                 {
-                    pair.Value.Node.Dispose();
+                    NativeNodeDetach.DetachAndDispose(pair.Value.Node);
                     keysToRemove.Add(pair.Key);
                 }
             }

@@ -15,6 +15,7 @@ using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
 using TreeTools.Threading;
+using TreeToolKit;
 using BattleNpcSubKind = Dalamud.Game.ClientState.Objects.Enums.BattleNpcSubKind;
 using ObjectKind = FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectKind;
 
@@ -97,7 +98,8 @@ public sealed partial class MoreMinimapInformation
             objectMarkers.TryGetValue(index, out var marker);
             if (marker is not null && marker.IsPlayer != isPlayer)
             {
-                marker.MinimapIcon?.Dispose();
+                NativeNodeDetach.DetachAndDispose(marker.MinimapIcon);
+                marker.MinimapIcon = null;
                 mapController.RemoveMarker(marker);
                 objectMarkers.Remove(index);
                 marker = null;
@@ -252,7 +254,8 @@ public sealed partial class MoreMinimapInformation
             var marker = aetherCurrentMarkers[index];
             if (marker.MapId == currentMapID || marker.MapId == selectedMapID)
                 continue;
-            marker.MinimapIcon?.Dispose();
+            NativeNodeDetach.DetachAndDispose(marker.MinimapIcon);
+            marker.MinimapIcon = null;
             mapController.RemoveMarker(marker);
             aetherCurrentMarkers.RemoveAt(index);
         }

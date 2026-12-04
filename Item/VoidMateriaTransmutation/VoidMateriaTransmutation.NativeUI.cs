@@ -2,6 +2,7 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 using KamiToolKit.UI.Nodes.Components;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
+using TreeToolKit;
 
 namespace OmniToolbox.TreePublic;
 
@@ -67,7 +68,7 @@ public sealed unsafe partial class VoidMateriaTransmutation
         if (batchButton is null)
             return;
 
-        batchButton.Dispose();
+        NativeNodeDetach.DetachAndDestroyComponent(batchButton);
         batchButton = null;
         if (!AddonHelper.TryGetByName("TradeMultiple", out var addon) || !addon->IsAddonAndNodesReady())
             return;
