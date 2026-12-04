@@ -79,13 +79,12 @@ public sealed partial class FrameOptimization
                         continue;
                     }
 
-                    if (!config.SavedGameSettings.ContainsKey(key))
+                    var hadBackup = config.SavedGameSettings.ContainsKey(key);
+                    if (TryWriteSystemOption(key, desired.Value) && !hadBackup)
                     {
                         config.SavedGameSettings[key] = current.Value;
                         savedChanged                  = true;
                     }
-
-                    TryWriteSystemOption(key, desired.Value);
                 }
                 else if (config.SavedGameSettings.TryGetValue(key, out var backup))
                 {
@@ -178,7 +177,7 @@ public sealed partial class FrameOptimization
             }
         }
 
-        private static void TryWriteSystemOption
+        private static bool TryWriteSystemOption
         (
             string key,
             uint   value
@@ -187,10 +186,12 @@ public sealed partial class FrameOptimization
             try
             {
                 DalamudServices.GameConfig.System.Set(key, value);
+                return true;
             }
             catch
             {
                 // 忽略当前不可写的配置键。
+                return false;
             }
         }
     }

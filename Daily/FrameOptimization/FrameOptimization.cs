@@ -50,16 +50,10 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
             ["Feature.FrameOptimization.Preset.Balanced.Help"] = "Feature.FrameOptimization.Preset.Balanced.Help",
             ["Feature.FrameOptimization.Preset.Performance"] = "Feature.FrameOptimization.Preset.Performance",
             ["Feature.FrameOptimization.Preset.Performance.Help"] = "Feature.FrameOptimization.Preset.Performance.Help",
-            ["Feature.FrameOptimization.Preset.UltraPerformance"] = "Feature.FrameOptimization.Preset.UltraPerformance",
-            ["Feature.FrameOptimization.Preset.UltraPerformance.Help"] = "Feature.FrameOptimization.Preset.UltraPerformance.Help",
-            ["Feature.FrameOptimization.Preset.SmoothnessOnly"] = "Feature.FrameOptimization.Preset.SmoothnessOnly",
-            ["Feature.FrameOptimization.Preset.SmoothnessOnly.Help"] = "Feature.FrameOptimization.Preset.SmoothnessOnly.Help",
             ["Feature.FrameOptimization.Preset.Custom"] = "Feature.FrameOptimization.Preset.Custom",
             ["Feature.FrameOptimization.Preset.Custom.Help"] = "Feature.FrameOptimization.Preset.Custom.Help",
             ["Feature.FrameOptimization.ActionReapply"] = "Feature.FrameOptimization.ActionReapply",
             ["Feature.FrameOptimization.ActionReapply.Help"] = "Feature.FrameOptimization.ActionReapply.Help",
-            ["Feature.FrameOptimization.ActionResetHistory"] = "Feature.FrameOptimization.ActionResetHistory",
-            ["Feature.FrameOptimization.ActionResetHistory.Help"] = "Feature.FrameOptimization.ActionResetHistory.Help",
             ["Feature.FrameOptimization.ActionRestoreGameSettings"] = "Feature.FrameOptimization.ActionRestoreGameSettings",
             ["Feature.FrameOptimization.ActionRestoreGameSettings.Help"] = "Feature.FrameOptimization.ActionRestoreGameSettings.Help",
             ["Feature.FrameOptimization.NotifyRestored"] = "Feature.FrameOptimization.NotifyRestored",
@@ -101,8 +95,6 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
             ["Feature.FrameOptimization.FrameCapManual.Help"] = "Feature.FrameOptimization.FrameCapManual.Help",
             ["Feature.FrameOptimization.RefreshLock"] = "Feature.FrameOptimization.RefreshLock",
             ["Feature.FrameOptimization.RefreshLock.Help"] = "Feature.FrameOptimization.RefreshLock.Help",
-            ["Feature.FrameOptimization.FixRefreshRate"] = "Feature.FrameOptimization.FixRefreshRate",
-            ["Feature.FrameOptimization.FixRefreshRate.Help"] = "Feature.FrameOptimization.FixRefreshRate.Help",
             ["Feature.FrameOptimization.SectionGameSettings"] = "Feature.FrameOptimization.SectionGameSettings",
             ["Feature.FrameOptimization.AutoGameSettings"] = "Feature.FrameOptimization.AutoGameSettings",
             ["Feature.FrameOptimization.AutoGameSettings.Help"] = "Feature.FrameOptimization.AutoGameSettings.Help",
@@ -130,14 +122,13 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
 
     public FrameOptimization
     (
-        Settings     config,
-        Action       saveConfig,
-        HookRegistry _
+        Settings config,
+        Action   saveConfig
     )
     {
-        this.config  = config;
+        this.config     = config;
         this.saveConfig = saveConfig;
-        gameSettings = new(config, saveConfig);
+        gameSettings    = new(config, saveConfig);
         EnsureHardwareDetection();
     }
 
@@ -154,15 +145,23 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
         renderedFPS        = 0;
         nextFPSRolloverUTC = DateTime.UtcNow.AddSeconds(1d);
 
-        nativeLayout ??= NativeLayoutResolver.ResolveForCurrentProcess();
-        dlssController   = new(config.ResolveProfile, nativeLayout, activation);
-        pacingController = new(config.ResolveProfile, nativeLayout, activation);
+        try
+        {
+            nativeLayout ??= NativeLayoutResolver.ResolveForCurrentProcess();
+            dlssController   = new(config.ResolveProfile, nativeLayout, activation);
+            pacingController = new(config.ResolveProfile, nativeLayout, activation);
 
-        activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnUpdate));
-        if (!FrameworkManager.Instance().Reg(OnUpdate))
+            activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnUpdate));
+            if (!FrameworkManager.Instance().Reg(OnUpdate))
+            {
+                throw new InvalidOperationException("Frame optimization update registration failed.");
+            }
+        }
+        catch (Exception exception)
         {
             DisposeControllers();
-            throw new InvalidOperationException("Frame optimization update registration failed.");
+            DalamudServices.PluginLog.Error(exception, "[FrameOptimization] Failed to start module.");
+            throw;
         }
     }
 
@@ -270,7 +269,7 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
         hardwareTask = null;
         hardwareInfo = completed.IsCompletedSuccessfully
             ? completed.Result
-            : new(string.Empty, false, false, string.Empty);
+            : new(string.Empty, false, string.Empty);
     }
 
     private static string? FindConflictingPlugin()

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
 using FFXIVClientStructs.FFXIV.Client.Graphics.PostEffect;
@@ -353,24 +354,32 @@ public sealed partial class FrameOptimization
             var moduleBase = module?.BaseAddress ?? nint.Zero;
             var moduleSize = module?.ModuleMemorySize ?? 0;
 
-            if (!PEImageView.TryFromMappedMemory(moduleBase, moduleSize, out var pe))
+            try
             {
-                return BuildFallbackOnly(moduleBase, 0U, 0U, "pe-header-unavailable");
+                if (!PEImageView.TryFromMappedMemory(moduleBase, moduleSize, out var pe))
+                {
+                    return BuildFallbackOnly(moduleBase, 0U, 0U, "pe-header-unavailable");
+                }
+
+                var anchors = CaptureRuntimeFFCSAnchors(moduleBase, (int)pe.SizeOfImage);
+                var layout = Resolve(in pe, anchors, sig => TryScanFallbackSig(sig, moduleBase, moduleSize));
+
+                if (layout.IsComplete)
+                {
+                    DalamudServices.PluginLog.Information($"[FrameOptimization] {layout.Diagnostics}");
+                }
+                else
+                {
+                    DalamudServices.PluginLog.Warning($"[FrameOptimization] {layout.Diagnostics}");
+                }
+
+                return layout;
             }
-
-            var anchors = CaptureRuntimeFFCSAnchors(moduleBase, (int)pe.SizeOfImage);
-            var layout = Resolve(in pe, anchors, TryScanFallbackSig);
-
-            if (layout.IsComplete)
+            catch (Exception exception)
             {
-                DalamudServices.PluginLog.Information($"[FrameOptimization] {layout.Diagnostics}");
+                DalamudServices.PluginLog.Error(exception, "[FrameOptimization] NativeLayoutResolver failed; falling back to signature scan.");
+                return BuildFallbackOnly(moduleBase, 0U, (uint)Math.Max(0, moduleSize), exception.GetType().Name);
             }
-            else
-            {
-                DalamudServices.PluginLog.Warning($"[FrameOptimization] {layout.Diagnostics}");
-            }
-
-            return layout;
         }
 
         internal static ResolvedNativeLayout Resolve
@@ -478,7 +487,7 @@ public sealed partial class FrameOptimization
                 Diagnostics: notes.ToString());
         }
 
-        private static FFCSAnchors CaptureRuntimeFFCSAnchors
+        internal static FFCSAnchors CaptureRuntimeFFCSAnchors
         (
             nint moduleBase,
             int  sizeOfImage
@@ -487,12 +496,9 @@ public sealed partial class FrameOptimization
             var rtmInstance = RenderTargetManager.Instance();
             var renderSizeCallbackAddr = rtmInstance != null ? (nint)rtmInstance->RenderSizeCallback : nint.Zero;
 
-            // 使用空指针仅计算运行时宿主 FFXIVClientStructs 的字段偏移（等效于 offsetof，不在栈上分配 920 KB 的 Device）。
-            Dlss* dlssNull = null;
-            GraphicsConfig* gcNull = null;
-            Device* devNull = null;
-            RenderTargetManager* rtmNull = null;
-            Texture* texNull = null;
+            // 使用 Marshal.OffsetOf<T> 读取当前宿主 FFXIVClientStructs 的运行时字段偏移：
+            // 避免空指针 ldflda 在 .NET 10 JIT 下抛出 NullReferenceException，也不在栈上分配 920 KB 的 Device。
+            var dlssApplied = FieldOffset<Dlss>(nameof(Dlss.Applied));
 
             return new(
                 UpdateSettingsRVA: ToRVA(Dlss.Addresses.UpdateSettings.Value, moduleBase, sizeOfImage),
@@ -501,41 +507,41 @@ public sealed partial class FrameOptimization
                 RTMInstanceRVA: ToRVA(RenderTargetManager.Addresses.Instance.Value, moduleBase, sizeOfImage),
                 RenderSizeCallbackRVA: ToRVA(renderSizeCallbackAddr, moduleBase, sizeOfImage),
                 DLSSStructSize: sizeof(Dlss),
-                DLSSRequestedOffset: OffsetOf(&dlssNull->Requested),
+                DLSSRequestedOffset: FieldOffset<Dlss>(nameof(Dlss.Requested)),
                 DLSSSettingsSize: sizeof(Dlss.Settings),
-                DLSSAppliedOptimalOffset: OffsetOf(&dlssNull->Applied.OptimalWidth),
-                DLSSAppliedMinOffset: OffsetOf(&dlssNull->Applied.MinWidth),
-                DLSSAppliedMaxOffset: OffsetOf(&dlssNull->Applied.MaxWidth),
-                DLSSNGXParametersOffset: OffsetOf(&dlssNull->NgxParameters),
-                DLSSNGXFeatureOffset: OffsetOf(&dlssNull->NgxFeature),
-                DLSSFlagsOffset: OffsetOf(&dlssNull->Flags),
-                GraphicsConfigRezoScaleOffset: OffsetOf(&gcNull->GraphicsRezoScale),
-                DeviceFrameRateLimitPresentOffset: OffsetOf(&devNull->FrameRateLimitPresent),
-                DeviceIDOffset: OffsetOf(&devNull->DeviceId),
-                DeviceHWNDOffset: OffsetOf(&devNull->hWnd),
-                RTMRenderHeightOffset: OffsetOf(&rtmNull->RenderHeight),
-                RTMMaxRenderHeightOffset: OffsetOf(&rtmNull->MaxRenderHeight),
-                TextureMipRenderTargetsOffset: OffsetOf(&texNull->MipRenderTargets));
+                DLSSAppliedOptimalOffset: dlssApplied + FieldOffset<Dlss.Settings>(nameof(Dlss.Settings.OptimalWidth)),
+                DLSSAppliedMinOffset: dlssApplied + FieldOffset<Dlss.Settings>(nameof(Dlss.Settings.MinWidth)),
+                DLSSAppliedMaxOffset: dlssApplied + FieldOffset<Dlss.Settings>(nameof(Dlss.Settings.MaxWidth)),
+                DLSSNGXParametersOffset: FieldOffset<Dlss>(nameof(Dlss.NgxParameters)),
+                DLSSNGXFeatureOffset: FieldOffset<Dlss>(nameof(Dlss.NgxFeature)),
+                DLSSFlagsOffset: FieldOffset<Dlss>(nameof(Dlss.Flags)),
+                GraphicsConfigRezoScaleOffset: FieldOffset<GraphicsConfig>(nameof(GraphicsConfig.GraphicsRezoScale)),
+                DeviceFrameRateLimitPresentOffset: FieldOffset<Device>(nameof(Device.FrameRateLimitPresent)),
+                DeviceIDOffset: FieldOffset<Device>(nameof(Device.DeviceId)),
+                DeviceHWNDOffset: FieldOffset<Device>(nameof(Device.hWnd)),
+                RTMRenderHeightOffset: FieldOffset<RenderTargetManager>(nameof(RenderTargetManager.RenderHeight)),
+                RTMMaxRenderHeightOffset: FieldOffset<RenderTargetManager>(nameof(RenderTargetManager.MaxRenderHeight)),
+                TextureMipRenderTargetsOffset: FieldOffset<Texture>(nameof(Texture.MipRenderTargets)));
         }
 
-        private static int OffsetOf(void* fieldPtr) => (int)(nuint)fieldPtr;
+        private static int FieldOffset<T>(string fieldName) where T : unmanaged =>
+            (int)Marshal.OffsetOf<T>(fieldName);
 
-        private static int TryScanFallbackSig(string signature)
+        private static int TryScanFallbackSig
+        (
+            string signature,
+            nint   moduleBase,
+            int    moduleSize
+        )
         {
             try
             {
-                var module = Process.GetCurrentProcess().MainModule;
-                if (module is null)
-                {
-                    return 0;
-                }
-
                 if (!DalamudServices.SigScanner.TryScanText(signature, out var addr))
                 {
                     return 0;
                 }
 
-                return ToRVA(addr, module.BaseAddress, module.ModuleMemorySize);
+                return ToRVA(addr, moduleBase, moduleSize);
             }
             catch
             {

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Threading.Tasks;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
+using OmenTools;
 using TerraFX.Interop.DirectX;
 using TerraFX.Interop.Windows;
 using Win32 = TerraFX.Interop.Windows.Windows;
@@ -67,8 +68,6 @@ public sealed partial class FrameOptimization
 
         public Task CompileTask => bytecodeTask;
 
-        public bool IsActive => !disabled && !disposed && currentStrength > 0.001f && outputUAV != null;
-
         public CASSharpener()
         {
             bytecodeTask = Task.Run(() => CompileComputeShader(CAS_HLSL));
@@ -92,7 +91,8 @@ public sealed partial class FrameOptimization
                 ? Math.Min(targetStrength, currentStrength + step)
                 : Math.Max(targetStrength, currentStrength - step);
 
-            if (currentStrength <= 0.001f || disabled || disposed || outputTexture == null || !bytecodeTask.IsCompletedSuccessfully)
+            if (currentStrength <= 0.001f || disabled || disposed || outputTexture == null ||
+                !bytecodeTask.IsCompletedSuccessfully || bytecodeTask.Result.Length == 0)
             {
                 return;
             }
@@ -362,42 +362,48 @@ public sealed partial class FrameOptimization
         {
             ID3DBlob* code = null;
             ID3DBlob* err = null;
-            var sourceBytes = Encoding.ASCII.GetBytes(hlsl);
-            var entryBytes = Encoding.ASCII.GetBytes("main\0");
-            var targetBytes = Encoding.ASCII.GetBytes("cs_5_0\0");
-
-            HRESULT hr;
-            fixed (byte* srcPtr = sourceBytes)
-            fixed (byte* entryPtr = entryBytes)
-            fixed (byte* targetPtr = targetBytes)
-            {
-                hr = DirectX.D3DCompile(
-                    srcPtr,
-                    (nuint)sourceBytes.Length,
-                    null,
-                    null,
-                    null,
-                    (sbyte*)entryPtr,
-                    (sbyte*)targetPtr,
-                    1U << 15,
-                    0U,
-                    &code,
-                    &err);
-            }
-
             try
             {
+                var sourceBytes = Encoding.ASCII.GetBytes(hlsl);
+                var entryBytes = Encoding.ASCII.GetBytes("main\0");
+                var targetBytes = Encoding.ASCII.GetBytes("cs_5_0\0");
+
+                HRESULT hr;
+                fixed (byte* srcPtr = sourceBytes)
+                fixed (byte* entryPtr = entryBytes)
+                fixed (byte* targetPtr = targetBytes)
+                {
+                    hr = DirectX.D3DCompile(
+                        srcPtr,
+                        (nuint)sourceBytes.Length,
+                        null,
+                        null,
+                        null,
+                        (sbyte*)entryPtr,
+                        (sbyte*)targetPtr,
+                        1U << 15,
+                        0U,
+                        &code,
+                        &err);
+                }
+
                 if (Win32.FAILED(hr) || code == null)
                 {
                     var message = err != null
                         ? new string((sbyte*)err->GetBufferPointer(), 0, (int)err->GetBufferSize())
                         : string.Empty;
-                    throw new InvalidOperationException($"CAS shader compile failed (0x{hr.Value:X8}): {message}");
+                    DalamudServices.PluginLog.Warning($"[FrameOptimization] CAS shader compile failed (0x{hr.Value:X8}): {message}");
+                    return [];
                 }
 
                 var result = new byte[(int)code->GetBufferSize()];
                 new ReadOnlySpan<byte>(code->GetBufferPointer(), result.Length).CopyTo(result);
                 return result;
+            }
+            catch (Exception exception)
+            {
+                DalamudServices.PluginLog.Warning(exception, "[FrameOptimization] CAS shader compile threw an exception; sharpening disabled.");
+                return [];
             }
             finally
             {

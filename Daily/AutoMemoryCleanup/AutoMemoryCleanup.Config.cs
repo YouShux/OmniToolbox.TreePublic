@@ -19,8 +19,6 @@ public sealed partial class AutoMemoryCleanup
         SystemWorkingSets    = 1 << 2,
         SystemFileCache      = 1 << 3,
         StandbyPriority0List = 1 << 4,
-        StandbyList          = 1 << 5,
-        ModifiedList         = 1 << 6,
         RegistryCache        = 1 << 7,
         CombineMemoryLists   = 1 << 8
     }
@@ -38,13 +36,11 @@ public sealed partial class AutoMemoryCleanup
         CleanupRegion.SystemWorkingSets |
         CleanupRegion.SystemFileCache |
         CleanupRegion.StandbyPriority0List |
-        CleanupRegion.StandbyList |
-        CleanupRegion.ModifiedList |
         CleanupRegion.RegistryCache |
         CleanupRegion.CombineMemoryLists;
 
-    internal const CleanupRegion FREEZE_RISK_REGIONS =
-        CleanupRegion.StandbyList | CleanupRegion.ModifiedList;
+    internal const CleanupRegion VALID_REGIONS =
+        PROCESS_DEFAULT_REGIONS | SYSTEM_ALL_REGIONS;
 
     internal readonly record struct EffectivePolicy
     (
@@ -96,7 +92,7 @@ public sealed partial class AutoMemoryCleanup
                 SkipInCombat: true,
                 SkipInDuty: false,
                 SkipInCutscene: true,
-                Regions: PROCESS_DEFAULT_REGIONS),
+                Regions: CleanupRegion.ManagedHeapGC),
             CleanupPreset.Balanced => new(
                 CleanOnThreshold: true,
                 MemoryThresholdPercent: 85,
@@ -134,11 +130,11 @@ public sealed partial class AutoMemoryCleanup
                 IntervalMinutes: Math.Clamp(IntervalMinutes, 1, 1440),
                 CleanOnTerritoryChange: CleanOnTerritoryChange,
                 CleanOnBackground: CleanOnBackground,
-                CooldownSeconds: Math.Clamp(CooldownSeconds, 30, 3600),
+                CooldownSeconds: Math.Clamp(CooldownSeconds, 30, 600),
                 SkipInCombat: SkipInCombat,
                 SkipInDuty: SkipInDuty,
                 SkipInCutscene: SkipInCutscene,
-                Regions: CustomRegions)
+                Regions: CustomRegions & VALID_REGIONS)
         };
 
         internal void ResetToDefaults()

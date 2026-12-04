@@ -8,8 +8,6 @@ public sealed partial class FrameOptimization
         Quality,
         Balanced,
         Performance,
-        UltraPerformance,
-        SmoothnessOnly,
         Custom
     }
 
@@ -53,7 +51,6 @@ public sealed partial class FrameOptimization
         bool               FrameCapAuto,
         float              FrameCapFPS,
         bool               RefreshLock,
-        bool               FixRefreshRate,
         bool               AutoGameSettings,
         bool               ManageUpscaling,
         bool               ManageFrameLimit,
@@ -70,12 +67,11 @@ public sealed partial class FrameOptimization
         public float              CustomScalePercent = 66.7f;
         public bool               LockResolution     = true;
         public DLSSModelPreset    ModelPreset        = DLSSModelPreset.NvidiaDefault;
-        public float              Sharpness          = 0.35f;
+        public float              Sharpness;
         public ReflexMode         Reflex             = ReflexMode.On;
         public bool               FrameCapAuto       = true;
         public float              FrameCapFPS;
         public bool               RefreshLock        = true;
-        public bool               FixRefreshRate     = true;
         public bool               AutoGameSettings   = true;
         public bool               ManageUpscaling    = true;
         public bool               ManageFrameLimit   = true;
@@ -89,12 +85,11 @@ public sealed partial class FrameOptimization
                 CustomScalePercent: 100f,
                 LockResolution: true,
                 ModelPreset: DLSSModelPreset.NvidiaDefault,
-                Sharpness: 0.25f,
+                Sharpness: 0f,
                 Reflex: ReflexMode.On,
                 FrameCapAuto: true,
                 FrameCapFPS: 0f,
                 RefreshLock: true,
-                FixRefreshRate: true,
                 AutoGameSettings: true,
                 ManageUpscaling: true,
                 ManageFrameLimit: true,
@@ -104,12 +99,11 @@ public sealed partial class FrameOptimization
                 CustomScalePercent: 66.7f,
                 LockResolution: true,
                 ModelPreset: DLSSModelPreset.NvidiaDefault,
-                Sharpness: 0.35f,
+                Sharpness: 0f,
                 Reflex: ReflexMode.On,
                 FrameCapAuto: true,
                 FrameCapFPS: 0f,
                 RefreshLock: true,
-                FixRefreshRate: true,
                 AutoGameSettings: true,
                 ManageUpscaling: true,
                 ManageFrameLimit: true,
@@ -119,12 +113,11 @@ public sealed partial class FrameOptimization
                 CustomScalePercent: 58f,
                 LockResolution: true,
                 ModelPreset: DLSSModelPreset.NvidiaDefault,
-                Sharpness: 0.35f,
+                Sharpness: 0f,
                 Reflex: ReflexMode.On,
                 FrameCapAuto: true,
                 FrameCapFPS: 0f,
                 RefreshLock: true,
-                FixRefreshRate: true,
                 AutoGameSettings: true,
                 ManageUpscaling: true,
                 ManageFrameLimit: true,
@@ -134,46 +127,15 @@ public sealed partial class FrameOptimization
                 CustomScalePercent: 50f,
                 LockResolution: true,
                 ModelPreset: DLSSModelPreset.NvidiaDefault,
-                Sharpness: 0.40f,
-                Reflex: ReflexMode.Boost,
-                FrameCapAuto: true,
-                FrameCapFPS: 0f,
-                RefreshLock: true,
-                FixRefreshRate: true,
-                AutoGameSettings: true,
-                ManageUpscaling: true,
-                ManageFrameLimit: true,
-                ManageRadialBlur: true),
-            OptimizationPreset.UltraPerformance => new(
-                Mode: DLSSResolutionMode.UltraPerformance,
-                CustomScalePercent: 33.3f,
-                LockResolution: true,
-                ModelPreset: DLSSModelPreset.NvidiaDefault,
-                Sharpness: 0.45f,
-                Reflex: ReflexMode.Boost,
-                FrameCapAuto: true,
-                FrameCapFPS: 0f,
-                RefreshLock: true,
-                FixRefreshRate: true,
-                AutoGameSettings: true,
-                ManageUpscaling: true,
-                ManageFrameLimit: true,
-                ManageRadialBlur: true),
-            OptimizationPreset.SmoothnessOnly => new(
-                Mode: DLSSResolutionMode.GameDefault,
-                CustomScalePercent: 66.7f,
-                LockResolution: false,
-                ModelPreset: DLSSModelPreset.Game,
                 Sharpness: 0f,
-                Reflex: ReflexMode.On,
+                Reflex: ReflexMode.Boost,
                 FrameCapAuto: true,
                 FrameCapFPS: 0f,
                 RefreshLock: true,
-                FixRefreshRate: true,
                 AutoGameSettings: true,
-                ManageUpscaling: false,
+                ManageUpscaling: true,
                 ManageFrameLimit: true,
-                ManageRadialBlur: false),
+                ManageRadialBlur: true),
             _ => new(
                 Mode: Mode,
                 CustomScalePercent: Math.Clamp(CustomScalePercent, 33f, 100f),
@@ -184,7 +146,6 @@ public sealed partial class FrameOptimization
                 FrameCapAuto: FrameCapAuto,
                 FrameCapFPS: FrameCapFPS > 0f ? Math.Clamp(FrameCapFPS, 20f, 1000f) : 0f,
                 RefreshLock: RefreshLock,
-                FixRefreshRate: FixRefreshRate,
                 AutoGameSettings: AutoGameSettings,
                 ManageUpscaling: ManageUpscaling,
                 ManageFrameLimit: ManageFrameLimit,
@@ -198,12 +159,11 @@ public sealed partial class FrameOptimization
             CustomScalePercent = 66.7f;
             LockResolution     = true;
             ModelPreset        = DLSSModelPreset.NvidiaDefault;
-            Sharpness          = 0.35f;
+            Sharpness          = 0f;
             Reflex             = ReflexMode.On;
             FrameCapAuto       = true;
             FrameCapFPS        = 0f;
             RefreshLock        = true;
-            FixRefreshRate     = true;
             AutoGameSettings   = true;
             ManageUpscaling    = true;
             ManageFrameLimit   = true;

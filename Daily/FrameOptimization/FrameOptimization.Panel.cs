@@ -19,10 +19,10 @@ public sealed partial class FrameOptimization
     private static readonly DLSSModelPreset[] AllModelPresets =
     [
         DLSSModelPreset.NvidiaDefault,
-        DLSSModelPreset.K,
-        DLSSModelPreset.J,
         DLSSModelPreset.M,
         DLSSModelPreset.L,
+        DLSSModelPreset.K,
+        DLSSModelPreset.J,
         DLSSModelPreset.F,
         DLSSModelPreset.Game
     ];
@@ -192,8 +192,6 @@ public sealed partial class FrameOptimization
         changed |= DrawPresetRadio(OptimizationPreset.Quality, "Preset.Quality", spacing, helpSpacing, helpSize, ref rebuild);
         changed |= DrawPresetRadio(OptimizationPreset.Balanced, "Preset.Balanced", spacing, helpSpacing, helpSize, ref rebuild);
         changed |= DrawPresetRadio(OptimizationPreset.Performance, "Preset.Performance", spacing, helpSpacing, helpSize, ref rebuild);
-        changed |= DrawPresetRadio(OptimizationPreset.UltraPerformance, "Preset.UltraPerformance", spacing, helpSpacing, helpSize, ref rebuild);
-        changed |= DrawPresetRadio(OptimizationPreset.SmoothnessOnly, "Preset.SmoothnessOnly", spacing, helpSpacing, helpSize, ref rebuild);
         changed |= DrawPresetRadio(OptimizationPreset.Custom, "Preset.Custom", spacing, helpSpacing, helpSize, ref rebuild);
 
         var canControl = IsEnabled && dlssController is not null && conflictingPlugin is null;
@@ -205,14 +203,6 @@ public sealed partial class FrameOptimization
             helpSpacing,
             helpSize,
             () => dlssController?.OnSettingsChanged(rebuild: true));
-
-        DrawInlineActionButton(
-            "ActionResetHistory",
-            canControl && (dlssController?.CanResetHistory ?? false),
-            spacing,
-            helpSpacing,
-            helpSize,
-            () => dlssController?.RequestHistoryReset());
 
         DrawInlineActionButton(
             "ActionRestoreGameSettings",
@@ -438,7 +428,11 @@ public sealed partial class FrameOptimization
 
         // 项 4：锁定当前分辨率
         ImGui.TableNextColumn();
-        changed |= DrawCellCheckboxWithHelp("LockResolution", ref config.LockResolution, helpSpacing, ref rebuild, triggerRebuild: true);
+        if (DrawCellCheckboxWithHelp("LockResolution", ref config.LockResolution, helpSpacing))
+        {
+            changed = true;
+            rebuild = true;
+        }
 
         // 可选项 5：自定义渲染比例（仅 Custom 模式显示）
         if (config.Mode == DLSSResolutionMode.Custom)
@@ -492,9 +486,6 @@ public sealed partial class FrameOptimization
         minCellWidth = MathF.Max(
             minCellWidth,
             OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(Text("RefreshLock")), helpSize], helpSpacing).X);
-        minCellWidth = MathF.Max(
-            minCellWidth,
-            OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(Text("FixRefreshRate")), helpSize], helpSpacing).X);
 
         var columns = OmniControls.ColumnsThatFit(2, minCellWidth);
         using var table = ImRaii.Table(
@@ -513,7 +504,6 @@ public sealed partial class FrameOptimization
         }
 
         var changed = false;
-        var dummyRebuild = false;
 
         ImGui.TableNextRow();
 
@@ -545,17 +535,13 @@ public sealed partial class FrameOptimization
 
         // 项 2：自动计算帧率上限
         ImGui.TableNextColumn();
-        changed |= DrawCellCheckboxWithHelp("FrameCapAuto", ref config.FrameCapAuto, helpSpacing, ref dummyRebuild, triggerRebuild: false);
+        changed |= DrawCellCheckboxWithHelp("FrameCapAuto", ref config.FrameCapAuto, helpSpacing);
 
         // 项 3：无边框刷新率锁
         ImGui.TableNextColumn();
-        changed |= DrawCellCheckboxWithHelp("RefreshLock", ref config.RefreshLock, helpSpacing, ref dummyRebuild, triggerRebuild: false);
+        changed |= DrawCellCheckboxWithHelp("RefreshLock", ref config.RefreshLock, helpSpacing);
 
-        // 项 4：修正多屏刷新率
-        ImGui.TableNextColumn();
-        changed |= DrawCellCheckboxWithHelp("FixRefreshRate", ref config.FixRefreshRate, helpSpacing, ref dummyRebuild, triggerRebuild: false);
-
-        // 可选项 5：手动帧率上限（仅关闭自动帧率上限时显示）
+        // 项 4：手动最高帧率（仅关闭自动最高帧率时显示）
         if (!config.FrameCapAuto)
         {
             ImGui.TableNextColumn();
@@ -617,20 +603,19 @@ public sealed partial class FrameOptimization
         }
 
         var changed = false;
-        var dummyRebuild = false;
 
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
-        changed |= DrawCellCheckboxWithHelp("AutoGameSettings", ref config.AutoGameSettings, helpSpacing, ref dummyRebuild, triggerRebuild: false);
+        changed |= DrawCellCheckboxWithHelp("AutoGameSettings", ref config.AutoGameSettings, helpSpacing);
 
         using (ImRaii.Disabled(!config.AutoGameSettings))
         {
             ImGui.TableNextColumn();
-            changed |= DrawCellCheckboxWithHelp("ManageUpscaling", ref config.ManageUpscaling, helpSpacing, ref dummyRebuild, triggerRebuild: false);
+            changed |= DrawCellCheckboxWithHelp("ManageUpscaling", ref config.ManageUpscaling, helpSpacing);
             ImGui.TableNextColumn();
-            changed |= DrawCellCheckboxWithHelp("ManageFrameLimit", ref config.ManageFrameLimit, helpSpacing, ref dummyRebuild, triggerRebuild: false);
+            changed |= DrawCellCheckboxWithHelp("ManageFrameLimit", ref config.ManageFrameLimit, helpSpacing);
             ImGui.TableNextColumn();
-            changed |= DrawCellCheckboxWithHelp("ManageRadialBlur", ref config.ManageRadialBlur, helpSpacing, ref dummyRebuild, triggerRebuild: false);
+            changed |= DrawCellCheckboxWithHelp("ManageRadialBlur", ref config.ManageRadialBlur, helpSpacing);
         }
 
         return changed;
@@ -640,24 +625,14 @@ public sealed partial class FrameOptimization
     (
         string   key,
         ref bool value,
-        float    helpSpacing,
-        ref bool rebuild,
-        bool     triggerRebuild
+        float    helpSpacing
     )
     {
         var label = Text(key);
         var changed = false;
         using (ImRaii.Group())
         {
-            if (OmniControls.Checkbox(label, ref value))
-            {
-                changed = true;
-                if (triggerRebuild)
-                {
-                    rebuild = true;
-                }
-            }
-
+            changed |= OmniControls.Checkbox(label, ref value);
             ImGui.SameLine(0f, helpSpacing);
             OmniControls.HelpIcon(Text($"{key}.Help"), referenceText: label);
         }

@@ -13,15 +13,12 @@ public sealed partial class FrameOptimization
 {
     internal readonly record struct DLSSStatus
     (
-        bool   HooksReady,
-        uint   RenderWidth,
-        uint   RenderHeight,
-        uint   OutputWidth,
-        uint   OutputHeight,
-        bool   Stable,
-        byte   UpscaleType,
-        string NGXModeName,
-        bool   SharpenActive
+        bool HooksReady,
+        uint RenderWidth,
+        uint RenderHeight,
+        uint OutputWidth,
+        uint OutputHeight,
+        bool Stable
     );
 
     private sealed unsafe class DLSSController : IDisposable
@@ -45,7 +42,6 @@ public sealed partial class FrameOptimization
         private bool               active              = true;
         private bool               pendingApply        = true;
         private bool               forceRecreate       = true;
-        private volatile bool      historyResetPending;
         private DateTime           lastApplyRequestUTC = DateTime.MinValue;
         private DateTime?          verifyApplyAtUTC;
         private DateTime           nextStatsUTC        = DateTime.UtcNow.AddSeconds(1d);
@@ -65,8 +61,6 @@ public sealed partial class FrameOptimization
         private uint maxHeight;
 
         public bool HooksReady { get; }
-
-        public bool CanResetHistory => evaluateHook is not null && nativeLayout.EvalResetHistoryOffset.HasValue;
 
         public DLSSStatus Status { get; private set; }
 
@@ -139,8 +133,6 @@ public sealed partial class FrameOptimization
             }
         }
 
-        public void RequestHistoryReset() => historyResetPending = true;
-
         public void Update(DateTime nowUTC)
         {
             var graphicsConfig = GraphicsConfig.Instance();
@@ -191,7 +183,7 @@ public sealed partial class FrameOptimization
             if (nowUTC >= nextStatsUTC)
             {
                 nextStatsUTC = nowUTC.AddSeconds(1d);
-                RefreshStatus(graphicsConfig);
+                RefreshStatus();
             }
         }
 
@@ -208,7 +200,7 @@ public sealed partial class FrameOptimization
             return true;
         }
 
-        private void RefreshStatus(GraphicsConfig* graphicsConfig)
+        private void RefreshStatus()
         {
             long count;
             int changes;
@@ -242,19 +234,13 @@ public sealed partial class FrameOptimization
                 maxHeight   = 0U;
             }
 
-            var dlss = dlssInstance;
-            var ngxMode = dlss != null ? GetNGXModeName(dlss->Requested.Mode) : string.Empty;
-            var upscaleType = graphicsConfig != null ? graphicsConfig->GraphicsRezoUpscaleType : (byte)0;
             Status = new(
                 HooksReady: HooksReady,
                 RenderWidth: curW,
                 RenderHeight: curH,
                 OutputWidth: outW,
                 OutputHeight: outH,
-                Stable: count > 0L && changes == 0 && minH == maxH && minW == maxW,
-                UpscaleType: upscaleType,
-                NGXModeName: ngxMode,
-                SharpenActive: sharpener.IsActive);
+                Stable: count > 0L && changes == 0 && minH == maxH && minW == maxW);
         }
 
         private bool UpdateSettingsDetour
@@ -298,7 +284,7 @@ public sealed partial class FrameOptimization
                 if (overrideActive && graphicsConfig != null)
                 {
                     originalQualityPreset ??= graphicsConfig->DlssQuality;
-                    graphicsConfig->DlssQuality = ResolveQualityPreset(profile.Mode);
+                    graphicsConfig->DlssQuality = ResolveQualityPreset(profile.Mode, profile.CustomScale);
 
                     if (nativeLayout.DLSSUseRezoScaleOffset is { } useScaleOffset)
                     {
@@ -402,15 +388,6 @@ public sealed partial class FrameOptimization
                 return evaluateHook!.Original(args);
             }
 
-            if (historyResetPending)
-            {
-                historyResetPending = false;
-                if (nativeLayout.EvalResetHistoryOffset is { } resetOffset)
-                {
-                    *(args + resetOffset) = 1;
-                }
-            }
-
             var result = evaluateHook!.Original(args);
             if (result != 0 && active && nativeLayout.EvalOutputTextureOffset is { } outTexOffset)
             {
@@ -463,6 +440,11 @@ public sealed partial class FrameOptimization
         {
             active = false;
 
+            evaluateHook?.Disable();
+            createFeatureHook?.Disable();
+            rangeCallbackHook?.Disable();
+            updateSettingsHook?.Disable();
+
             try
             {
                 var graphicsConfig = GraphicsConfig.Instance();
@@ -492,11 +474,6 @@ public sealed partial class FrameOptimization
                 // 停用阶段忽略原生状态恢复异常。
             }
 
-            evaluateHook?.Disable();
-            createFeatureHook?.Disable();
-            rangeCallbackHook?.Disable();
-            updateSettingsHook?.Disable();
-
             sharpener.Dispose();
 
             evaluateHook?.Dispose();
@@ -510,27 +487,48 @@ public sealed partial class FrameOptimization
             updateSettingsHook = null;
         }
 
-        private static DlssQualityPreset ResolveQualityPreset(DLSSResolutionMode mode) => mode switch
+        private static DlssQualityPreset ResolveQualityPreset
+        (
+            DLSSResolutionMode mode,
+            float              customScale
+        )
         {
-            DLSSResolutionMode.DLAA             => DlssQualityPreset.DLAA,
-            DLSSResolutionMode.Quality          => DlssQualityPreset.Quality,
-            DLSSResolutionMode.Balanced         => DlssQualityPreset.Balanced,
-            DLSSResolutionMode.Performance      => DlssQualityPreset.Performance,
-            DLSSResolutionMode.UltraPerformance => DlssQualityPreset.UltraPerformance,
-            DLSSResolutionMode.Custom           => DlssQualityPreset.DLAA,
-            _                                   => DlssQualityPreset.Automatic
-        };
+            if (mode == DLSSResolutionMode.Custom)
+            {
+                // 与 FramePerfect 一致：自定义缩放比例映射到最接近的 NGX 质量档位，避免低比例误用 DLAA 重建配置。
+                if (customScale >= 0.95f)
+                {
+                    return DlssQualityPreset.DLAA;
+                }
 
-        private static string GetNGXModeName(int ngxMode) => ngxMode switch
-        {
-            0 => "Performance",
-            1 => "Balanced",
-            2 => "Quality",
-            3 => "Ultra Performance",
-            4 => "Ultra Quality",
-            5 => "DLAA",
-            _ => string.Empty
-        };
+                if (customScale >= 0.62f)
+                {
+                    return DlssQualityPreset.Quality;
+                }
+
+                if (customScale >= 0.54f)
+                {
+                    return DlssQualityPreset.Balanced;
+                }
+
+                if (customScale >= 0.42f)
+                {
+                    return DlssQualityPreset.Performance;
+                }
+
+                return DlssQualityPreset.UltraPerformance;
+            }
+
+            return mode switch
+            {
+                DLSSResolutionMode.DLAA             => DlssQualityPreset.DLAA,
+                DLSSResolutionMode.Quality          => DlssQualityPreset.Quality,
+                DLSSResolutionMode.Balanced         => DlssQualityPreset.Balanced,
+                DLSSResolutionMode.Performance      => DlssQualityPreset.Performance,
+                DLSSResolutionMode.UltraPerformance => DlssQualityPreset.UltraPerformance,
+                _                                   => DlssQualityPreset.Automatic
+            };
+        }
 
         internal static string FormatExpectedRenderSize
         (

@@ -84,14 +84,37 @@ public sealed partial class AutoMemoryCleanup
             ImGui.Spacing();
             var text = OmniTheme.Tokens.Text;
             var subtleText = new Vector4(text.X, text.Y, text.Z, 0.78f);
-            OmniControls.TextWrapped(
-                subtleText,
-                string.Format(
+            var timeText = result.CompletedAtUTC.ToLocalTime().ToString("HH:mm:ss");
+            var elapsedText = OmniNumberFormatter.FormatMilliseconds(result.ElapsedMS, "0");
+            string summary;
+            if ((result.ExecutedRegions & SYSTEM_ALL_REGIONS) != 0)
+            {
+                summary = string.Format(
                     Text("StatusLastResult"),
-                    result.CompletedAtUTC.ToLocalTime().ToString("HH:mm:ss"),
+                    timeText,
                     FormatBytes(result.ProcessWorkingSetFreedBytes),
                     FormatBytes(result.SystemPhysicalFreedBytes),
-                    OmniNumberFormatter.FormatMilliseconds(result.ElapsedMS, "0")));
+                    elapsedText);
+            }
+            else if ((result.ExecutedRegions & CleanupRegion.ProcessWorkingSet) != 0)
+            {
+                summary = string.Format(
+                    Text("StatusLastResultProcess"),
+                    timeText,
+                    FormatBytes(result.ProcessWorkingSetFreedBytes),
+                    FormatBytes(result.ManagedHeapFreedBytes),
+                    elapsedText);
+            }
+            else
+            {
+                summary = string.Format(
+                    Text("StatusLastResultGC"),
+                    timeText,
+                    FormatBytes(result.ManagedHeapFreedBytes),
+                    elapsedText);
+            }
+
+            OmniControls.TextWrapped(subtleText, summary);
         }
     }
 
@@ -328,10 +351,10 @@ public sealed partial class AutoMemoryCleanup
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(cooldownLabel);
             ImGui.SameLine(0f, helpSpacing);
-            var cooldown = Math.Clamp(config.CooldownSeconds, 30, 3600);
+            var cooldown = Math.Clamp(config.CooldownSeconds, 30, 600);
             if (OmniControls.SliderInt("##autoMemCooldown", ref cooldown, 30, 600, cooldownFormat, sliderWidth))
             {
-                config.CooldownSeconds = Math.Clamp(cooldown, 30, 3600);
+                config.CooldownSeconds = Math.Clamp(cooldown, 30, 600);
             }
 
             changed |= ImGui.IsItemDeactivatedAfterEdit();
@@ -400,9 +423,7 @@ public sealed partial class AutoMemoryCleanup
             "Region.SystemFileCache",
             "Region.RegistryCache",
             "Region.CombineMemoryLists",
-            "Region.SystemWorkingSets",
-            "Region.StandbyList",
-            "Region.ModifiedList"
+            "Region.SystemWorkingSets"
         ];
         var columns = MeasureAlignedToggleColumns(allRegionKeys, helpSpacing, helpSize);
         var changed = false;
@@ -457,10 +478,6 @@ public sealed partial class AutoMemoryCleanup
                 changed |= DrawRegionCell(CleanupRegion.CombineMemoryLists, "Region.CombineMemoryLists", helpSpacing);
                 ImGui.TableNextColumn();
                 changed |= DrawRegionCell(CleanupRegion.SystemWorkingSets, "Region.SystemWorkingSets", helpSpacing);
-                ImGui.TableNextColumn();
-                changed |= DrawRegionCell(CleanupRegion.StandbyList, "Region.StandbyList", helpSpacing);
-                ImGui.TableNextColumn();
-                changed |= DrawRegionCell(CleanupRegion.ModifiedList, "Region.ModifiedList", helpSpacing);
             }
         }
 

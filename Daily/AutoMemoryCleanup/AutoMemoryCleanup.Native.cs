@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime;
 using System.Runtime.InteropServices;
+using OmenTools;
 
 namespace OmniToolbox.TreePublic;
 
@@ -22,7 +23,6 @@ public sealed partial class AutoMemoryCleanup
         ulong TotalPhysicalBytes,
         ulong AvailablePhysicalBytes,
         ulong ProcessWorkingSetBytes,
-        ulong ProcessPrivateBytes,
         ulong ManagedHeapBytes
     )
     {
@@ -38,8 +38,6 @@ public sealed partial class AutoMemoryCleanup
         ulong          SystemPhysicalFreedBytes,
         ulong          ManagedHeapFreedBytes,
         CleanupRegion  ExecutedRegions,
-        CleanupRegion  SkippedSystemRegions,
-        CleanupRegion  FailedSystemRegions,
         double         ElapsedMS,
         DateTime       CompletedAtUTC
     );
@@ -58,13 +56,13 @@ public sealed partial class AutoMemoryCleanup
         private const int SYSTEM_REGISTRY_RECONCILIATION_INFORMATION = 155;
 
         // SYSTEM_MEMORY_LIST_COMMAND 常量
-        private const int MEMORY_EMPTY_WORKING_SETS             = 2;
-        private const int MEMORY_FLUSH_MODIFIED_LIST            = 3;
-        private const int MEMORY_PURGE_STANDBY_LIST             = 4;
-        private const int MEMORY_PURGE_LOW_PRIORITY_STANDBY     = 5;
+        private const int MEMORY_EMPTY_WORKING_SETS         = 2;
+        private const int MEMORY_PURGE_LOW_PRIORITY_STANDBY = 5;
 
         private const string SE_PROFILE_SINGLE_PROCESS_NAME = "SeProfileSingleProcessPrivilege";
         private const string SE_INCREASE_QUOTA_NAME         = "SeIncreaseQuotaPrivilege";
+
+        private static bool privilegesInitialized;
 
         public static bool IsProcessElevated()
         {
@@ -123,7 +121,6 @@ public sealed partial class AutoMemoryCleanup
                 TotalPhysicalBytes: status.TotalPhys,
                 AvailablePhysicalBytes: status.AvailPhys,
                 ProcessWorkingSetBytes: counters.WorkingSetSize,
-                ProcessPrivateBytes: counters.PrivateUsage,
                 ManagedHeapBytes: managedHeap > 0L ? (ulong)managedHeap : 0UL);
         }
 
@@ -137,8 +134,6 @@ public sealed partial class AutoMemoryCleanup
             var startTicks = Stopwatch.GetTimestamp();
             var before = QueryMemorySnapshot();
             var executed = CleanupRegion.None;
-            var skipped = CleanupRegion.None;
-            var failed = CleanupRegion.None;
 
             if ((requestedRegions & CleanupRegion.ManagedHeapGC) != 0)
             {
@@ -158,18 +153,10 @@ public sealed partial class AutoMemoryCleanup
             }
 
             var systemRequested = requestedRegions & SYSTEM_ALL_REGIONS;
-            if (systemRequested != CleanupRegion.None)
+            if (systemRequested != CleanupRegion.None && isElevated)
             {
-                if (!isElevated)
-                {
-                    skipped = systemRequested;
-                }
-                else
-                {
-                    TryEnablePrivilege(SE_PROFILE_SINGLE_PROCESS_NAME);
-                    TryEnablePrivilege(SE_INCREASE_QUOTA_NAME);
-                    ExecuteSystemRegions(systemRequested, ref executed, ref failed);
-                }
+                EnsurePrivilegesEnabled();
+                ExecuteSystemRegions(systemRequested, ref executed);
             }
 
             var after = QueryMemorySnapshot();
@@ -180,22 +167,31 @@ public sealed partial class AutoMemoryCleanup
                 SystemPhysicalFreedBytes: ComputeFreed(before.UsedPhysicalBytes, after.UsedPhysicalBytes),
                 ManagedHeapFreedBytes: ComputeFreed(before.ManagedHeapBytes, after.ManagedHeapBytes),
                 ExecutedRegions: executed,
-                SkippedSystemRegions: skipped,
-                FailedSystemRegions: failed,
                 ElapsedMS: elapsedMS,
                 CompletedAtUTC: DateTime.UtcNow);
+        }
+
+        private static void EnsurePrivilegesEnabled()
+        {
+            if (privilegesInitialized)
+            {
+                return;
+            }
+
+            privilegesInitialized = true;
+            TryEnablePrivilege(SE_PROFILE_SINGLE_PROCESS_NAME);
+            TryEnablePrivilege(SE_INCREASE_QUOTA_NAME);
         }
 
         private static void ExecuteSystemRegions
         (
             CleanupRegion     regions,
-            ref CleanupRegion executed,
-            ref CleanupRegion failed
+            ref CleanupRegion executed
         )
         {
             if ((regions & CleanupRegion.SystemWorkingSets) != 0)
             {
-                RunMemoryListCommand(MEMORY_EMPTY_WORKING_SETS, CleanupRegion.SystemWorkingSets, ref executed, ref failed);
+                RunMemoryListCommand(MEMORY_EMPTY_WORKING_SETS, CleanupRegion.SystemWorkingSets, ref executed);
             }
 
             if ((regions & CleanupRegion.SystemFileCache) != 0)
@@ -209,40 +205,28 @@ public sealed partial class AutoMemoryCleanup
                     SYSTEM_FILE_CACHE_INFORMATION_EX,
                     &cacheInfo,
                     (uint)sizeof(SystemFileCacheInformation));
-                RecordRegionStatus(status, CleanupRegion.SystemFileCache, ref executed, ref failed);
-            }
-
-            if ((regions & CleanupRegion.ModifiedList) != 0)
-            {
-                RunMemoryListCommand(MEMORY_FLUSH_MODIFIED_LIST, CleanupRegion.ModifiedList, ref executed, ref failed);
-            }
-
-            if ((regions & CleanupRegion.StandbyList) != 0)
-            {
-                RunMemoryListCommand(MEMORY_PURGE_STANDBY_LIST, CleanupRegion.StandbyList, ref executed, ref failed);
+                RecordRegionStatus(status, CleanupRegion.SystemFileCache, ref executed);
             }
 
             if ((regions & CleanupRegion.StandbyPriority0List) != 0)
             {
-                RunMemoryListCommand(MEMORY_PURGE_LOW_PRIORITY_STANDBY, CleanupRegion.StandbyPriority0List, ref executed, ref failed);
+                RunMemoryListCommand(MEMORY_PURGE_LOW_PRIORITY_STANDBY, CleanupRegion.StandbyPriority0List, ref executed);
             }
 
-            var osVersion = Environment.OSVersion.Version;
-            if ((regions & CleanupRegion.RegistryCache) != 0 &&
-                (osVersion.Major > 6 || osVersion.Major == 6 && osVersion.Minor >= 3))
+            if ((regions & CleanupRegion.RegistryCache) != 0)
             {
                 var status = NtSetSystemInformation(SYSTEM_REGISTRY_RECONCILIATION_INFORMATION, null, 0U);
-                RecordRegionStatus(status, CleanupRegion.RegistryCache, ref executed, ref failed);
+                RecordRegionStatus(status, CleanupRegion.RegistryCache, ref executed);
             }
 
-            if ((regions & CleanupRegion.CombineMemoryLists) != 0 && osVersion.Major >= 10)
+            if ((regions & CleanupRegion.CombineMemoryLists) != 0)
             {
                 var combineInfo = new MemoryCombineInformationEx();
                 var status = NtSetSystemInformation(
                     SYSTEM_COMBINE_PHYSICAL_MEMORY_INFORMATION,
                     &combineInfo,
                     (uint)sizeof(MemoryCombineInformationEx));
-                RecordRegionStatus(status, CleanupRegion.CombineMemoryLists, ref executed, ref failed);
+                RecordRegionStatus(status, CleanupRegion.CombineMemoryLists, ref executed);
             }
         }
 
@@ -250,20 +234,18 @@ public sealed partial class AutoMemoryCleanup
         (
             int               command,
             CleanupRegion     region,
-            ref CleanupRegion executed,
-            ref CleanupRegion failed
+            ref CleanupRegion executed
         )
         {
             var status = NtSetSystemInformation(SYSTEM_MEMORY_LIST_INFORMATION, &command, sizeof(int));
-            RecordRegionStatus(status, region, ref executed, ref failed);
+            RecordRegionStatus(status, region, ref executed);
         }
 
         private static void RecordRegionStatus
         (
             int               ntStatus,
             CleanupRegion     region,
-            ref CleanupRegion executed,
-            ref CleanupRegion failed
+            ref CleanupRegion executed
         )
         {
             if (ntStatus >= 0)
@@ -272,7 +254,7 @@ public sealed partial class AutoMemoryCleanup
             }
             else
             {
-                failed |= region;
+                DalamudServices.PluginLog.Warning($"[AutoMemoryCleanup] {region} failed with NTSTATUS 0x{ntStatus:X8}");
             }
         }
 
