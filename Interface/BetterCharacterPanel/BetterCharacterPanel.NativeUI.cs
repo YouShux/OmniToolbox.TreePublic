@@ -7,13 +7,14 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.BaseTypes;
-using KamiToolKit.Classes;
-using KamiToolKit.Controllers;
-using KamiToolKit.Enums;
-using KamiToolKit.Extensions;
-using KamiToolKit.Nodes;
-using KamiToolKit.Nodes.Simplified;
+using KamiToolKit.Core.Primitives;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Layout;
+using KamiToolKit.Services.Controllers;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.Core.Extensions;
+using KamiToolKit.UI.Nodes.Components;
+using KamiToolKit.UI.Nodes.Simplified;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
 using OmenTools.OmenService;
@@ -548,7 +549,8 @@ public sealed partial class BetterCharacterPanel
             }
 
             listNode->SetWidth((ushort)(listNode->Width + GEAR_SET_REORDER_EXTRA_WIDTH));
-            gearSetList->Size   = new(width + GEAR_SET_REORDER_EXTRA_WIDTH, height);
+            KamiToolKit.Core.Extensions.AtkUnitBaseExtensions.Resize(
+                ref *gearSetList, new(width + GEAR_SET_REORDER_EXTRA_WIDTH, height));
             adjustedGearSetList = gearSetList;
             gearSetListAdjusted = true;
         }
@@ -579,7 +581,8 @@ public sealed partial class BetterCharacterPanel
                 return;
             }
 
-            gearSetList->Size = new(gearSetListSnapshot.Width, gearSetListSnapshot.Height);
+            KamiToolKit.Core.Extensions.AtkUnitBaseExtensions.Resize(
+                ref *gearSetList, new(gearSetListSnapshot.Width, gearSetListSnapshot.Height));
             var helpButton = (AtkResNode*)gearSetListSnapshot.HelpButton;
             if (helpButton != null)
             {

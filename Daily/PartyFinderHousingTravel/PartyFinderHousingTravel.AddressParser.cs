@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using OmenTools.Info.Lumina;
 using HouseTerritory = OmenTools.Interop.Game.ExecuteCommand.Implementations.HousingCommand.HouseTerritory;
+using TreeTools.Data;
 
 namespace OmniToolbox.TreePublic;
 
@@ -45,7 +46,7 @@ public sealed partial class PartyFinderHousingTravel
 
                 var ward = int.Parse(match.Groups["ward"].Value, CultureInfo.InvariantCulture);
                 var plot = int.Parse(match.Groups["plot"].Value, CultureInfo.InvariantCulture);
-                if (ward is < 1 or > 30 || plot is < 1 or > 60 || !Sheets.CNWorlds.ContainsKey(worldID))
+                if (ward is < 1 or > 30 || plot is < 1 or > 60 || !CNWorldSheets.Worlds.ContainsKey(worldID))
                     continue;
 
                 var address = new Address(worldID, (uint)Territories[match.Groups["territory"].Value], ward, plot);
@@ -89,7 +90,7 @@ public sealed partial class PartyFinderHousingTravel
             ["雪"] = HouseTerritory.Empyreum
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
-        private static readonly FrozenDictionary<string, uint> WorldAliases = Sheets.CNWorlds.Values
+        private static readonly FrozenDictionary<string, uint> WorldAliases = CNWorldSheets.Worlds.Values
             .SelectMany(world => new[] { world.Name.ToString(), world.Name.ToString()[..2] }
                 .Distinct()
                 .Select(name => (Name: name, ID: world.RowId)))

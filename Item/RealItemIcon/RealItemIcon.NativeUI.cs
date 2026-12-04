@@ -6,11 +6,10 @@ using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using FFXIVClientStructs.Interop;
-using KamiToolKit.Classes;
-using KamiToolKit.Enums;
-using KamiToolKit.Extensions;
-using KamiToolKit.Nodes;
-using KamiToolKit.Nodes.Simplified;
+using KamiToolKit.UI.Nodes.Parts;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.Core.Extensions;
+using KamiToolKit.UI.Nodes.Simplified;
 using OmniToolbox.Config;
 using OmniToolbox.Items;
 

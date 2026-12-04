@@ -1,4 +1,4 @@
-using KamiToolKit.Nodes;
+using KamiToolKit.UI.Nodes;
 
 namespace OmniToolbox.TreePublic;
 

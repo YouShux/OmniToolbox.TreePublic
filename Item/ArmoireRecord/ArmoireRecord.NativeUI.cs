@@ -1,8 +1,8 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.BaseTypes;
-using KamiToolKit.Classes;
-using KamiToolKit.Interfaces;
-using KamiToolKit.Nodes;
+using KamiToolKit.Core.Primitives;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Layout;
+using KamiToolKit.UI.Nodes.Components;
 
 namespace OmniToolbox.TreePublic;
 
@@ -50,6 +50,7 @@ public sealed partial class ArmoireRecord
             emptyNode   = new()
             {
                 AlignmentType = AlignmentType.TopLeft,
+                LineSpacing = 12,
                 TextFlags = TextFlags.MultiLine,
                 IsVisible = false
             };

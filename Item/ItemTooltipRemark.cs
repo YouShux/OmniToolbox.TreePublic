@@ -337,6 +337,13 @@ public sealed unsafe partial class ItemTooltipRemark : OmniModuleBase
         return false;
     }
 
+    public bool SetRemark
+    (
+        uint       itemID,
+        string     text,
+        out string sanitized
+    ) => SaveRemark(itemID, text, out sanitized);
+
     private void OnItemTooltip
     (
         ItemKind                          _,

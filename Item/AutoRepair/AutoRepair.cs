@@ -489,7 +489,7 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
         return true;
     }
 
-    private static bool TryBuildRepairPlan
+    private bool TryBuildRepairPlan
     (
         int            conditionThreshold,
         string         mode,
@@ -603,10 +603,27 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
             return true;
         }
 
-        var kind = mode == MODE_NEARBY_NPC || !CanSelfRepairPages(pages)
-            ? RepairExecutionKind.NPC
-            : RepairExecutionKind.Self;
-        plan = new(pages, kind);
+        if (mode == MODE_NEARBY_NPC)
+        {
+            plan = new(pages, RepairExecutionKind.NPC);
+            return true;
+        }
+
+        // 自行修理优先：先尝试自行修理 -> 无法自行修理时尝试委托 45m 内已添加玩家修理（仅限已装备物品） -> 否则回退至最近 NPC 修理
+        if (CanSelfRepairPages(pages))
+        {
+            plan = new(pages, RepairExecutionKind.Self);
+            return true;
+        }
+
+        if (HasTriggeredTarget(equippedItems, false) && FindReachableRepairPlayer() is not null)
+        {
+            var equippedPages = BuildPagePlans(equippedItems, [], false, false);
+            plan = new(equippedPages, RepairExecutionKind.PlayerRequest);
+            return true;
+        }
+
+        plan = new(pages, RepairExecutionKind.NPC);
         return true;
     }
 

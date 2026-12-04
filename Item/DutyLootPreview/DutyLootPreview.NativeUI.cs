@@ -2,15 +2,17 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.BaseTypes;
-using KamiToolKit.ContextMenu;
-using KamiToolKit.Interfaces;
-using KamiToolKit.Nodes;
-using KamiToolKit.Nodes.Simplified;
+using KamiToolKit.Core.Primitives;
+using KamiToolKit.UI.ContextMenu;
+using KamiToolKit.Core.Interfaces;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Components;
+using KamiToolKit.UI.Nodes.Layout;
+using KamiToolKit.UI.Nodes.Simplified;
 using OmenTools;
 using OmenTools.Extensions;
 using OmniToolbox.Items;
-using ItemContextMenu = KamiToolKit.ContextMenu.ContextMenu;
+using ItemContextMenu = KamiToolKit.UI.ContextMenu.ContextMenu;
 
 namespace OmniToolbox.TreePublic;
 

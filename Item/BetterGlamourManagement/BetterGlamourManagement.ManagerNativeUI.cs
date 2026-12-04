@@ -2,9 +2,11 @@ using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.System.Input;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.BaseTypes;
-using KamiToolKit.Nodes;
-using KamiToolKit.Nodes.Simplified;
+using KamiToolKit.Core.Primitives;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Components;
+using KamiToolKit.UI.Nodes.Parts;
+using KamiToolKit.UI.Nodes.Simplified;
 using OmenTools;
 using OmenTools.Interop.Game.Lumina;
 using OmniToolbox.Collections;
@@ -149,6 +151,7 @@ public sealed partial class BetterGlamourManagement
             emptyNode = new()
             {
                 AlignmentType = AlignmentType.Center,
+                LineSpacing = 12,
                 TextFlags = TextFlags.WordWrap | TextFlags.MultiLine,
                 String = OmniLoc.Get("Feature.BetterGlamourManagement.Empty")
             };

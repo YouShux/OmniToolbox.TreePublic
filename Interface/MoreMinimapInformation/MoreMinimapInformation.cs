@@ -4,7 +4,7 @@ using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface.Textures.TextureWraps;
 using FFXIVClientStructs.FFXIV.Client.UI;
-using KamiToolKit.Nodes;
+using KamiToolKit.UI.Nodes;
 using OmenTools;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;

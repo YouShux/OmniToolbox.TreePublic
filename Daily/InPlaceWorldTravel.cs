@@ -17,6 +17,7 @@ using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.UI.Theme;
 using ExpandedAgentWorldTravel = FFXIVClientStructs.Expansion.FFXIV.Client.UI.Agent.AgentWorldTravel;
+using TreeTools.Data;
 
 namespace OmniToolbox.TreePublic;
 
@@ -101,7 +102,7 @@ public sealed unsafe partial class InPlaceWorldTravel : OmniModuleBase
         arguments = arguments.Trim();
         selectedWorldID = uint.TryParse(arguments, out var worldID)
             ? worldID
-            : Sheets.CNWorlds.Values.FirstOrDefault(world =>
+            : CNWorldSheets.Worlds.Values.FirstOrDefault(world =>
                 string.Equals(world.Name.ToString(), arguments, StringComparison.OrdinalIgnoreCase)).RowId;
         return RequestTravel();
     }
@@ -124,7 +125,7 @@ public sealed unsafe partial class InPlaceWorldTravel : OmniModuleBase
         {
             if (combo)
             {
-                foreach (var world in Sheets.CNWorlds.Values.OrderBy(world => world.DataCenter.RowId).ThenBy(world => world.RowId))
+                foreach (var world in CNWorldSheets.Worlds.Values.OrderBy(world => world.DataCenter.RowId).ThenBy(world => world.RowId))
                 {
                     if (world.RowId == currentWorldID)
                     {
@@ -192,7 +193,7 @@ public sealed unsafe partial class InPlaceWorldTravel : OmniModuleBase
         }
 
         var currentWorldID = DalamudServices.PlayerState.CurrentWorld.RowId;
-        if (currentWorldID == 0 || selectedWorldID == currentWorldID || !Sheets.CNWorlds.ContainsKey(selectedWorldID))
+        if (currentWorldID == 0 || selectedWorldID == currentWorldID || !CNWorldSheets.Worlds.ContainsKey(selectedWorldID))
         {
             statusKey = "InvalidTarget";
             return false;
@@ -275,7 +276,7 @@ public sealed unsafe partial class InPlaceWorldTravel : OmniModuleBase
     }
 
     private static string GetWorldLabel(uint worldID) =>
-        Sheets.CNWorlds.TryGetValue(worldID, out var world)
+        CNWorldSheets.Worlds.TryGetValue(worldID, out var world)
             ? $"{world.Name} · {world.DataCenter.Value.Name}"
             : LuminaWrapper.GetWorldName(worldID);
 }

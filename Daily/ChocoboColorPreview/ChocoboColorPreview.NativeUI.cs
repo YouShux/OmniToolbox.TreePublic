@@ -1,9 +1,9 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.BaseTypes;
-using KamiToolKit.Classes;
-using KamiToolKit.Enums;
-using KamiToolKit.Interfaces;
-using KamiToolKit.Nodes;
+using KamiToolKit.Core.Primitives;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Layout;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.UI.Nodes.Components;
 using Lumina.Excel.Sheets;
 using OmenTools;
 using OmenTools.Extensions;

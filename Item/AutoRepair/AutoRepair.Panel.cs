@@ -212,6 +212,13 @@ public sealed unsafe partial class AutoRepair
                 changed     = true;
             }
 
+            OmniControls.SameLineOrWrap(OmniControls.MeasureCheckbox(playerRequestLabel).X, spacing);
+            if (OmniControls.RadioButton($"{playerRequestLabel}##autoRepairPlayerRequest", config.Mode == MODE_PLAYER_REQUEST))
+            {
+                config.Mode = MODE_PLAYER_REQUEST;
+                changed     = true;
+            }
+
             OmniControls.SameLineOrWrap(OmniControls.MeasureCheckbox(npcLabel).X, spacing);
             if (OmniControls.RadioButton($"{npcLabel}##autoRepairNpc", config.Mode == MODE_NEARBY_NPC))
             {
@@ -219,26 +226,19 @@ public sealed unsafe partial class AutoRepair
                 changed     = true;
             }
 
-            OmniControls.SameLineOrWrap(OmniControls.MeasureCheckbox(autoLabel).X, spacing);
-            if (OmniControls.RadioButton($"{autoLabel}##autoRepairAuto", config.Mode == MODE_AUTO))
-            {
-                config.Mode = MODE_AUTO;
-                changed     = true;
-            }
-
-            var playerRequestGroupWidth = OmniControls.MeasureGroup(
-                [OmniControls.MeasureCheckbox(playerRequestLabel), OmniControls.HelpIconSize()], helpSpacing).X;
-            OmniControls.SameLineOrWrap(playerRequestGroupWidth, spacing);
+            var autoGroupWidth = OmniControls.MeasureGroup(
+                [OmniControls.MeasureCheckbox(autoLabel), OmniControls.HelpIconSize()], helpSpacing).X;
+            OmniControls.SameLineOrWrap(autoGroupWidth, spacing);
             using (ImRaii.Group())
             {
-                if (OmniControls.RadioButton($"{playerRequestLabel}##autoRepairPlayerRequest", config.Mode == MODE_PLAYER_REQUEST))
+                if (OmniControls.RadioButton($"{autoLabel}##autoRepairAuto", config.Mode == MODE_AUTO))
                 {
-                    config.Mode = MODE_PLAYER_REQUEST;
+                    config.Mode = MODE_AUTO;
                     changed     = true;
                 }
 
                 ImGui.SameLine(0f, helpSpacing);
-                OmniControls.HelpIcon(OmniLoc.Get(module, "ModeHelp"), referenceText: playerRequestLabel);
+                OmniControls.HelpIcon(OmniLoc.Get(module, "ModeHelp"), referenceText: autoLabel);
             }
 
             var thresholdGroupWidth = OmniControls.MeasureGroup(

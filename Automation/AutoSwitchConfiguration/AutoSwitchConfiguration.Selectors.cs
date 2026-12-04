@@ -20,7 +20,7 @@ public sealed partial class AutoSwitchConfiguration
         int                              columnCount,
         System.Action                    setupColumns,
         System.Action                    drawHeaders,
-        Func<T, bool, bool>              drawColumns,
+        Func<T, bool, float, float, bool> drawColumns,
         Func<List<T>, IReadOnlyList<T>>? orderResults = null
     ) where T : struct, IExcelRow<T>
     {
@@ -61,6 +61,8 @@ public sealed partial class AutoSwitchConfiguration
         if (!table)
             return null;
 
+        var tableMinX = ImGui.GetCursorScreenPos().X;
+        var tableMaxX = tableMinX + ImGui.GetContentRegionAvail().X;
         setupColumns();
         ImGui.TableSetupScrollFreeze(0, 1);
         drawHeaders();
@@ -73,8 +75,7 @@ public sealed partial class AutoSwitchConfiguration
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
             var selected = item.RowId == selectedID;
-            var clicked = ImGui.RadioButton("##selected", selected);
-            clicked |= drawColumns(item, selected);
+            var clicked = drawColumns(item, selected, tableMinX, tableMaxX);
             if (!clicked)
                 continue;
 
@@ -86,34 +87,133 @@ public sealed partial class AutoSwitchConfiguration
 
     private sealed class ZoneSelectionButton(string id) : ZoneSelectCombo(id)
     {
+        private string searchWord = string.Empty;
+
         public bool DrawButton(string preview)
         {
-            var selected = DrawSelectionButton(ID, preview, ref SearchWord, Searcher, SelectedID,
-                GetTableColumnCount(), () => SetupColumns(ComboSelectionMode.Radio), DrawHeaders,
-                (item, active) => DrawDataColumns(item, ComboSelectionMode.Radio, active));
+            var selected = DrawSelectionButton(ID, preview, ref searchWord, Searcher, SelectedID,
+                Columns.Count + 1, SetupButtonColumns, ImGui.TableHeadersRow, DrawButtonRow);
             if (selected is not { } selectedID)
                 return false;
 
             SelectedID = selectedID;
             return true;
         }
+
+        private void SetupButtonColumns()
+        {
+            ImGui.TableSetupColumn("###Selected", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
+            for (var index = 0; index < Columns.Count; index++)
+            {
+                var column = Columns[index];
+                var label = string.IsNullOrEmpty(column.Header) ? $"###Col_{index}" : $"{column.Header}###Col_{index}";
+                ImGui.TableSetupColumn(label, column.Flags, column.WidthProvider());
+            }
+        }
+
+        private bool DrawButtonRow
+        (
+            TerritoryType item,
+            bool          selected,
+            float         tableMinX,
+            float         tableMaxX
+        )
+        {
+            var style = ImGui.GetStyle();
+            var cellPaddingY = style.CellPadding.Y;
+            var rowTopY = ImGui.GetCursorScreenPos().Y - cellPaddingY;
+            var clicked = ImGui.RadioButton("##selected", selected);
+            var rowBottomY = ImGui.GetItemRectMax().Y + cellPaddingY;
+            foreach (var column in Columns)
+            {
+                ImGui.TableNextColumn();
+                column.DrawCell(item);
+                rowBottomY = MathF.Max(rowBottomY,
+                    MathF.Max(ImGui.GetItemRectMax().Y, ImGui.GetCursorScreenPos().Y - style.ItemSpacing.Y) + cellPaddingY);
+            }
+
+            var drawList = ImGui.GetWindowDrawList();
+            var hitMin = new Vector2(tableMinX, MathF.Max(rowTopY, drawList.GetClipRectMin().Y));
+            var hitMax = new Vector2(tableMaxX, MathF.Min(rowBottomY, drawList.GetClipRectMax().Y));
+            var isHovered = hitMax.X > hitMin.X && hitMax.Y > hitMin.Y &&
+                            ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(hitMin, hitMax, false);
+            if (isHovered)
+            {
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1,
+                    ImGui.GetColorU32(ImGui.IsMouseDown(ImGuiMouseButton.Left) ? ImGuiCol.HeaderActive : ImGuiCol.HeaderHovered));
+                DrawTooltip(item, ComboSelectionMode.Radio);
+            }
+            else if (selected)
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, ImGui.GetColorU32(ImGuiCol.Header));
+
+            return clicked || (isHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left));
+        }
     }
 
     private sealed class JobSelectionButton(string id) : JobSelectCombo(id)
     {
+        private string          searchWord = string.Empty;
         private List<ClassJob>? searchResults;
         private List<ClassJob>  orderedResults = [];
 
         public bool DrawButton(string preview)
         {
-            var selected = DrawSelectionButton(ID, preview, ref SearchWord, Searcher, SelectedID,
-                GetTableColumnCount(), () => SetupColumns(ComboSelectionMode.Radio), DrawHeaders,
-                (item, active) => DrawDataColumns(item, ComboSelectionMode.Radio, active), OrderResults);
+            var selected = DrawSelectionButton(ID, preview, ref searchWord, Searcher, SelectedID,
+                Columns.Count + 1, SetupButtonColumns, ImGui.TableHeadersRow, DrawButtonRow, OrderResults);
             if (selected is not { } selectedID)
                 return false;
 
             SelectedID = selectedID;
             return true;
+        }
+
+        private void SetupButtonColumns()
+        {
+            ImGui.TableSetupColumn("###Selected", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
+            for (var index = 0; index < Columns.Count; index++)
+            {
+                var column = Columns[index];
+                var label = string.IsNullOrEmpty(column.Header) ? $"###Col_{index}" : $"{column.Header}###Col_{index}";
+                ImGui.TableSetupColumn(label, column.Flags, column.WidthProvider());
+            }
+        }
+
+        private bool DrawButtonRow
+        (
+            ClassJob item,
+            bool     selected,
+            float    tableMinX,
+            float    tableMaxX
+        )
+        {
+            var style = ImGui.GetStyle();
+            var cellPaddingY = style.CellPadding.Y;
+            var rowTopY = ImGui.GetCursorScreenPos().Y - cellPaddingY;
+            var clicked = ImGui.RadioButton("##selected", selected);
+            var rowBottomY = ImGui.GetItemRectMax().Y + cellPaddingY;
+            foreach (var column in Columns)
+            {
+                ImGui.TableNextColumn();
+                column.DrawCell(item);
+                rowBottomY = MathF.Max(rowBottomY,
+                    MathF.Max(ImGui.GetItemRectMax().Y, ImGui.GetCursorScreenPos().Y - style.ItemSpacing.Y) + cellPaddingY);
+            }
+
+            var drawList = ImGui.GetWindowDrawList();
+            var hitMin = new Vector2(tableMinX, MathF.Max(rowTopY, drawList.GetClipRectMin().Y));
+            var hitMax = new Vector2(tableMaxX, MathF.Min(rowBottomY, drawList.GetClipRectMax().Y));
+            var isHovered = hitMax.X > hitMin.X && hitMax.Y > hitMin.Y &&
+                            ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(hitMin, hitMax, false);
+            if (isHovered)
+            {
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1,
+                    ImGui.GetColorU32(ImGui.IsMouseDown(ImGuiMouseButton.Left) ? ImGuiCol.HeaderActive : ImGuiCol.HeaderHovered));
+                DrawTooltip(item, ComboSelectionMode.Radio);
+            }
+            else if (selected)
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, ImGui.GetColorU32(ImGuiCol.Header));
+
+            return clicked || (isHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left));
         }
 
         private IReadOnlyList<ClassJob> OrderResults(List<ClassJob> results)

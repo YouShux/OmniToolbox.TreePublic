@@ -18,6 +18,7 @@ using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.PublicBridge;
 using TreeToolKit;
+using TreeTools.Data;
 
 namespace OmniToolbox.TreePublic;
 
@@ -396,7 +397,7 @@ public sealed unsafe partial class PartyFinderInDuty
         return IsEnabled && !Activation.IsStopping && !DalamudServices.IsUnloading &&
                featureGate.CanUsePrivateFeature(out _) && DalamudServices.ClientState.IsLoggedIn &&
                DalamudServices.PlayerState.IsLoaded && currentWorldID != 0 &&
-               Sheets.CNWorlds.ContainsKey(currentWorldID) && !DalamudServices.Condition.IsBetweenAreas;
+               CNWorldSheets.Worlds.ContainsKey(currentWorldID) && !DalamudServices.Condition.IsBetweenAreas;
     }
 
     private bool IsInDuty => DalamudServices.Condition.Any(

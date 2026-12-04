@@ -1,5 +1,5 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Nodes;
+using KamiToolKit.UI.Nodes.Components;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
 

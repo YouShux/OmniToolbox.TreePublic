@@ -2,11 +2,12 @@ using Dalamud.Game.ClientState.Keys;
 using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.BaseTypes;
-using KamiToolKit.Classes;
-using KamiToolKit.Enums;
-using KamiToolKit.Nodes;
-using KamiToolKit.Nodes.Simplified;
+using KamiToolKit.Core.Primitives;
+using KamiToolKit.UI;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.UI.Nodes.Components;
+using KamiToolKit.UI.Nodes.Simplified;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
 using OmenTools.OmenService;
@@ -898,6 +899,7 @@ public sealed partial class BetterGlamourManagement
                 {
                     Position = new(60f, 44f),
                     FontSize = 12,
+                    LineSpacing = 12,
                     TextFlags = TextFlags.MultiLine | TextFlags.WordWrap
                 };
                 count.AttachNode(this);
