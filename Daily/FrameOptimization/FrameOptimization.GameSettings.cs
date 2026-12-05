@@ -21,6 +21,7 @@ public sealed partial class FrameOptimization
         private readonly Settings config;
         private readonly Action   saveConfig;
         private DateTime          nextTickUTC = DateTime.MinValue;
+        private bool              wasConfigVisible;
 
         public GameSettingsManager
         (
@@ -37,7 +38,7 @@ public sealed partial class FrameOptimization
 
         public void ForceNextTick() => nextTickUTC = DateTime.MinValue;
 
-        public void Tick
+        public bool Tick
         (
             DateTime              nowUTC,
             EffectiveProfile      profile,
@@ -47,22 +48,28 @@ public sealed partial class FrameOptimization
         {
             if (nowUTC < nextTickUTC)
             {
-                return;
+                return false;
             }
 
             nextTickUTC = nowUTC.AddSeconds(1d);
             if (!DalamudServices.ClientState.IsLoggedIn)
             {
-                return;
+                return false;
             }
 
             var configAddon = AddonHelper.GetByName("ConfigSystem");
             if (configAddon != null && configAddon->IsVisible)
             {
-                return;
+                wasConfigVisible = true;
+                nextTickUTC      = nowUTC.AddMilliseconds(250d);
+                return false;
             }
 
+            var closedConfigSystem = wasConfigVisible;
+            wasConfigVisible = false;
+
             var savedChanged = false;
+            var needDLSSRebuild = closedConfigSystem;
             foreach (var key in ManagedKeys)
             {
                 var current = TryReadSystemOption(key);
@@ -80,20 +87,25 @@ public sealed partial class FrameOptimization
                     }
 
                     var hadBackup = config.SavedGameSettings.ContainsKey(key);
-                    if (TryWriteSystemOption(key, desired.Value) && !hadBackup)
+                    if (TryWriteSystemOption(key, desired.Value))
                     {
-                        config.SavedGameSettings[key] = current.Value;
-                        savedChanged                  = true;
+                        if (!hadBackup)
+                        {
+                            config.SavedGameSettings[key] = current.Value;
+                            savedChanged                  = true;
+                        }
+
+                        if (key == KEY_UPSCALE_TYPE && desired.Value == VALUE_DLSS)
+                        {
+                            needDLSSRebuild = true;
+                        }
                     }
                 }
-                else if (config.SavedGameSettings.TryGetValue(key, out var backup))
+                else if (config.SavedGameSettings.TryGetValue(key, out var backup) &&
+                         (current.Value == backup || TryWriteSystemOption(key, backup)))
                 {
                     config.SavedGameSettings.Remove(key);
                     savedChanged = true;
-                    if (current.Value != backup)
-                    {
-                        TryWriteSystemOption(key, backup);
-                    }
                 }
             }
 
@@ -101,6 +113,8 @@ public sealed partial class FrameOptimization
             {
                 saveConfig();
             }
+
+            return needDLSSRebuild;
         }
 
         public bool RestoreAll()
@@ -110,19 +124,28 @@ public sealed partial class FrameOptimization
                 return false;
             }
 
+            var removedAny = false;
             foreach (var key in ManagedKeys)
             {
-                if (config.SavedGameSettings.TryGetValue(key, out var backup) &&
-                    TryReadSystemOption(key) is { } current &&
-                    current != backup)
+                if (!config.SavedGameSettings.TryGetValue(key, out var backup) ||
+                    TryReadSystemOption(key) is not { } current)
                 {
-                    TryWriteSystemOption(key, backup);
+                    continue;
+                }
+
+                if (current == backup || TryWriteSystemOption(key, backup))
+                {
+                    config.SavedGameSettings.Remove(key);
+                    removedAny = true;
                 }
             }
 
-            config.SavedGameSettings.Clear();
-            saveConfig();
-            return true;
+            if (removedAny)
+            {
+                saveConfig();
+            }
+
+            return removedAny;
         }
 
         private static uint? ResolveDesiredValue

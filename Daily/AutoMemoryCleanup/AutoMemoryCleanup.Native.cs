@@ -13,8 +13,7 @@ public sealed partial class AutoMemoryCleanup
         MemoryThreshold,
         ProcessLimit,
         Interval,
-        TerritoryChange,
-        Background
+        TerritoryChange
     }
 
     internal readonly record struct MemorySnapshot
@@ -50,10 +49,8 @@ public sealed partial class AutoMemoryCleanup
         private const uint SE_PRIVILEGE_ENABLED    = 0x00000002;
 
         // Windows NT SYSTEM_INFORMATION_CLASS 常量（参考 phnt ntexapi.h 与 Mem Reduct）
-        private const int SYSTEM_MEMORY_LIST_INFORMATION             = 80;
-        private const int SYSTEM_FILE_CACHE_INFORMATION_EX           = 81;
-        private const int SYSTEM_COMBINE_PHYSICAL_MEMORY_INFORMATION = 130;
-        private const int SYSTEM_REGISTRY_RECONCILIATION_INFORMATION = 155;
+        private const int SYSTEM_MEMORY_LIST_INFORMATION   = 80;
+        private const int SYSTEM_FILE_CACHE_INFORMATION_EX = 81;
 
         // SYSTEM_MEMORY_LIST_COMMAND 常量
         private const int MEMORY_EMPTY_WORKING_SETS         = 2;
@@ -212,22 +209,6 @@ public sealed partial class AutoMemoryCleanup
             {
                 RunMemoryListCommand(MEMORY_PURGE_LOW_PRIORITY_STANDBY, CleanupRegion.StandbyPriority0List, ref executed);
             }
-
-            if ((regions & CleanupRegion.RegistryCache) != 0)
-            {
-                var status = NtSetSystemInformation(SYSTEM_REGISTRY_RECONCILIATION_INFORMATION, null, 0U);
-                RecordRegionStatus(status, CleanupRegion.RegistryCache, ref executed);
-            }
-
-            if ((regions & CleanupRegion.CombineMemoryLists) != 0)
-            {
-                var combineInfo = new MemoryCombineInformationEx();
-                var status = NtSetSystemInformation(
-                    SYSTEM_COMBINE_PHYSICAL_MEMORY_INFORMATION,
-                    &combineInfo,
-                    (uint)sizeof(MemoryCombineInformationEx));
-                RecordRegionStatus(status, CleanupRegion.CombineMemoryLists, ref executed);
-            }
         }
 
         private static void RunMemoryListCommand
@@ -339,14 +320,6 @@ public sealed partial class AutoMemoryCleanup
             public nuint CurrentSizeIncludingTransitionInPages;
             public nuint PeakSizeIncludingTransitionInPages;
             public uint  TransitionRePurposeCount;
-            public uint  Flags;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct MemoryCombineInformationEx
-        {
-            public nint  Handle;
-            public nuint PagesCombined;
             public uint  Flags;
         }
 

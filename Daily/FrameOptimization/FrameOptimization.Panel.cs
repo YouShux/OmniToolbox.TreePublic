@@ -46,7 +46,7 @@ public sealed partial class FrameOptimization
 
         DrawStatusSummary();
         DrawSectionDivider();
-        changed |= DrawPresetAndActionBar(spacing, helpSpacing, helpSize, ref rebuild);
+        changed |= DrawPresetBar(spacing, helpSpacing, helpSize, ref rebuild);
 
         if (config.Preset == OptimizationPreset.Custom)
         {
@@ -154,6 +154,9 @@ public sealed partial class FrameOptimization
 
         var profile = config.ResolveProfile();
         var shownFPS = renderedFPS * pacingController.FrameMultiplier;
+        var frameTimeText = pacingController.FrameTimeP50MS > 0f
+            ? string.Format(Text("StatusFrameTime"), pacingController.FrameTimeP50MS, pacingController.FrameTimeP99MS)
+            : string.Empty;
         var capShown = pacingController.GetCurrentCap().Shown;
         var capText = capShown > 0f
             ? string.Format(Text(profile.FrameCapAuto ? "StatusCapAuto" : "StatusCapManual"), capShown)
@@ -172,10 +175,11 @@ public sealed partial class FrameOptimization
                 shownFPS,
                 GetReflexLabel(profile.Reflex),
                 capText,
-                refreshText));
+                refreshText,
+                frameTimeText));
     }
 
-    private bool DrawPresetAndActionBar
+    private bool DrawPresetBar
     (
         float    spacing,
         float    helpSpacing,
@@ -193,24 +197,6 @@ public sealed partial class FrameOptimization
         changed |= DrawPresetRadio(OptimizationPreset.Balanced, "Preset.Balanced", spacing, helpSpacing, helpSize, ref rebuild);
         changed |= DrawPresetRadio(OptimizationPreset.Performance, "Preset.Performance", spacing, helpSpacing, helpSize, ref rebuild);
         changed |= DrawPresetRadio(OptimizationPreset.Custom, "Preset.Custom", spacing, helpSpacing, helpSize, ref rebuild);
-
-        var canControl = IsEnabled && dlssController is not null && conflictingPlugin is null;
-
-        DrawInlineActionButton(
-            "ActionReapply",
-            canControl,
-            spacing,
-            helpSpacing,
-            helpSize,
-            () => dlssController?.OnSettingsChanged(rebuild: true));
-
-        DrawInlineActionButton(
-            "ActionRestoreGameSettings",
-            gameSettings.HasSavedBackups,
-            spacing,
-            helpSpacing,
-            helpSize,
-            RestoreGameSettings);
 
         return changed;
     }
@@ -235,6 +221,11 @@ public sealed partial class FrameOptimization
         {
             if (OmniControls.RadioButton($"{label}##frameOptPreset_{preset}", config.Preset == preset))
             {
+                if (preset == OptimizationPreset.Custom && config.Preset != OptimizationPreset.Custom)
+                {
+                    config.CopyFromProfile(config.ResolveProfile());
+                }
+
                 config.Preset = preset;
                 changed       = true;
                 rebuild       = true;
@@ -245,35 +236,6 @@ public sealed partial class FrameOptimization
         }
 
         return changed;
-    }
-
-    private void DrawInlineActionButton
-    (
-        string  key,
-        bool    enabled,
-        float   spacing,
-        float   helpSpacing,
-        Vector2 helpSize,
-        Action  onClick
-    )
-    {
-        var label = Text(key);
-        OmniControls.SameLineOrWrap(
-            OmniControls.MeasureGroup([OmniControls.CompactButtonSize(label), helpSize], helpSpacing).X,
-            spacing);
-        using (ImRaii.Group())
-        {
-            using (ImRaii.Disabled(!enabled))
-            {
-                if (OmniControls.SmallButton(label, false))
-                {
-                    onClick();
-                }
-            }
-
-            ImGui.SameLine(0f, helpSpacing);
-            OmniControls.HelpIcon(Text($"{key}.Help"), referenceText: label);
-        }
     }
 
     private bool DrawCustomSettings

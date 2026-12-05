@@ -7,7 +7,6 @@ using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
 using Microsoft.Win32.SafeHandles;
 using OmenTools;
-using OmenTools.Extensions;
 using OmenTools.OmenService;
 using TreeTools.Lifecycle;
 
@@ -61,6 +60,7 @@ public sealed partial class FrameOptimization
         private const double SMOOTH_MOTION_PRESENT_DELAY_MS      = 1.95;
         private const double PLAIN_PRESENT_DELAY_MS              = -0.5;
         private const string SMOOTH_MOTION_DLL                   = "NvPresent64.dll";
+        private const int    MAX_PRESENT_SAMPLES                 = 512;
 
         private static readonly Guid   IIDD3D11Device = new("db6f6ddb-ac77-4e88-8253-819df9bbf140");
         private static readonly string EXEName        = Path.GetFileName(Process.GetCurrentProcess().MainModule?.FileName) ?? "ffxiv_dx11.exe";
@@ -104,6 +104,10 @@ public sealed partial class FrameOptimization
         private double                            phaseSin;
         private double                            phaseCos;
         private int                               phaseCount;
+        private readonly float[]                  presentIntervals = new float[MAX_PRESENT_SAMPLES];
+        private readonly float[]                  sortScratch      = new float[MAX_PRESENT_SAMPLES];
+        private int                               presentSampleCount;
+        private long                              lastPresentQPC;
 
         private uint   windowHz;
         private uint   limitMode;
@@ -120,6 +124,10 @@ public sealed partial class FrameOptimization
         public bool RefreshLockActive { get; private set; }
 
         public bool? VRRForGame => vrrForGame;
+
+        public float FrameTimeP50MS { get; private set; }
+
+        public float FrameTimeP99MS { get; private set; }
 
         public double RefreshHz
         {
@@ -159,18 +167,26 @@ public sealed partial class FrameOptimization
             this.nativeLayout    = nativeLayout;
             this.activation      = activation;
 
+            if (nativeLayout.SwapChainPresentAddress == nint.Zero)
+            {
+                DalamudServices.PluginLog.Warning("[FrameOptimization] Hook SwapChain::Present skipped: target address is zero.");
+                return;
+            }
+
             try
             {
-                presentHook = DalamudServices.Hook.HookFromMemberFunction(
-                    typeof(SwapChain.MemberFunctionPointers),
-                    "Present",
+                presentHook = DalamudServices.Hook.HookFromAddress(
+                    nativeLayout.SwapChainPresentAddress,
                     (SwapChain.Delegates.Present)PresentDetour);
                 presentHook.Enable();
             }
-            catch
+            catch (Exception exception)
             {
                 presentHook?.Dispose();
                 presentHook = null;
+                DalamudServices.PluginLog.Warning(
+                    exception,
+                    $"[FrameOptimization] Failed to enable hook SwapChain::Present at 0x{nativeLayout.SwapChainPresentAddress:X}.");
             }
         }
 
@@ -265,10 +281,15 @@ public sealed partial class FrameOptimization
                     d3d11Device = nint.Zero;
                 }
 
-                reflex = NvReflexSession.TryCreate(d3d11Device, out _);
-                if (reflex is null && d3d11Device != nint.Zero)
+                reflex = NvReflexSession.TryCreate(d3d11Device, out var reflexError);
+                if (reflex is null)
                 {
-                    Marshal.Release(d3d11Device);
+                    if (d3d11Device != nint.Zero)
+                    {
+                        Marshal.Release(d3d11Device);
+                    }
+
+                    DalamudServices.PluginLog.Debug($"[FrameOptimization] NVIDIA Reflex unavailable: {reflexError}");
                 }
             }
 
@@ -302,10 +323,15 @@ public sealed partial class FrameOptimization
             var desired = (lowLatency, boost, intervalUS);
             if (!reflexApplied.HasValue || reflexApplied.Value != desired)
             {
-                reflex.SetSleepMode(desired.lowLatency, desired.boost, desired.intervalUS);
+                var status = reflex.SetSleepMode(desired.lowLatency, desired.boost, desired.intervalUS);
                 reflexApplied      = desired;
                 reflexAppliedAtUTC = nowUTC;
                 reflexLive         = shouldRun;
+                if (status != 0)
+                {
+                    DalamudServices.PluginLog.Debug(
+                        $"[FrameOptimization] Reflex SetSleepMode failed with status {status} (lowLatency={desired.lowLatency}, boost={desired.boost}, intervalUS={desired.intervalUS}).");
+                }
             }
 
             refreshLockRefreshes = lockRefreshes;
@@ -315,7 +341,7 @@ public sealed partial class FrameOptimization
         private void PollReflexSleepStatus(DateTime nowUTC)
         {
             var session = reflex;
-            if (session is null || !reflexLive)
+            if (session is null || !reflexLive || !GameState.IsForeground)
             {
                 return;
             }
@@ -327,6 +353,12 @@ public sealed partial class FrameOptimization
             }
 
             driverFGMultiplier = status.FGMultiplier;
+            if (!smoothMotionLoaded && status.FGMultiplier <= 1)
+            {
+                driverIntervalScale = 1;
+                return;
+            }
+
             if (reflexApplied is { IntervalUS: > 0U } applied &&
                 status.SleepIntervalUS != 0U &&
                 (nowUTC - reflexAppliedAtUTC).TotalSeconds >= 1.5)
@@ -432,20 +464,29 @@ public sealed partial class FrameOptimization
         private bool? DecideVRR()
         {
             var profile = driverProfile;
-            if (profile is { Status: 0 })
+            if (profile is not null)
             {
-                if (profile.AppOverride.Found && profile.AppOverride.Value != 0U)
+                if (profile.Status == 0)
+                {
+                    if (profile.AppOverride.Found && profile.AppOverride.Value != 0U)
+                    {
+                        return false;
+                    }
+
+                    if (profile.AppMode.InProfile && profile.AppMode.Value == 0U ||
+                        profile.AppRequested.InProfile && profile.AppRequested.Value == 0U)
+                    {
+                        return false;
+                    }
+                }
+
+                if (profile.GlobalRequested.Found && profile.GlobalRequested.Value == 0U &&
+                    (!profile.AppRequested.Found || profile.AppRequested.Value == 0U))
                 {
                     return false;
                 }
 
-                if (profile.AppMode.InProfile && profile.AppMode.Value == 0U ||
-                    profile.AppRequested.InProfile && profile.AppRequested.Value == 0U)
-                {
-                    return false;
-                }
-
-                var mode = profile.AppMode.Found
+                var mode = profile.Status == 0 && profile.AppMode.Found
                     ? profile.AppMode.Value
                     : profile.GlobalMode.Found ? profile.GlobalMode.Value : uint.MaxValue;
                 if (mode == 0U || mode == 1U && !fullscreen)
@@ -605,21 +646,61 @@ public sealed partial class FrameOptimization
             }
         }
 
-        private void RecordPresentPhase(long qpc)
+        public void RefreshPresentMetrics()
         {
-            var anchor = vblankAnchor;
-            if (anchor is null || fullscreen)
+            int count;
+            lock (phaseGate)
             {
+                count = presentSampleCount;
+                if (count > 0)
+                {
+                    presentIntervals.AsSpan(0, count).CopyTo(sortScratch);
+                }
+
+                presentSampleCount = 0;
+            }
+
+            if (count < 4)
+            {
+                FrameTimeP50MS = 0f;
+                FrameTimeP99MS = 0f;
                 return;
             }
 
-            var phase = Wrap(qpc - anchor.QPC, anchor.PeriodTicks);
-            var angle = phase / anchor.PeriodTicks * 2.0 * Math.PI;
+            var span = sortScratch.AsSpan(0, count);
+            span.Sort();
+            FrameTimeP50MS = span[Math.Clamp(count / 2, 0, count - 1)];
+            FrameTimeP99MS = span[Math.Clamp((int)(count * 0.99), 0, count - 1)];
+        }
+
+        private void RecordPresentSampleAndPhase(long beforeQPC, long afterQPC)
+        {
+            var anchor = vblankAnchor;
+            var freq = (double)Stopwatch.Frequency;
+            var hasPhase = anchor is not null && !fullscreen;
+            var angle = hasPhase
+                ? Wrap(afterQPC - anchor!.QPC, anchor.PeriodTicks) / anchor.PeriodTicks * 2.0 * Math.PI
+                : 0.0;
+
             lock (phaseGate)
             {
-                phaseSin += Math.Sin(angle);
-                phaseCos += Math.Cos(angle);
-                phaseCount++;
+                if (lastPresentQPC != 0L && beforeQPC > lastPresentQPC)
+                {
+                    var dtMS = (float)((beforeQPC - lastPresentQPC) * 1000.0 / freq);
+                    if (dtMS is > 0.2f and < 1000f && presentSampleCount < MAX_PRESENT_SAMPLES)
+                    {
+                        presentIntervals[presentSampleCount++] = dtMS;
+                    }
+                }
+
+                lastPresentQPC = beforeQPC;
+
+                if (hasPhase)
+                {
+                    phaseSin += Math.Sin(angle);
+                    phaseCos += Math.Cos(angle);
+                    phaseCount++;
+                }
             }
         }
 
@@ -652,6 +733,7 @@ public sealed partial class FrameOptimization
 
         private void PresentDetour(SwapChain* swapChain)
         {
+            var beforeQPC = Stopwatch.GetTimestamp();
             var session = reflexLive ? reflex : null;
             var frameID = 0UL;
             if (session is not null)
@@ -688,7 +770,7 @@ public sealed partial class FrameOptimization
             }
 
             presentThreadID = Environment.CurrentManagedThreadId;
-            RecordPresentPhase(afterQPC);
+            RecordPresentSampleAndPhase(beforeQPC, afterQPC);
         }
 
         public void Dispose()

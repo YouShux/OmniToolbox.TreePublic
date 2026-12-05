@@ -1,11 +1,7 @@
-using Dalamud.Utility;
-using OmenTools.ImGuiOm;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.Config;
-using OmniToolbox.Tooltips;
-using OmniToolbox.UI.Theme;
 
 namespace OmniToolbox.TreePublic;
 
@@ -13,6 +9,7 @@ namespace OmniToolbox.TreePublic;
 public sealed partial class DesynthesisEnhancement
 (
     DesynthesisEnhancementConfig config,
+    ProtectedItemExclusionConfig sharedExclusions,
     HookRegistry                 hookRegistry,
     Action<bool, bool>           setDesynthesisEnabled
 ) : OmniModuleBase
@@ -29,12 +26,15 @@ public sealed partial class DesynthesisEnhancement
         {
             ["Title"] = "DesynthesisEnhancementTitle",
             ["Description"] = "DesynthesisEnhancementDescription",
-            ["Feature.DesynthesisEnhancement.Add"] = "Feature.DesynthesisEnhancement.Add",
+            ["Feature.AutoGCSeal.Add"] = "Feature.AutoGCSeal.Add",
+            ["Feature.AutoGCSeal.CustomExcludeId"] = "Feature.AutoGCSeal.CustomExcludeId",
+            ["Feature.AutoGCSeal.ExcludeProtected"] = "Feature.AutoGCSeal.ExcludeProtected",
+            ["Feature.AutoGCSeal.ExcludeProtected.Help"] = "Feature.AutoGCSeal.ExcludeProtected.Help",
+            ["Feature.AutoGCSeal.ExcludedItems"] = "Feature.AutoGCSeal.ExcludedItems",
+            ["Feature.AutoGCSeal.SearchExcludedItems"] = "Feature.AutoGCSeal.SearchExcludedItems",
             ["Feature.DesynthesisEnhancement.Column.Skill"] = "Feature.DesynthesisEnhancement.Column.Skill",
             ["Feature.DesynthesisEnhancement.ConfirmWhenManual"] = "Feature.DesynthesisEnhancement.ConfirmWhenManual",
             ["Feature.DesynthesisEnhancement.GuaranteeNQ"] = "Feature.DesynthesisEnhancement.GuaranteeNQ",
-            ["Feature.DesynthesisEnhancement.LockCustomItems"] = "Feature.DesynthesisEnhancement.LockCustomItems",
-            ["Feature.DesynthesisEnhancement.LockCustomItems.Help"] = "Feature.DesynthesisEnhancement.LockCustomItems.Help",
             ["Feature.DesynthesisEnhancement.LockGearsetItems"] = "Feature.DesynthesisEnhancement.LockGearsetItems",
             ["Feature.DesynthesisEnhancement.NoCandidates"] = "Feature.DesynthesisEnhancement.NoCandidates",
             ["Feature.DesynthesisEnhancement.SkipHQ"] = "Feature.DesynthesisEnhancement.SkipHQ",
@@ -50,12 +50,12 @@ public sealed partial class DesynthesisEnhancement
 
     public override string ModuleName => nameof(DesynthesisEnhancement);
 
-    private readonly DesynthesisEnhancementPanel panel    = new();
+    private readonly DesynthesisEnhancementPanel panel = new();
     private DesynthesisEnhancementNativeUI?      nativeUI;
 
     protected override void OnStart(FeatureLifetime activation)
     {
-        nativeUI = new(activation, config, hookRegistry, () => SaveHostConfig?.Invoke());
+        nativeUI = new(activation, config, sharedExclusions, hookRegistry, () => SaveHostConfig?.Invoke());
         activation.Add(nativeUI);
         setDesynthesisEnabled(true, config.ShowTooltipText);
     }
@@ -78,7 +78,7 @@ public sealed partial class DesynthesisEnhancement
 
     public override bool DrawSettings()
     {
-        if (!panel.Draw(config))
+        if (!panel.Draw(config, sharedExclusions))
         {
             return false;
         }

@@ -18,9 +18,7 @@ public sealed partial class AutoMemoryCleanup
         ProcessWorkingSet    = 1 << 1,
         SystemWorkingSets    = 1 << 2,
         SystemFileCache      = 1 << 3,
-        StandbyPriority0List = 1 << 4,
-        RegistryCache        = 1 << 7,
-        CombineMemoryLists   = 1 << 8
+        StandbyPriority0List = 1 << 4
     }
 
     internal const CleanupRegion PROCESS_DEFAULT_REGIONS =
@@ -28,16 +26,12 @@ public sealed partial class AutoMemoryCleanup
 
     internal const CleanupRegion SYSTEM_SAFE_REGIONS =
         CleanupRegion.SystemFileCache |
-        CleanupRegion.StandbyPriority0List |
-        CleanupRegion.RegistryCache |
-        CleanupRegion.CombineMemoryLists;
+        CleanupRegion.StandbyPriority0List;
 
     internal const CleanupRegion SYSTEM_ALL_REGIONS =
         CleanupRegion.SystemWorkingSets |
         CleanupRegion.SystemFileCache |
-        CleanupRegion.StandbyPriority0List |
-        CleanupRegion.RegistryCache |
-        CleanupRegion.CombineMemoryLists;
+        CleanupRegion.StandbyPriority0List;
 
     internal const CleanupRegion VALID_REGIONS =
         PROCESS_DEFAULT_REGIONS | SYSTEM_ALL_REGIONS;
@@ -51,8 +45,6 @@ public sealed partial class AutoMemoryCleanup
         bool          CleanOnInterval,
         int           IntervalMinutes,
         bool          CleanOnTerritoryChange,
-        bool          CleanOnBackground,
-        int           CooldownSeconds,
         bool          SkipInCombat,
         bool          SkipInDuty,
         bool          SkipInCutscene,
@@ -61,7 +53,7 @@ public sealed partial class AutoMemoryCleanup
 
     public sealed class Settings
     {
-        public CleanupPreset Preset                   = CleanupPreset.SafeLight;
+        public CleanupPreset Preset                   = CleanupPreset.Balanced;
         public bool          NotifyOnCleanup;
         public bool          CleanOnThreshold         = true;
         public int           MemoryThresholdPercent   = 85;
@@ -70,8 +62,6 @@ public sealed partial class AutoMemoryCleanup
         public bool          CleanOnInterval          = true;
         public int           IntervalMinutes          = 30;
         public bool          CleanOnTerritoryChange   = true;
-        public bool          CleanOnBackground        = true;
-        public int           CooldownSeconds          = 60;
         public bool          SkipInCombat             = true;
         public bool          SkipInDuty;
         public bool          SkipInCutscene           = true;
@@ -84,11 +74,9 @@ public sealed partial class AutoMemoryCleanup
                 MemoryThresholdPercent: 85,
                 CleanOnProcessLimit: false,
                 ProcessWorkingSetLimitMB: 4096,
-                CleanOnInterval: false,
+                CleanOnInterval: true,
                 IntervalMinutes: 30,
                 CleanOnTerritoryChange: true,
-                CleanOnBackground: true,
-                CooldownSeconds: 300,
                 SkipInCombat: true,
                 SkipInDuty: false,
                 SkipInCutscene: true,
@@ -101,8 +89,6 @@ public sealed partial class AutoMemoryCleanup
                 CleanOnInterval: true,
                 IntervalMinutes: 30,
                 CleanOnTerritoryChange: true,
-                CleanOnBackground: false,
-                CooldownSeconds: 60,
                 SkipInCombat: true,
                 SkipInDuty: false,
                 SkipInCutscene: true,
@@ -115,8 +101,6 @@ public sealed partial class AutoMemoryCleanup
                 CleanOnInterval: true,
                 IntervalMinutes: 30,
                 CleanOnTerritoryChange: true,
-                CleanOnBackground: false,
-                CooldownSeconds: 60,
                 SkipInCombat: true,
                 SkipInDuty: false,
                 SkipInCutscene: true,
@@ -129,17 +113,30 @@ public sealed partial class AutoMemoryCleanup
                 CleanOnInterval: CleanOnInterval,
                 IntervalMinutes: Math.Clamp(IntervalMinutes, 1, 1440),
                 CleanOnTerritoryChange: CleanOnTerritoryChange,
-                CleanOnBackground: CleanOnBackground,
-                CooldownSeconds: Math.Clamp(CooldownSeconds, 30, 600),
                 SkipInCombat: SkipInCombat,
                 SkipInDuty: SkipInDuty,
                 SkipInCutscene: SkipInCutscene,
                 Regions: CustomRegions & VALID_REGIONS)
         };
 
+        internal void CopyFromPolicy(EffectivePolicy policy)
+        {
+            CleanOnThreshold         = policy.CleanOnThreshold;
+            MemoryThresholdPercent   = policy.MemoryThresholdPercent;
+            CleanOnProcessLimit      = policy.CleanOnProcessLimit;
+            ProcessWorkingSetLimitMB = policy.ProcessWorkingSetLimitMB;
+            CleanOnInterval          = policy.CleanOnInterval;
+            IntervalMinutes          = policy.IntervalMinutes;
+            CleanOnTerritoryChange   = policy.CleanOnTerritoryChange;
+            SkipInCombat             = policy.SkipInCombat;
+            SkipInDuty               = policy.SkipInDuty;
+            SkipInCutscene           = policy.SkipInCutscene;
+            CustomRegions            = policy.Regions;
+        }
+
         internal void ResetToDefaults()
         {
-            Preset                   = CleanupPreset.SafeLight;
+            Preset                   = CleanupPreset.Balanced;
             NotifyOnCleanup          = false;
             CleanOnThreshold         = true;
             MemoryThresholdPercent   = 85;
@@ -148,8 +145,6 @@ public sealed partial class AutoMemoryCleanup
             CleanOnInterval          = true;
             IntervalMinutes          = 30;
             CleanOnTerritoryChange   = true;
-            CleanOnBackground        = true;
-            CooldownSeconds          = 60;
             SkipInCombat             = true;
             SkipInDuty               = false;
             SkipInCutscene           = true;

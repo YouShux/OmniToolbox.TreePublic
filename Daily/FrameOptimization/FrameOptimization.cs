@@ -1,12 +1,9 @@
 using System.Threading.Tasks;
-using Dalamud.Interface.ImGuiNotification;
 using Dalamud.Plugin.Services;
 using OmenTools;
-using OmenTools.OmenService;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
-using OmniToolbox.Notifications;
 using TreeTools.Lifecycle;
 
 namespace OmniToolbox.TreePublic;
@@ -35,6 +32,7 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
             ["Feature.FrameOptimization.StatusDLSSStable"] = "Feature.FrameOptimization.StatusDLSSStable",
             ["Feature.FrameOptimization.StatusDLSSVarying"] = "Feature.FrameOptimization.StatusDLSSVarying",
             ["Feature.FrameOptimization.StatusPacing"] = "Feature.FrameOptimization.StatusPacing",
+            ["Feature.FrameOptimization.StatusFrameTime"] = "Feature.FrameOptimization.StatusFrameTime",
             ["Feature.FrameOptimization.StatusCapAuto"] = "Feature.FrameOptimization.StatusCapAuto",
             ["Feature.FrameOptimization.StatusCapManual"] = "Feature.FrameOptimization.StatusCapManual",
             ["Feature.FrameOptimization.StatusCapOff"] = "Feature.FrameOptimization.StatusCapOff",
@@ -52,11 +50,6 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
             ["Feature.FrameOptimization.Preset.Performance.Help"] = "Feature.FrameOptimization.Preset.Performance.Help",
             ["Feature.FrameOptimization.Preset.Custom"] = "Feature.FrameOptimization.Preset.Custom",
             ["Feature.FrameOptimization.Preset.Custom.Help"] = "Feature.FrameOptimization.Preset.Custom.Help",
-            ["Feature.FrameOptimization.ActionReapply"] = "Feature.FrameOptimization.ActionReapply",
-            ["Feature.FrameOptimization.ActionReapply.Help"] = "Feature.FrameOptimization.ActionReapply.Help",
-            ["Feature.FrameOptimization.ActionRestoreGameSettings"] = "Feature.FrameOptimization.ActionRestoreGameSettings",
-            ["Feature.FrameOptimization.ActionRestoreGameSettings.Help"] = "Feature.FrameOptimization.ActionRestoreGameSettings.Help",
-            ["Feature.FrameOptimization.NotifyRestored"] = "Feature.FrameOptimization.NotifyRestored",
             ["Feature.FrameOptimization.SectionDLSS"] = "Feature.FrameOptimization.SectionDLSS",
             ["Feature.FrameOptimization.DLSSMode"] = "Feature.FrameOptimization.DLSSMode",
             ["Feature.FrameOptimization.DLSSMode.Help"] = "Feature.FrameOptimization.DLSSMode.Help",
@@ -135,26 +128,20 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
     protected override void OnStart(FeatureLifetime activation)
     {
         EnsureHardwareDetection();
-        conflictingPlugin = FindConflictingPlugin();
-        if (conflictingPlugin is not null)
-        {
-            return;
-        }
-
         frameCounter       = 0;
         renderedFPS        = 0;
         nextFPSRolloverUTC = DateTime.UtcNow.AddSeconds(1d);
 
         try
         {
-            nativeLayout ??= NativeLayoutResolver.ResolveForCurrentProcess();
-            dlssController   = new(config.ResolveProfile, nativeLayout, activation);
-            pacingController = new(config.ResolveProfile, nativeLayout, activation);
+            // 直接挂载 Dalamud IFramework.Update，避免经过 FrameworkManager 无序字典导致帧起点 Reflex Sleep 抖动。
+            activation.OnStopping(() => DalamudServices.Framework.Update -= OnUpdate);
+            DalamudServices.Framework.Update += OnUpdate;
 
-            activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnUpdate));
-            if (!FrameworkManager.Instance().Reg(OnUpdate))
+            conflictingPlugin = FindConflictingPlugin();
+            if (conflictingPlugin is null)
             {
-                throw new InvalidOperationException("Frame optimization update registration failed.");
+                InitializeControllers(activation);
             }
         }
         catch (Exception exception)
@@ -195,6 +182,32 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
         }
 
         CollectHardwareDetection();
+        var nowUTC = DateTime.UtcNow;
+
+        if (nowUTC >= nextFPSRolloverUTC)
+        {
+            nextFPSRolloverUTC = nowUTC.AddSeconds(1d);
+            renderedFPS        = frameCounter;
+            frameCounter       = 0;
+            pacingController?.RefreshPresentMetrics();
+
+            var detectedConflict = FindConflictingPlugin();
+            if (detectedConflict != conflictingPlugin)
+            {
+                conflictingPlugin = detectedConflict;
+                if (detectedConflict is not null)
+                {
+                    DisposeControllers();
+                    DalamudServices.PluginLog.Debug(
+                        $"[FrameOptimization] Paused hooks because conflicting plugin '{detectedConflict}' is loaded.");
+                }
+                else if (!Activation.IsStopping)
+                {
+                    InitializeControllers(Activation);
+                }
+            }
+        }
+
         var pacing = pacingController;
         var dlss = dlssController;
         if (pacing is null || dlss is null)
@@ -204,39 +217,27 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
 
         pacing.FrameStart();
 
-        var nowUTC = DateTime.UtcNow;
         pacing.Update(nowUTC);
         dlss.Update(nowUTC);
-        if (hardwareInfo is { } hw)
+        if (hardwareInfo is { } hw && gameSettings.Tick(nowUTC, config.ResolveProfile(), hw, pacing))
         {
-            gameSettings.Tick(nowUTC, config.ResolveProfile(), hw, pacing);
+            dlss.OnSettingsChanged(rebuild: true);
         }
 
         frameCounter++;
-        if (nowUTC >= nextFPSRolloverUTC)
-        {
-            nextFPSRolloverUTC = nowUTC.AddSeconds(1d);
-            renderedFPS        = frameCounter;
-            frameCounter       = 0;
-        }
+    }
+
+    private void InitializeControllers(FeatureLifetime activation)
+    {
+        nativeLayout ??= NativeLayoutResolver.ResolveForCurrentProcess();
+        dlssController   = new(config.ResolveProfile, nativeLayout, activation);
+        pacingController = new(config.ResolveProfile, nativeLayout, activation);
     }
 
     private void NotifySettingsChanged(bool rebuild)
     {
         dlssController?.OnSettingsChanged(rebuild);
         gameSettings.ForceNextTick();
-    }
-
-    private void RestoreGameSettings()
-    {
-        config.Preset           = OptimizationPreset.Custom;
-        config.AutoGameSettings = false;
-        var restored = gameSettings.RestoreAll();
-        saveConfig();
-        if (restored)
-        {
-            OmniNotifier.Popup(Title, Text("NotifyRestored"), NotificationType.Info);
-        }
     }
 
     private void DisposeControllers()

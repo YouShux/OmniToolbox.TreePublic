@@ -15,6 +15,7 @@ using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.UI.Theme;
+using TreeToolKit;
 using ContentFinderCondition = Lumina.Excel.Sheets.ContentFinderCondition;
 
 namespace OmniToolbox.TreePublic;
@@ -221,10 +222,15 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
             partyList->Y + partyList->PartyListAtkResNode->Y +
             memberNode->AtkResNode.Y * partyList->Scale +
             iconNode->Y * partyList->Scale + iconNode->Height * partyList->Scale / 2f);
+        var drawPosition = iconPosition + (new Vector2(-7f, -5f) + config.PartyIconOffset) * partyList->Scale;
+        if (GameWindowClip.IsCoveredByWindow(&partyList->AtkUnitBase, drawPosition, drawPosition + iconSize))
+        {
+            return;
+        }
         DrawReadyCheckIcon(
             drawList,
             status,
-            iconPosition + (new Vector2(-7f, -5f) + config.PartyIconOffset) * partyList->Scale,
+            drawPosition,
             iconSize,
             readyCheckTextureHandle,
             notPresentTextureHandle);
@@ -263,10 +269,15 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
             iconNode->X * allianceList->Scale + iconNode->Width * allianceList->Scale / 2f,
             allianceList->Y + memberNode->AtkResNode.Y * allianceList->Scale +
             iconNode->Y * allianceList->Scale + iconNode->Height * allianceList->Scale / 2f);
+        var drawPosition = iconPosition + config.AllianceIconOffset * allianceList->Scale;
+        if (GameWindowClip.IsCoveredByWindow(&allianceList->AtkUnitBase, drawPosition, drawPosition + iconSize))
+        {
+            return;
+        }
         DrawReadyCheckIcon(
             drawList,
             status,
-            iconPosition + config.AllianceIconOffset * allianceList->Scale,
+            drawPosition,
             iconSize,
             readyCheckTextureHandle,
             notPresentTextureHandle);
@@ -318,10 +329,15 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
             allianceList->Y + allianceNode->AtkResNode.Y * allianceList->Scale +
             memberNode->AtkResNode.Y * allianceList->Scale +
             iconNode->Y * allianceList->Scale + iconNode->Height * allianceList->Scale / 2f);
+        var drawPosition = iconPosition + config.CrossWorldAllianceIconOffset * allianceList->Scale;
+        if (GameWindowClip.IsCoveredByWindow(&allianceList->AtkUnitBase, drawPosition, drawPosition + iconSize))
+        {
+            return;
+        }
         DrawReadyCheckIcon(
             drawList,
             status,
-            iconPosition + config.CrossWorldAllianceIconOffset * allianceList->Scale,
+            drawPosition,
             iconSize,
             readyCheckTextureHandle,
             notPresentTextureHandle);

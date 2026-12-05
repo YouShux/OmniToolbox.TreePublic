@@ -56,10 +56,6 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
             ["Feature.AutoMemoryCleanup.IntervalUnit"] = "Feature.AutoMemoryCleanup.IntervalUnit",
             ["Feature.AutoMemoryCleanup.CleanOnTerritoryChange"] = "Feature.AutoMemoryCleanup.CleanOnTerritoryChange",
             ["Feature.AutoMemoryCleanup.CleanOnTerritoryChange.Help"] = "Feature.AutoMemoryCleanup.CleanOnTerritoryChange.Help",
-            ["Feature.AutoMemoryCleanup.CleanOnBackground"] = "Feature.AutoMemoryCleanup.CleanOnBackground",
-            ["Feature.AutoMemoryCleanup.CleanOnBackground.Help"] = "Feature.AutoMemoryCleanup.CleanOnBackground.Help",
-            ["Feature.AutoMemoryCleanup.Cooldown"] = "Feature.AutoMemoryCleanup.Cooldown",
-            ["Feature.AutoMemoryCleanup.Cooldown.Help"] = "Feature.AutoMemoryCleanup.Cooldown.Help",
             ["Feature.AutoMemoryCleanup.GuardSection"] = "Feature.AutoMemoryCleanup.GuardSection",
             ["Feature.AutoMemoryCleanup.SkipInCombat"] = "Feature.AutoMemoryCleanup.SkipInCombat",
             ["Feature.AutoMemoryCleanup.SkipInCombat.Help"] = "Feature.AutoMemoryCleanup.SkipInCombat.Help",
@@ -79,10 +75,6 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
             ["Feature.AutoMemoryCleanup.Region.SystemFileCache.Help"] = "Feature.AutoMemoryCleanup.Region.SystemFileCache.Help",
             ["Feature.AutoMemoryCleanup.Region.StandbyPriority0List"] = "Feature.AutoMemoryCleanup.Region.StandbyPriority0List",
             ["Feature.AutoMemoryCleanup.Region.StandbyPriority0List.Help"] = "Feature.AutoMemoryCleanup.Region.StandbyPriority0List.Help",
-            ["Feature.AutoMemoryCleanup.Region.RegistryCache"] = "Feature.AutoMemoryCleanup.Region.RegistryCache",
-            ["Feature.AutoMemoryCleanup.Region.RegistryCache.Help"] = "Feature.AutoMemoryCleanup.Region.RegistryCache.Help",
-            ["Feature.AutoMemoryCleanup.Region.CombineMemoryLists"] = "Feature.AutoMemoryCleanup.Region.CombineMemoryLists",
-            ["Feature.AutoMemoryCleanup.Region.CombineMemoryLists.Help"] = "Feature.AutoMemoryCleanup.Region.CombineMemoryLists.Help",
             ["Feature.AutoMemoryCleanup.NotifyResult"] = "Feature.AutoMemoryCleanup.NotifyResult",
             ["Feature.AutoMemoryCleanup.NotifyResultGC"] = "Feature.AutoMemoryCleanup.NotifyResultGC",
             ["Feature.AutoMemoryCleanup.NotifyResultWithSystem"] = "Feature.AutoMemoryCleanup.NotifyResultWithSystem"
@@ -90,6 +82,7 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
 
     private const int TERRITORY_SETTLE_SECONDS   = 2;
     private const int SNAPSHOT_INTERVAL_SECONDS  = 2;
+    private const int AUTO_COOLDOWN_SECONDS      = 60;
 
     private readonly Settings            config;
     private readonly bool                isElevated;
@@ -100,7 +93,6 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
     private DateTime                     startedUTC;
     private DateTime                     territoryChangedUTC;
     private bool                         pendingTerritoryCleanup;
-    private bool                         wasForeground = true;
     private CleanupExecutionResult?      lastResult;
     private string?                      lastError;
 
@@ -115,7 +107,6 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
     protected override void OnStart(FeatureLifetime activation)
     {
         startedUTC              = DateTime.UtcNow;
-        wasForeground           = GameState.IsForeground;
         pendingTerritoryCleanup = false;
         RefreshSnapshot(force: true);
 
@@ -172,10 +163,6 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
         var nowUTC = DateTime.UtcNow;
         RefreshSnapshot(force: false, nowUTC);
 
-        var isForeground = GameState.IsForeground;
-        var enteredBackground = wasForeground && !isForeground;
-        wasForeground = isForeground;
-
         if (IsBusy)
         {
             return;
@@ -210,8 +197,7 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
             nowUTC,
             lastCleanupUTC,
             referenceUTC,
-            territoryReady,
-            enteredBackground);
+            territoryReady);
 
         if (trigger is null)
         {
@@ -228,8 +214,7 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
         DateTime        nowUTC,
         DateTime        lastCleanupUTC,
         DateTime        intervalReferenceUTC,
-        bool            territoryReady,
-        bool            enteredBackground
+        bool            territoryReady
     )
     {
         if (policy.Regions == CleanupRegion.None)
@@ -237,7 +222,7 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
             return null;
         }
 
-        if (lastCleanupUTC != default && (nowUTC - lastCleanupUTC).TotalSeconds < policy.CooldownSeconds)
+        if (lastCleanupUTC != default && (nowUTC - lastCleanupUTC).TotalSeconds < AUTO_COOLDOWN_SECONDS)
         {
             return null;
         }
@@ -245,11 +230,6 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
         if (policy.CleanOnTerritoryChange && territoryReady)
         {
             return CleanupTrigger.TerritoryChange;
-        }
-
-        if (policy.CleanOnBackground && enteredBackground)
-        {
-            return CleanupTrigger.Background;
         }
 
         if (policy.CleanOnThreshold &&

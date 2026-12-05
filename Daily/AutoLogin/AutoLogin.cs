@@ -38,7 +38,7 @@ public sealed unsafe partial class AutoLogin
         [
             new ModuleCommand(
                 "Feature.AutoLogin.CommandDescription",
-                OmniCommandCatalog.Format("relogin", "角色名@世界名"))
+                OmniCommandCatalog.Format("relogin", "角色名@服务器"))
         ]
     };
 

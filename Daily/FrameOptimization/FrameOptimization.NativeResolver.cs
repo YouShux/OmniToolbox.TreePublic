@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
 using FFXIVClientStructs.FFXIV.Client.Graphics.PostEffect;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Render;
@@ -14,24 +13,23 @@ public sealed partial class FrameOptimization
 {
     internal sealed record ResolvedNativeLayout
     (
-        nint   ModuleBase,
-        uint   PEStamp,
-        uint   SizeOfImage,
-        nint   RangeCallbackAddress,
-        nint   CreateFeatureAddress,
-        nint   EvaluateAddress,
-        int?   DLSSPresetOffset,
-        int?   DLSSUseRezoScaleOffset,
-        int?   RTMAppliedHeightOffset,
-        int?   DeviceFullscreenOffset,
-        int?   EvalOutputTextureOffset,
-        int?   EvalDLSSOffset,
-        int?   EvalRenderDimensionsOffset,
-        int?   EvalResetHistoryOffset,
-        string Diagnostics
+        nint UpdateSettingsAddress,
+        nint SwapChainPresentAddress,
+        nint RangeCallbackAddress,
+        nint CreateFeatureAddress,
+        nint EvaluateAddress,
+        int? DLSSPresetOffset,
+        int? DLSSUseRezoScaleOffset,
+        int? RTMAppliedHeightOffset,
+        int? DeviceFullscreenOffset,
+        int? EvalOutputTextureOffset,
+        int? EvalDLSSOffset,
+        int? EvalRenderDimensionsOffset
     )
     {
         public bool IsComplete =>
+            UpdateSettingsAddress != nint.Zero &&
+            SwapChainPresentAddress != nint.Zero &&
             RangeCallbackAddress != nint.Zero &&
             CreateFeatureAddress != nint.Zero &&
             EvaluateAddress != nint.Zero &&
@@ -41,8 +39,7 @@ public sealed partial class FrameOptimization
             DeviceFullscreenOffset.HasValue &&
             EvalOutputTextureOffset.HasValue &&
             EvalDLSSOffset.HasValue &&
-            EvalRenderDimensionsOffset.HasValue &&
-            EvalResetHistoryOffset.HasValue;
+            EvalRenderDimensionsOffset.HasValue;
     }
 
     internal readonly record struct FFCSAnchors
@@ -73,6 +70,12 @@ public sealed partial class FrameOptimization
     internal static unsafe class NativeLayoutResolver
     {
         // 仅当 PE/.pdata/NGX 字符串与 FFCS 交叉引用主路径未命中时使用的宽松通配兜底特征码。
+        private static readonly CompSig UpdateSettingsFallbackSig = new(
+            "40 57 41 56 48 83 EC ?? F6 81 ?? ?? 00 00 01 4C 8B F2 48 8B F9");
+
+        private static readonly CompSig SwapChainPresentFallbackSig = new(
+            "4C 8B DC 53 57 41 57 48 81 EC ?? 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4");
+
         private static readonly CompSig RangeCallbackFallbackSig = new(
             "48 89 5C 24 ?? 48 89 74 24 ?? 48 89 7C 24 ?? 41 56 48 83 EC ?? 48 8B 05 ?? ?? ?? ?? 49 8B F9 49 8B F0");
 
@@ -99,20 +102,15 @@ public sealed partial class FrameOptimization
         private readonly record struct SectionInfo
         (
             int VirtualAddress,
-            int VirtualSize,
-            int RawPointer,
-            int RawSize
+            int VirtualSize
         );
 
-        internal readonly ref struct PEImageView
+        private readonly ref struct PEImageView
         {
             private readonly ReadOnlySpan<byte> buffer;
             private readonly SectionInfo[]      sections;
-            private readonly bool               isMapped;
 
             public nint BaseAddress { get; }
-
-            public uint TimeDateStamp { get; }
 
             public uint SizeOfImage { get; }
 
@@ -132,9 +130,7 @@ public sealed partial class FrameOptimization
             (
                 ReadOnlySpan<byte> buffer,
                 SectionInfo[]      sections,
-                bool               isMapped,
                 nint               baseAddress,
-                uint               timeDateStamp,
                 uint               sizeOfImage,
                 int                textRVA,
                 int                textLength,
@@ -146,9 +142,7 @@ public sealed partial class FrameOptimization
             {
                 this.buffer     = buffer;
                 this.sections   = sections;
-                this.isMapped   = isMapped;
                 BaseAddress     = baseAddress;
-                TimeDateStamp   = timeDateStamp;
                 SizeOfImage     = sizeOfImage;
                 TextRVA         = textRVA;
                 TextLength      = textLength;
@@ -171,31 +165,7 @@ public sealed partial class FrameOptimization
                     return false;
                 }
 
-                var span = new ReadOnlySpan<byte>((void*)baseAddress, moduleMemorySize);
-                return TryParse(span, isMapped: true, baseAddress, out view);
-            }
-
-            public static bool TryFromRawPEBytes
-            (
-                ReadOnlySpan<byte> fileBytes,
-                nint               syntheticBaseAddress,
-                out PEImageView    view
-            ) => TryParse(fileBytes, isMapped: false, syntheticBaseAddress, out view);
-
-            private static bool TryParse
-            (
-                ReadOnlySpan<byte> data,
-                bool               isMapped,
-                nint               baseAddress,
-                out PEImageView    view
-            )
-            {
-                view = default;
-                if (data.Length < 0x200)
-                {
-                    return false;
-                }
-
+                var data = new ReadOnlySpan<byte>((void*)baseAddress, moduleMemorySize);
                 if (BinaryPrimitives.ReadUInt16LittleEndian(data) != 0x5A4D)
                 {
                     return false;
@@ -213,7 +183,6 @@ public sealed partial class FrameOptimization
                 }
 
                 var sectionCount = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(peOffset + 6, 2));
-                var timeDateStamp = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(peOffset + 8, 4));
                 var optHeaderSize = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(peOffset + 20, 2));
                 var optOffset = peOffset + 24;
                 if (optHeaderSize < 0x80 || optOffset + optHeaderSize + sectionCount * 40 > data.Length)
@@ -245,12 +214,10 @@ public sealed partial class FrameOptimization
                     var vsize = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(off + 8, 4));
                     var vaddr = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(off + 12, 4));
                     var rsize = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(off + 16, 4));
-                    var rptr = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(off + 20, 4));
-                    sections[index] = new(vaddr, vsize, rptr, rsize);
+                    var sectionLimit = Math.Max(vsize, rsize);
+                    sections[index] = new(vaddr, sectionLimit);
 
-                    var usableLen = isMapped
-                        ? Math.Min(vsize > 0 ? vsize : rsize, Math.Max(0, data.Length - vaddr))
-                        : Math.Min(rsize, Math.Max(0, data.Length - rptr));
+                    var usableLen = Math.Min(vsize > 0 ? vsize : rsize, Math.Max(0, data.Length - vaddr));
                     if (SectionNameEquals(nameSpan, ".text"u8))
                     {
                         textRVA = vaddr;
@@ -272,9 +239,7 @@ public sealed partial class FrameOptimization
                 view = new(
                     data,
                     sections,
-                    isMapped,
                     baseAddress,
-                    timeDateStamp,
                     sizeOfImage,
                     textRVA,
                     textLen,
@@ -300,21 +265,17 @@ public sealed partial class FrameOptimization
 
                 foreach (var sec in sections)
                 {
-                    var secLimit = isMapped
-                        ? Math.Max(sec.VirtualSize, sec.RawSize)
-                        : sec.RawSize;
-                    if (rva < sec.VirtualAddress || (long)rva + length > (long)sec.VirtualAddress + secLimit)
+                    if (rva < sec.VirtualAddress || (long)rva + length > (long)sec.VirtualAddress + sec.VirtualSize)
                     {
                         continue;
                     }
 
-                    var offset = isMapped ? rva : sec.RawPointer + (rva - sec.VirtualAddress);
-                    if (offset < 0 || (long)offset + length > buffer.Length)
+                    if ((long)rva + length > buffer.Length)
                     {
                         return false;
                     }
 
-                    span = buffer.Slice(offset, length);
+                    span = buffer.Slice(rva, length);
                     return true;
                 }
 
@@ -358,19 +319,15 @@ public sealed partial class FrameOptimization
             {
                 if (!PEImageView.TryFromMappedMemory(moduleBase, moduleSize, out var pe))
                 {
-                    return BuildFallbackOnly(moduleBase, 0U, 0U, "pe-header-unavailable");
+                    return BuildFallbackOnly("pe-header-unavailable");
                 }
 
                 var anchors = CaptureRuntimeFFCSAnchors(moduleBase, (int)pe.SizeOfImage);
                 var layout = Resolve(in pe, anchors, sig => TryScanFallbackSig(sig, moduleBase, moduleSize));
-
-                if (layout.IsComplete)
+                if (!layout.IsComplete)
                 {
-                    DalamudServices.PluginLog.Information($"[FrameOptimization] {layout.Diagnostics}");
-                }
-                else
-                {
-                    DalamudServices.PluginLog.Warning($"[FrameOptimization] {layout.Diagnostics}");
+                    DalamudServices.PluginLog.Warning(
+                        $"[FrameOptimization] Incomplete native layout: select=0x{layout.UpdateSettingsAddress:X} present=0x{layout.SwapChainPresentAddress:X} range=0x{layout.RangeCallbackAddress:X} create=0x{layout.CreateFeatureAddress:X} eval=0x{layout.EvaluateAddress:X}");
                 }
 
                 return layout;
@@ -378,101 +335,91 @@ public sealed partial class FrameOptimization
             catch (Exception exception)
             {
                 DalamudServices.PluginLog.Error(exception, "[FrameOptimization] NativeLayoutResolver failed; falling back to signature scan.");
-                return BuildFallbackOnly(moduleBase, 0U, (uint)Math.Max(0, moduleSize), exception.GetType().Name);
+                return BuildFallbackOnly(exception.GetType().Name);
             }
         }
 
-        internal static ResolvedNativeLayout Resolve
+        private static ResolvedNativeLayout Resolve
         (
             in PEImageView    pe,
             in FFCSAnchors    anchors,
             Func<string, int>? fallbackRVAProvider = null
         )
         {
-            var notes = new StringBuilder(256);
-            notes.Append($"PE=0x{pe.TimeDateStamp:X8}/0x{pe.SizeOfImage:X}");
+            var updateSettingsRVA = anchors.UpdateSettingsRVA;
+            if (updateSettingsRVA <= 0 && fallbackRVAProvider is not null)
+            {
+                updateSettingsRVA = fallbackRVAProvider(UpdateSettingsFallbackSig.Signature);
+            }
+
+            var presentRVA = anchors.SwapChainPresentRVA;
+            if (presentRVA <= 0 && fallbackRVAProvider is not null)
+            {
+                presentRVA = fallbackRVAProvider(SwapChainPresentFallbackSig.Signature);
+            }
 
             // 1. DLSSRangeCallback：优先校验 RTM->RenderSizeCallback，其次扫描 FFCS UpdateSettings 调用者，最后通配签名兜底。
-            var rangeSource = "miss";
-            var rangeRVA = ResolveRangeCallbackRVA(in pe, in anchors, ref rangeSource);
+            var effectiveAnchors = anchors with
+            {
+                UpdateSettingsRVA   = updateSettingsRVA,
+                SwapChainPresentRVA = presentRVA
+            };
+            var rangeRVA = ResolveRangeCallbackRVA(in pe, in effectiveAnchors);
             if (rangeRVA == 0 && fallbackRVAProvider is not null)
             {
                 rangeRVA = fallbackRVAProvider(RangeCallbackFallbackSig.Signature);
-                if (rangeRVA > 0)
-                {
-                    rangeSource = "sig";
-                }
             }
 
             // 2. DLSSCreateFeature + DLSSPresetOffset：通过 5 个不可变 NGX Preset 字符串交叉引用 + .pdata 链自动定位。
-            var createSource = "miss";
-            var (createRVA, presetOffset) = ResolveCreateFeatureAndPreset(in pe, in anchors, ref createSource);
+            var (createRVA, presetOffset) = ResolveCreateFeatureAndPreset(in pe, in effectiveAnchors);
             if (createRVA == 0 && fallbackRVAProvider is not null)
             {
                 createRVA = fallbackRVAProvider(CreateFeatureFallbackSig.Signature);
                 if (createRVA > 0)
                 {
-                    createSource = "sig";
-                    presetOffset = ExtractPresetOffsetFromFunction(in pe, createRVA, in anchors);
+                    presetOffset = ExtractPresetOffsetFromFunction(in pe, createRVA, in effectiveAnchors);
                 }
             }
 
-            // 3. DLSSUseRezoScaleOffset：直接从 FFCS 维护的 Dlss::UpdateSettings 函数体解码。
-            var useRezoScaleOffset = anchors.UpdateSettingsRVA > 0
-                ? ResolveUseRezoScaleOffset(in pe, anchors.UpdateSettingsRVA, in anchors)
+            // 3. DLSSUseRezoScaleOffset：直接从 Dlss::UpdateSettings 函数体解码。
+            var useRezoScaleOffset = updateSettingsRVA > 0
+                ? ResolveUseRezoScaleOffset(in pe, updateSettingsRVA, in effectiveAnchors)
                 : null;
 
-            // 4. DeviceFullscreenOffset：直接从 FFCS 维护的 SwapChain::Present 函数体解码。
-            var deviceFullscreenOffset = anchors.SwapChainPresentRVA > 0
-                ? ResolveDeviceFullscreenOffset(in pe, anchors.SwapChainPresentRVA, in anchors)
+            // 4. DeviceFullscreenOffset：直接从 SwapChain::Present 函数体解码。
+            var deviceFullscreenOffset = presentRVA > 0
+                ? ResolveDeviceFullscreenOffset(in pe, presentRVA, in effectiveAnchors)
                 : null;
 
             // 5. RTMAppliedHeightOffset：通过 FFCS RenderTargetManager.Instance 交叉引用与 MaxRenderHeight 相邻比较指令解码。
-            var rtmAppliedHeightOffset = anchors.RTMInstanceRVA > 0
-                ? ResolveRTMAppliedHeightOffset(in pe, in anchors)
+            var rtmAppliedHeightOffset = effectiveAnchors.RTMInstanceRVA > 0
+                ? ResolveRTMAppliedHeightOffset(in pe, in effectiveAnchors)
                 : null;
 
             // 6. DLSSEvaluate + 参数结构字段：通过 NGX Evaluate 字符串 -> 唯一调用者 -> .pdata 链与 FFCS 锚点解码。
-            var evalSource = "miss";
-            var evalRVA = ResolveEvaluateRVA(in pe, ref evalSource);
+            var evalRVA = ResolveEvaluateRVA(in pe);
             if (evalRVA == 0 && fallbackRVAProvider is not null)
             {
                 evalRVA = fallbackRVAProvider(EvaluateFallbackSig.Signature);
-                if (evalRVA > 0)
-                {
-                    evalSource = "sig";
-                }
             }
 
             int? evalOutTex = null;
             int? evalDLSS = null;
             int? evalRenderDims = null;
-            int? evalReset = null;
             if (evalRVA > 0)
             {
                 DecodeEvaluateArgsLayout(
                     in pe,
                     evalRVA,
-                    in anchors,
+                    in effectiveAnchors,
                     out evalOutTex,
                     out evalDLSS,
-                    out evalRenderDims,
-                    out evalReset);
+                    out evalRenderDims);
             }
 
-            notes.Append($" range={FormatRVA(rangeRVA)}({rangeSource})");
-            notes.Append($" create={FormatRVA(createRVA)}({createSource})");
-            notes.Append($" eval={FormatRVA(evalRVA)}({evalSource})");
-            notes.Append($" preset={FormatOffset(presetOffset)}");
-            notes.Append($" rezoScale={FormatOffset(useRezoScaleOffset)}");
-            notes.Append($" rtmH={FormatOffset(rtmAppliedHeightOffset)}");
-            notes.Append($" devFS={FormatOffset(deviceFullscreenOffset)}");
-            notes.Append($" evalArgs=[out={FormatOffset(evalOutTex)},dlss={FormatOffset(evalDLSS)},dim={FormatOffset(evalRenderDims)},rst={FormatOffset(evalReset)}]");
-
             return new(
-                ModuleBase: pe.BaseAddress,
-                PEStamp: pe.TimeDateStamp,
-                SizeOfImage: pe.SizeOfImage,
+                UpdateSettingsAddress: ToAddress(pe.BaseAddress, updateSettingsRVA),
+                SwapChainPresentAddress: ToAddress(pe.BaseAddress, presentRVA),
                 RangeCallbackAddress: ToAddress(pe.BaseAddress, rangeRVA),
                 CreateFeatureAddress: ToAddress(pe.BaseAddress, createRVA),
                 EvaluateAddress: ToAddress(pe.BaseAddress, evalRVA),
@@ -482,9 +429,7 @@ public sealed partial class FrameOptimization
                 DeviceFullscreenOffset: deviceFullscreenOffset,
                 EvalOutputTextureOffset: evalOutTex,
                 EvalDLSSOffset: evalDLSS,
-                EvalRenderDimensionsOffset: evalRenderDims,
-                EvalResetHistoryOffset: evalReset,
-                Diagnostics: notes.ToString());
+                EvalRenderDimensionsOffset: evalRenderDims);
         }
 
         internal static FFCSAnchors CaptureRuntimeFFCSAnchors
@@ -549,23 +494,18 @@ public sealed partial class FrameOptimization
             }
         }
 
-        private static ResolvedNativeLayout BuildFallbackOnly
-        (
-            nint   moduleBase,
-            uint   peStamp,
-            uint   sizeOfImage,
-            string reason
-        )
+        private static ResolvedNativeLayout BuildFallbackOnly(string reason)
         {
+            var updateAddr = TryScanAddress(UpdateSettingsFallbackSig);
+            var presentAddr = TryScanAddress(SwapChainPresentFallbackSig);
             var rangeAddr = TryScanAddress(RangeCallbackFallbackSig);
             var createAddr = TryScanAddress(CreateFeatureFallbackSig);
             var evalAddr = TryScanAddress(EvaluateFallbackSig);
-            var msg = $"NativeLayout fallback-only ({reason}): range=0x{rangeAddr:X} create=0x{createAddr:X} eval=0x{evalAddr:X}";
-            DalamudServices.PluginLog.Warning($"[FrameOptimization] {msg}");
+            DalamudServices.PluginLog.Warning(
+                $"[FrameOptimization] NativeLayout fallback-only ({reason}): select=0x{updateAddr:X} present=0x{presentAddr:X} range=0x{rangeAddr:X} create=0x{createAddr:X} eval=0x{evalAddr:X}");
             return new(
-                moduleBase,
-                peStamp,
-                sizeOfImage,
+                updateAddr,
+                presentAddr,
                 rangeAddr,
                 createAddr,
                 evalAddr,
@@ -575,9 +515,7 @@ public sealed partial class FrameOptimization
                 null,
                 null,
                 null,
-                null,
-                null,
-                msg);
+                null);
         }
 
         private static nint TryScanAddress(CompSig sig)
@@ -595,8 +533,7 @@ public sealed partial class FrameOptimization
         private static int ResolveRangeCallbackRVA
         (
             in PEImageView pe,
-            in FFCSAnchors anchors,
-            ref string     source
+            in FFCSAnchors anchors
         )
         {
             if (anchors.UpdateSettingsRVA <= 0)
@@ -609,7 +546,6 @@ public sealed partial class FrameOptimization
                 TryGetFullFunctionSpan(in pe, anchors.RenderSizeCallbackRVA, out var cbStart, out var cbBytes) &&
                 ContainsRelativeCallTo(cbBytes, cbStart, anchors.UpdateSettingsRVA))
             {
-                source = "rtm-ptr";
                 return cbStart;
             }
 
@@ -643,20 +579,13 @@ public sealed partial class FrameOptimization
                 }
             }
 
-            if (candidates.Count == 1)
-            {
-                source = "ffcs-xref";
-                return candidates.First();
-            }
-
-            return 0;
+            return candidates.Count == 1 ? candidates.First() : 0;
         }
 
         private static (int CreateRVA, int? PresetOffset) ResolveCreateFeatureAndPreset
         (
             in PEImageView pe,
-            in FFCSAnchors anchors,
-            ref string     source
+            in FFCSAnchors anchors
         )
         {
             var allPresetStrRVAs = new HashSet<int>();
@@ -713,13 +642,7 @@ public sealed partial class FrameOptimization
                 matched.Add((spanStart, presetOffset));
             }
 
-            if (matched.Count == 1)
-            {
-                source = "ngx-str";
-                return matched[0];
-            }
-
-            return (0, null);
+            return matched.Count == 1 ? matched[0] : (0, null);
         }
 
         private static int? ExtractPresetOffsetFromFunction
@@ -1017,11 +940,7 @@ public sealed partial class FrameOptimization
             return candidates.Count == 1 ? candidates.First() : null;
         }
 
-        private static int ResolveEvaluateRVA
-        (
-            in PEImageView pe,
-            ref string     source
-        )
+        private static int ResolveEvaluateRVA(in PEImageView pe)
         {
             var biasMaskRVAs = FindRDataStrings(in pe, NGXBiasMaskString);
             if (biasMaskRVAs.Count == 0)
@@ -1060,13 +979,7 @@ public sealed partial class FrameOptimization
                 }
             }
 
-            if (callers.Count == 1)
-            {
-                source = "ngx-caller";
-                return callers.First();
-            }
-
-            return 0;
+            return callers.Count == 1 ? callers.First() : 0;
         }
 
         private static void DecodeEvaluateArgsLayout
@@ -1076,14 +989,12 @@ public sealed partial class FrameOptimization
             in FFCSAnchors anchors,
             out int?       outputTextureOffset,
             out int?       dlssOffset,
-            out int?       renderDimensionsOffset,
-            out int?       resetHistoryOffset
+            out int?       renderDimensionsOffset
         )
         {
             outputTextureOffset    = null;
             dlssOffset             = null;
             renderDimensionsOffset = null;
-            resetHistoryOffset     = null;
 
             if (!TryGetFullFunctionSpan(in pe, evalRVA, out _, out var fb))
             {
@@ -1137,10 +1048,7 @@ public sealed partial class FrameOptimization
                 }
             }
 
-            if (resetCandidates.Count == 1)
-            {
-                resetHistoryOffset = resetCandidates.First();
-            }
+            var resetHistoryOffset = resetCandidates.Count == 1 ? (int?)resetCandidates.First() : null;
 
             // 锚点 4：RenderWidth/RenderHeight 位于 DLSS 指针之后、紧贴 ResetHistory 之前的 64 位字段（或最后一次单次栈写出的 64 位字段）。
             var resolvedDLSSOffset = dlssOffset;
@@ -1712,9 +1620,5 @@ public sealed partial class FrameOptimization
             nint moduleBase,
             int  rva
         ) => rva > 0 && moduleBase != nint.Zero ? moduleBase + rva : nint.Zero;
-
-        private static string FormatRVA(int rva) => rva > 0 ? $"0x{rva:X}" : "none";
-
-        private static string FormatOffset(int? offset) => offset.HasValue ? $"0x{offset.Value:X}" : "unset";
     }
 }

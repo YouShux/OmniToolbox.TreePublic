@@ -18,6 +18,7 @@ using OmenTools.Interop.Game.Helpers;
 using OmenTools.Interop.Game.Lumina;
 using OmenTools.Interop.Game.Models;
 using OmniToolbox.Config;
+using OmniToolbox.Items;
 using OmniToolbox.Tooltips;
 using Action = System.Action;
 
@@ -31,12 +32,12 @@ public sealed partial class DesynthesisEnhancement
             "48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 57 48 83 EC 30 49 8B 38");
 
         private readonly DesynthesisEnhancementConfig       config;
+        private readonly ProtectedItemExclusionConfig       sharedExclusions;
         private readonly FeatureLifetime                    activation;
         private readonly HookRegistry                       hookRegistry;
         private readonly AddonEventRegistry                 addonEvents;
         private readonly FeatureLifetime                    lifetime          = new();
         private readonly HashSet<uint>                      gearsetItemIds    = [];
-        private readonly HashSet<uint>                      customLockItemIds = [];
         private readonly List<InjectedNode>                 injectedNodes     = [];
         private readonly List<(nint Address, ushort Width)> widthSnapshots    = [];
         private readonly List<(nint Address, short X)>      xSnapshots        = [];
@@ -46,6 +47,7 @@ public sealed partial class DesynthesisEnhancement
         private AtkComponentList*                           salvageList;
         private short                                       rowColumnX;
         private bool                                        initialRowsReady;
+        private int                                         displayedExclusionRevision = -1;
 
         private delegate void PopulateItemDelegate
         (
@@ -59,17 +61,19 @@ public sealed partial class DesynthesisEnhancement
         (
             FeatureLifetime              activation,
             DesynthesisEnhancementConfig config,
+            ProtectedItemExclusionConfig sharedExclusions,
             HookRegistry                 hookRegistry,
             Action                       saveConfig
         )
         {
-            this.activation = activation;
-            batchTasks = new();
+            this.activation       = activation;
+            this.sharedExclusions = sharedExclusions;
+            batchTasks            = new();
             activation.Add(batchTasks);
             this.config       = config;
             this.hookRegistry = hookRegistry;
             addonEvents       = new(DalamudServices.AddonLifecycle);
-            operationWindow   = new(config, saveConfig, ToggleBatch, () => batchTasks.IsBusy);
+            operationWindow   = new(config, saveConfig, RefreshSettings, ToggleBatch, () => batchTasks.IsBusy);
 
             lifetime.Add(operationWindow.Dispose);
             lifetime.Add(RestoreSalvageWindow);
@@ -254,6 +258,12 @@ public sealed partial class DesynthesisEnhancement
         )
         {
             UpdateBatchWindow((AtkUnitBase*)args.Addon.Address);
+            if (displayedExclusionRevision != sharedExclusions.Revision)
+            {
+                displayedExclusionRevision = sharedExclusions.Revision;
+                initialRowsReady           = false;
+            }
+
             if (initialRowsReady)
             {
                 return;
@@ -269,6 +279,10 @@ public sealed partial class DesynthesisEnhancement
                 }
 
                 initialRowsReady = RefreshVisibleRows();
+                if (initialRowsReady)
+                {
+                    displayedExclusionRevision = sharedExclusions.Revision;
+                }
             }
             catch (Exception)
             {
@@ -634,16 +648,7 @@ public sealed partial class DesynthesisEnhancement
 
         private void RefreshCaches()
         {
-            customLockItemIds.Clear();
-            for (var index = 0; index < config.CustomLockItemIds.Count; index++)
-            {
-                var itemID = ItemUtil.GetBaseId(config.CustomLockItemIds[index]).ItemId;
-                if (itemID != 0)
-                {
-                    customLockItemIds.Add(itemID);
-                }
-            }
-
+            displayedExclusionRevision = sharedExclusions.Revision;
             gearsetItemIds.Clear();
             var gearsetModule = RaptureGearsetModule.Instance();
             if (!config.LockGearsetItems || gearsetModule == null)
@@ -677,7 +682,7 @@ public sealed partial class DesynthesisEnhancement
 
         private bool IsItemLocked(InventoryItem* item) =>
             config.LockGearsetItems && gearsetItemIds.Contains(GetGearsetItemID(item)) ||
-            config.LockCustomItems && customLockItemIds.Contains(ItemUtil.GetBaseId(item->ItemId).ItemId);
+            ProtectedItemExclusions.Contains(config.SkipExcludedItems, sharedExclusions, item->ItemId);
 
         private static ByteColor GetStatusColor(DesynthesisStatus status)
         {
