@@ -1,10 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
+using Dalamud.Game.Text.SeStringHandling;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using KamiToolKit.Core.Primitives;
 using KamiToolKit.UI.Nodes.Components;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
 using OmniToolbox.Config;
+using TreeToolKit;
 
 namespace OmniToolbox.TreePublic;
 
@@ -14,6 +16,7 @@ public sealed partial class DesynthesisEnhancement
     {
         private readonly DesynthesisEnhancementConfig config;
         private readonly Action                       saveConfig;
+        private readonly Action                       onExclusionChanged;
         private readonly Action                       toggleBatch;
         private readonly Func<bool>                   isRunning;
         private TextButtonNode?                       startButton;
@@ -24,24 +27,26 @@ public sealed partial class DesynthesisEnhancement
         (
             DesynthesisEnhancementConfig config,
             Action                       saveConfig,
+            Action                       onExclusionChanged,
             Action                       toggleBatch,
             Func<bool>                   isRunning
         )
         {
-            this.config           = config;
-            this.saveConfig       = saveConfig;
-            this.toggleBatch      = toggleBatch;
-            this.isRunning        = isRunning;
-            InternalName          = "OmniDesynthesisEnhancement";
-            Title                 = OmniLoc.Get("DesynthesisEnhancementTitle");
-            Subtitle              = string.Empty;
-            Size                  = new(340f, 150f);
-            ContentPadding        = new(8f, 4f);
-            RememberClosePosition = false;
-            CreateWindowNode      = static () => new WindowNode { ShowCloseButton = false };
-            RespectCloseAll       = false;
-            DisableClose          = true;
-            EnableContextMenu     = false;
+            this.config             = config;
+            this.saveConfig         = saveConfig;
+            this.onExclusionChanged = onExclusionChanged;
+            this.toggleBatch        = toggleBatch;
+            this.isRunning          = isRunning;
+            InternalName            = "OmniDesynthesisEnhancement";
+            Title                   = OmniLoc.Get("DesynthesisEnhancementTitle");
+            Subtitle                = string.Empty;
+            Size                    = new(380f, 150f);
+            ContentPadding          = new(8f, 4f);
+            RememberClosePosition   = false;
+            CreateWindowNode        = static () => new WindowNode { ShowCloseButton = false };
+            RespectCloseAll         = false;
+            DisableClose            = true;
+            EnableContextMenu       = false;
         }
 
         protected override unsafe void OnSetup
@@ -53,19 +58,32 @@ public sealed partial class DesynthesisEnhancement
             if (DalamudServices.IsUnloading)
                 return;
 
+            const float checkboxGap = 12f;
             var skipHQ = CreateCheckbox("Feature.DesynthesisEnhancement.SkipHQ", config.SkipHQ, value => config.SkipHQ = value);
-            skipHQ.Width = MathF.Max(110f, skipHQ.Width);
             var confirm = CreateCheckbox("Feature.DesynthesisEnhancement.ConfirmWhenManual", config.ConfirmWhenManual,
                 value => config.ConfirmWhenManual = value);
+            var excludeProtected = CreateCheckbox("Feature.AutoGCSeal.ExcludeProtected", config.SkipExcludedItems, value =>
+            {
+                config.SkipExcludedItems = value;
+                onExclusionChanged();
+            });
+            excludeProtected.SetTextTooltip(new SeStringBuilder()
+                .AddIcon(BitmapFontIcon.ExclamationRectangle)
+                .AddText($" {OmniLoc.Get("Feature.AutoGCSeal.ExcludeProtected.Help")}")
+                .Build()
+                .Encode());
             var normalQuality = CreateCheckbox("Feature.DesynthesisEnhancement.GuaranteeNQ", config.GuaranteeNQ,
                 value => config.GuaranteeNQ = value);
-            var width = MathF.Ceiling(MathF.Max(skipHQ.Width + 12f + confirm.Width, normalQuality.Width));
+
+            var firstRowWidth = skipHQ.Width + checkboxGap + confirm.Width + checkboxGap + excludeProtected.Width;
+            var width = MathF.Ceiling(MathF.Max(firstRowWidth, normalQuality.Width));
             var position = ContentStartPosition;
-            skipHQ.Position        = position;
-            confirm.Position       = position + new Vector2(skipHQ.Width + 12f, 0f);
-            normalQuality.Position = position + new Vector2(0f, 32f);
-            displayedRunning       = isRunning();
-            startButton            = new()
+            skipHQ.Position           = position;
+            confirm.Position          = position + new Vector2(skipHQ.Width + checkboxGap, 0f);
+            excludeProtected.Position = position + new Vector2(skipHQ.Width + checkboxGap + confirm.Width + checkboxGap, 0f);
+            normalQuality.Position    = position + new Vector2(0f, 32f);
+            displayedRunning          = isRunning();
+            startButton               = new()
             {
                 Position = position + new Vector2(0f, 64f),
                 Size = new(width, 28f),
@@ -126,7 +144,7 @@ public sealed partial class DesynthesisEnhancement
                 onChanged(value);
                 saveConfig();
             };
-            checkbox.Width   = MathF.Ceiling(checkbox.Height + checkbox.Label.GetTextDrawSize(text, false).X + 4f);
+            checkbox.Width = MathF.Ceiling(checkbox.Height + checkbox.Label.GetTextDrawSize(text, false).X + 4f);
             checkbox.AttachNode(this);
             return checkbox;
         }

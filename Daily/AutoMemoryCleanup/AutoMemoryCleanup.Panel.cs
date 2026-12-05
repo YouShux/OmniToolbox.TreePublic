@@ -180,6 +180,11 @@ public sealed partial class AutoMemoryCleanup
         {
             if (OmniControls.RadioButton($"{label}##autoMemPreset_{preset}", config.Preset == preset))
             {
+                if (preset == CleanupPreset.Custom && config.Preset != CleanupPreset.Custom)
+                {
+                    config.CopyFromPolicy(config.ResolvePolicy());
+                }
+
                 config.Preset = preset;
                 changed       = true;
             }
@@ -225,15 +230,14 @@ public sealed partial class AutoMemoryCleanup
     )
     {
         var sliderWidth = OmniTheme.Scale(110f);
-        var inputWidth = OmniTheme.Scale(110f);
+        var inputWidth = OmniControls.MeasureInput("32768", OmniTheme.Scale(72f)).X;
         var controlHeight = ImGui.GetFrameHeight();
 
         var thresholdLabel = Text("CleanOnThreshold");
         var processLimitLabel = Text("CleanOnProcessLimit");
         var intervalLabel = Text("CleanOnInterval");
         var intervalUnit = Text("IntervalUnit");
-        var cooldownLabel = Text("Cooldown");
-        var cooldownFormat = OmniNumberFormatter.SecondsFormat("%d");
+        var territoryLabel = Text("CleanOnTerritoryChange");
 
         var minCellWidth = MathF.Max(
             OmniControls.MeasureGroup(
@@ -252,7 +256,7 @@ public sealed partial class AutoMemoryCleanup
         minCellWidth = MathF.Max(
             minCellWidth,
             OmniControls.MeasureGroup(
-                [OmniTextMeasurements.Measure(cooldownLabel), new Vector2(sliderWidth, controlHeight), helpSize],
+                [OmniControls.MeasureCheckbox(territoryLabel), helpSize],
                 helpSpacing).X);
 
         var columns = OmniControls.ColumnsThatFit(2, minCellWidth);
@@ -296,7 +300,7 @@ public sealed partial class AutoMemoryCleanup
             OmniControls.HelpIcon(Text("CleanOnThreshold.Help"), referenceText: thresholdLabel);
         }
 
-        // 项 2：游戏进程工作集上限
+        // 项 2：游戏进程工作集上限（无 +- 按钮，居中数值输入）
         ImGui.TableNextColumn();
         using (ImRaii.Group())
         {
@@ -305,7 +309,7 @@ public sealed partial class AutoMemoryCleanup
             using (ImRaii.Disabled(!config.CleanOnProcessLimit))
             {
                 var limitMB = Math.Clamp(config.ProcessWorkingSetLimitMB, 512, 32768);
-                if (OmniControls.InputInt("##autoMemProcessLimit", ref limitMB, inputWidth, step: 256, stepFast: 1024))
+                if (OmniControls.InputInt("##autoMemProcessLimit", ref limitMB, inputWidth, centerText: true))
                 {
                     config.ProcessWorkingSetLimitMB = Math.Clamp(limitMB, 512, 32768);
                 }
@@ -320,7 +324,7 @@ public sealed partial class AutoMemoryCleanup
             OmniControls.HelpIcon(Text("CleanOnProcessLimit.Help"), referenceText: processLimitLabel);
         }
 
-        // 项 3：固定时间间隔
+        // 项 3：固定时间间隔（无 +- 按钮，居中数值输入）
         ImGui.TableNextColumn();
         using (ImRaii.Group())
         {
@@ -329,7 +333,7 @@ public sealed partial class AutoMemoryCleanup
             using (ImRaii.Disabled(!config.CleanOnInterval))
             {
                 var intervalMin = Math.Clamp(config.IntervalMinutes, 1, 1440);
-                if (OmniControls.InputInt("##autoMemInterval", ref intervalMin, inputWidth, step: 5, stepFast: 30))
+                if (OmniControls.InputInt("##autoMemInterval", ref intervalMin, inputWidth, centerText: true))
                 {
                     config.IntervalMinutes = Math.Clamp(intervalMin, 1, 1440);
                 }
@@ -344,31 +348,9 @@ public sealed partial class AutoMemoryCleanup
             OmniControls.HelpIcon(Text("CleanOnInterval.Help"), referenceText: intervalLabel);
         }
 
-        // 项 4：最短冷却
-        ImGui.TableNextColumn();
-        using (ImRaii.Group())
-        {
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(cooldownLabel);
-            ImGui.SameLine(0f, helpSpacing);
-            var cooldown = Math.Clamp(config.CooldownSeconds, 30, 600);
-            if (OmniControls.SliderInt("##autoMemCooldown", ref cooldown, 30, 600, cooldownFormat, sliderWidth))
-            {
-                config.CooldownSeconds = Math.Clamp(cooldown, 30, 600);
-            }
-
-            changed |= ImGui.IsItemDeactivatedAfterEdit();
-            ImGui.SameLine(0f, helpSpacing);
-            OmniControls.HelpIcon(Text("Cooldown.Help"), referenceText: cooldownLabel);
-        }
-
-        // 项 5：切图触发
+        // 项 4：切图触发
         ImGui.TableNextColumn();
         changed |= DrawInlineCheckboxWithHelp("CleanOnTerritoryChange", ref config.CleanOnTerritoryChange, helpSpacing);
-
-        // 项 6：后台触发
-        ImGui.TableNextColumn();
-        changed |= DrawInlineCheckboxWithHelp("CleanOnBackground", ref config.CleanOnBackground, helpSpacing);
 
         return changed;
     }
@@ -421,11 +403,9 @@ public sealed partial class AutoMemoryCleanup
             "Region.ProcessWorkingSet",
             "Region.StandbyPriority0List",
             "Region.SystemFileCache",
-            "Region.RegistryCache",
-            "Region.CombineMemoryLists",
             "Region.SystemWorkingSets"
         ];
-        var columns = MeasureAlignedToggleColumns(allRegionKeys, helpSpacing, helpSize);
+        var columns = MeasureAlignedToggleColumns(allRegionKeys, helpSpacing, helpSize, maxColumns: 3);
         var changed = false;
 
         using (var processTable = ImRaii.Table(
@@ -473,10 +453,6 @@ public sealed partial class AutoMemoryCleanup
                 ImGui.TableNextColumn();
                 changed |= DrawRegionCell(CleanupRegion.SystemFileCache, "Region.SystemFileCache", helpSpacing);
                 ImGui.TableNextColumn();
-                changed |= DrawRegionCell(CleanupRegion.RegistryCache, "Region.RegistryCache", helpSpacing);
-                ImGui.TableNextColumn();
-                changed |= DrawRegionCell(CleanupRegion.CombineMemoryLists, "Region.CombineMemoryLists", helpSpacing);
-                ImGui.TableNextColumn();
                 changed |= DrawRegionCell(CleanupRegion.SystemWorkingSets, "Region.SystemWorkingSets", helpSpacing);
             }
         }
@@ -488,7 +464,8 @@ public sealed partial class AutoMemoryCleanup
     (
         ReadOnlySpan<string> keys,
         float                helpSpacing,
-        Vector2              helpSize
+        Vector2              helpSize,
+        int                  maxColumns = 3
     )
     {
         var minWidth = 0f;
@@ -500,7 +477,7 @@ public sealed partial class AutoMemoryCleanup
             minWidth = MathF.Max(minWidth, width);
         }
 
-        return OmniControls.ColumnsThatFit(4, minWidth);
+        return OmniControls.ColumnsThatFit(maxColumns, minWidth);
     }
 
     private bool DrawInlineCheckboxWithHelp

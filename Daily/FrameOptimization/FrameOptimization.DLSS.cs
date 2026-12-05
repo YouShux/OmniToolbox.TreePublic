@@ -4,7 +4,6 @@ using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
 using FFXIVClientStructs.FFXIV.Client.Graphics.PostEffect;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Render;
 using OmenTools;
-using OmenTools.Extensions;
 using TreeTools.Lifecycle;
 
 namespace OmniToolbox.TreePublic;
@@ -76,37 +75,38 @@ public sealed partial class FrameOptimization
             sharpener            = new();
             activation.Track(sharpener.CompileTask);
 
-            try
-            {
-                updateSettingsHook = DalamudServices.Hook.HookFromMemberFunction(
-                    typeof(Dlss.MemberFunctionPointers),
-                    "UpdateSettings",
-                    (Dlss.Delegates.UpdateSettings)UpdateSettingsDetour);
-                updateSettingsHook.Enable();
-            }
-            catch
-            {
-                updateSettingsHook?.Dispose();
-                updateSettingsHook = null;
-            }
-
-            rangeCallbackHook = TryCreateAddressHook(nativeLayout.RangeCallbackAddress, (DLSSRangeCallbackDelegate)RangeCallbackDetour);
+            updateSettingsHook = TryCreateAddressHook(
+                nativeLayout.UpdateSettingsAddress,
+                (Dlss.Delegates.UpdateSettings)UpdateSettingsDetour,
+                "Dlss::UpdateSettings");
+            rangeCallbackHook = TryCreateAddressHook(
+                nativeLayout.RangeCallbackAddress,
+                (DLSSRangeCallbackDelegate)RangeCallbackDetour,
+                "RTM::DLSSRangeCallback");
             createFeatureHook = nativeLayout.DLSSPresetOffset.HasValue
-                ? TryCreateAddressHook(nativeLayout.CreateFeatureAddress, (DLSSCreateFeatureDelegate)CreateFeatureDetour)
+                ? TryCreateAddressHook(
+                    nativeLayout.CreateFeatureAddress,
+                    (DLSSCreateFeatureDelegate)CreateFeatureDetour,
+                    "Dlss::CreateFeature")
                 : null;
-            evaluateHook = TryCreateAddressHook(nativeLayout.EvaluateAddress, (DLSSEvaluateDelegate)EvaluateDetour);
+            evaluateHook = TryCreateAddressHook(
+                nativeLayout.EvaluateAddress,
+                (DLSSEvaluateDelegate)EvaluateDetour,
+                "Dlss::Evaluate");
 
             HooksReady = updateSettingsHook is not null && rangeCallbackHook is not null;
         }
 
         private static Hook<T>? TryCreateAddressHook<T>
         (
-            nint address,
-            T    detour
+            nint   address,
+            T      detour,
+            string hookName
         ) where T : Delegate
         {
             if (address == nint.Zero)
             {
+                DalamudServices.PluginLog.Warning($"[FrameOptimization] Hook {hookName} skipped: target address is zero.");
                 return null;
             }
 
@@ -117,9 +117,10 @@ public sealed partial class FrameOptimization
                 hook.Enable();
                 return hook;
             }
-            catch
+            catch (Exception exception)
             {
                 hook?.Dispose();
+                DalamudServices.PluginLog.Warning(exception, $"[FrameOptimization] Failed to enable hook {hookName} at 0x{address:X}.");
                 return null;
             }
         }

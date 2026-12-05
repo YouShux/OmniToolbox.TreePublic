@@ -237,7 +237,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
             todoTooltip = CreateTooltip(this, todoButton);
         }
 
-        public override OverlayLayer OverlayLayer => OverlayLayer.AboveUserInterface;
+        public override OverlayLayer OverlayLayer => OverlayLayer.BehindUserInterface;
 
         public override bool HideWithNativeUi => false;
 

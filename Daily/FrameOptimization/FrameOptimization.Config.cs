@@ -4,11 +4,11 @@ public sealed partial class FrameOptimization
 {
     public enum OptimizationPreset
     {
-        UltraQuality,
-        Quality,
-        Balanced,
-        Performance,
-        Custom
+        UltraQuality = 0,
+        Quality      = 1,
+        Balanced     = 2,
+        Performance  = 3,
+        Custom       = 4
     }
 
     public enum DLSSResolutionMode
@@ -68,7 +68,7 @@ public sealed partial class FrameOptimization
         public bool               LockResolution     = true;
         public DLSSModelPreset    ModelPreset        = DLSSModelPreset.NvidiaDefault;
         public float              Sharpness;
-        public ReflexMode         Reflex             = ReflexMode.On;
+        public ReflexMode         Reflex             = ReflexMode.Boost;
         public bool               FrameCapAuto       = true;
         public float              FrameCapFPS;
         public bool               RefreshLock        = true;
@@ -100,7 +100,7 @@ public sealed partial class FrameOptimization
                 LockResolution: true,
                 ModelPreset: DLSSModelPreset.NvidiaDefault,
                 Sharpness: 0f,
-                Reflex: ReflexMode.On,
+                Reflex: ReflexMode.Boost,
                 FrameCapAuto: true,
                 FrameCapFPS: 0f,
                 RefreshLock: true,
@@ -114,7 +114,7 @@ public sealed partial class FrameOptimization
                 LockResolution: true,
                 ModelPreset: DLSSModelPreset.NvidiaDefault,
                 Sharpness: 0f,
-                Reflex: ReflexMode.On,
+                Reflex: ReflexMode.Boost,
                 FrameCapAuto: true,
                 FrameCapFPS: 0f,
                 RefreshLock: true,
@@ -152,6 +152,23 @@ public sealed partial class FrameOptimization
                 ManageRadialBlur: ManageRadialBlur)
         };
 
+        internal void CopyFromProfile(EffectiveProfile profile)
+        {
+            Mode               = profile.Mode;
+            CustomScalePercent = profile.CustomScalePercent;
+            LockResolution     = profile.LockResolution;
+            ModelPreset        = profile.ModelPreset;
+            Sharpness          = profile.Sharpness;
+            Reflex             = profile.Reflex;
+            FrameCapAuto       = profile.FrameCapAuto;
+            FrameCapFPS        = profile.FrameCapFPS;
+            RefreshLock        = profile.RefreshLock;
+            AutoGameSettings   = profile.AutoGameSettings;
+            ManageUpscaling    = profile.ManageUpscaling;
+            ManageFrameLimit   = profile.ManageFrameLimit;
+            ManageRadialBlur   = profile.ManageRadialBlur;
+        }
+
         internal void ResetToDefaults()
         {
             Preset             = OptimizationPreset.Quality;
@@ -160,7 +177,7 @@ public sealed partial class FrameOptimization
             LockResolution     = true;
             ModelPreset        = DLSSModelPreset.NvidiaDefault;
             Sharpness          = 0f;
-            Reflex             = ReflexMode.On;
+            Reflex             = ReflexMode.Boost;
             FrameCapAuto       = true;
             FrameCapFPS        = 0f;
             RefreshLock        = true;

@@ -108,7 +108,7 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
     private void DrawShieldValue()
     {
         if (!TryGetShieldMetrics(out var metrics) ||
-            !TryGetHpBarComponent(out var hpBar, out _) ||
+            !TryGetHpBarComponent(out var parameterWidget, out var hpBar, out _) ||
             metrics.ShieldAmount == 0)
         {
             return;
@@ -132,6 +132,10 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
         var position = new Vector2(
             hpBar->AtkResNode.ScreenX + 64f * scale.X,
             hpBar->AtkResNode.ScreenY - shieldTextSize.Y + 5f * scale.Y);
+        if (GameWindowClip.IsCoveredByWindow(parameterWidget, position, position + shieldTextSize))
+        {
+            return;
+        }
         var drawList = ImGui.GetBackgroundDrawList();
         drawList.AddText(position + Vector2.One, 0x9D00A2FF, shieldText);
         drawList.AddText(position, 0xFFFFFFFF, shieldText);
@@ -146,7 +150,7 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
 
     private void OnUpdate(IFramework _)
     {
-        if (!TryGetHpBarComponent(out var hpBar, out var hpNineGrid))
+        if (!TryGetHpBarComponent(out AtkUnitBase* _, out var hpBar, out var hpNineGrid))
         {
             return;
         }
@@ -182,16 +186,19 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
 
     private static bool TryGetHpBarComponent
     (
+        out AtkUnitBase*      parameterWidget,
         out AtkComponentNode* hpBar,
         out AtkNineGridNode*  hpNineGrid
     )
     {
-        hpBar      = null;
-        hpNineGrid = null;
-        if (!AddonHelper.TryGetByName(PARAMETER_WIDGET_ADDON_NAME, out var parameterWidget) ||
+        parameterWidget = null;
+        hpBar           = null;
+        hpNineGrid      = null;
+        if (!AddonHelper.TryGetByName(PARAMETER_WIDGET_ADDON_NAME, out parameterWidget) ||
             parameterWidget->UldManager.LoadedState != AtkLoadState.Loaded ||
             !parameterWidget->IsVisible)
         {
+            parameterWidget = null;
             return false;
         }
 

@@ -320,12 +320,13 @@ public sealed partial class FrameOptimization
             DRSSetting AppOverride,
             DRSSetting AppMode,
             DRSSetting AppRequested,
-            DRSSetting GlobalMode
+            DRSSetting GlobalMode,
+            DRSSetting GlobalRequested
         );
 
         private const uint ID_INITIALIZE                  = 0x0150E828U;
         private const uint ID_GET_DISPLAY_ID_BY_NAME      = 0xAE457190U;
-        private const uint ID_GET_VRR_INFO                = 0xDF9102F7U;
+        private const uint ID_GET_VRR_INFO                = 0xDF8FDA57U;
         private const uint ID_DRS_CREATE_SESSION          = 0x0694D52EU;
         private const uint ID_DRS_DESTROY_SESSION         = 0xDAD9CFF8U;
         private const uint ID_DRS_LOAD_SETTINGS           = 0x375DBD6BU;
@@ -454,7 +455,7 @@ public sealed partial class FrameOptimization
             var status = createSession(&session);
             if (status != 0 || session == nint.Zero)
             {
-                return new(status, NotSet, NotSet, NotSet, NotSet);
+                return new(status, NotSet, NotSet, NotSet, NotSet, NotSet);
             }
 
             var buffer = (byte*)NativeMemory.AllocZeroed(SETTING_SIZE + APPLICATION_SIZE);
@@ -463,14 +464,16 @@ public sealed partial class FrameOptimization
                 status = loadSettings(session);
                 if (status != 0)
                 {
-                    return new(status, NotSet, NotSet, NotSet, NotSet);
+                    return new(status, NotSet, NotSet, NotSet, NotSet, NotSet);
                 }
 
                 var globalMode = NotSet;
+                var globalRequested = NotSet;
                 nint globalProfile = nint.Zero;
                 if (getGlobal(session, &globalProfile) == 0 && globalProfile != nint.Zero)
                 {
-                    globalMode = ReadSetting(session, globalProfile, VRR_MODE, buffer, getSetting);
+                    globalMode      = ReadSetting(session, globalProfile, VRR_MODE, buffer, getSetting);
+                    globalRequested = ReadSetting(session, globalProfile, VRR_REQUEST_STATE, buffer, getSetting);
                 }
 
                 var appBuffer = buffer + SETTING_SIZE;
@@ -483,7 +486,7 @@ public sealed partial class FrameOptimization
 
                 if (status != 0 || appProfile == nint.Zero)
                 {
-                    return new(status, NotSet, NotSet, NotSet, globalMode);
+                    return new(status, NotSet, NotSet, NotSet, globalMode, globalRequested);
                 }
 
                 return new(
@@ -491,7 +494,8 @@ public sealed partial class FrameOptimization
                     AppOverride: ReadSetting(session, appProfile, VRR_APP_OVERRIDE, buffer, getSetting),
                     AppMode: ReadSetting(session, appProfile, VRR_MODE, buffer, getSetting),
                     AppRequested: ReadSetting(session, appProfile, VRR_REQUEST_STATE, buffer, getSetting),
-                    GlobalMode: globalMode);
+                    GlobalMode: globalMode,
+                    GlobalRequested: globalRequested);
             }
             finally
             {
