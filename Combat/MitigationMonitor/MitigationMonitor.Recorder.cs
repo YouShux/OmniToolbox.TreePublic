@@ -39,6 +39,7 @@ public sealed partial class MitigationMonitor
                 ActionEffectHandler.MemberFunctionPointers.Receive,
                 OnActionEffect);
             lifetime.Add(ReceiveHook.Dispose);
+            lifetime.OnStopping(ReceiveHook.Disable);
             ReceiveHook.Enable();
 
             if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate, 100))
@@ -46,13 +47,15 @@ public sealed partial class MitigationMonitor
                 throw new InvalidOperationException("Mitigation monitor update registration failed.");
             }
 
-            lifetime.Add(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
+            lifetime.OnStopping(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
             DalamudServices.DutyState.DutyWiped += OnDutyWiped;
-            lifetime.Add(() => DalamudServices.DutyState.DutyWiped -= OnDutyWiped);
+            lifetime.OnStopping(() => DalamudServices.DutyState.DutyWiped -= OnDutyWiped);
+            DalamudServices.DutyState.DutyCompleted += OnDutyCompleted;
+            lifetime.OnStopping(() => DalamudServices.DutyState.DutyCompleted -= OnDutyCompleted);
             DalamudServices.ClientState.Logout += OnLogout;
-            lifetime.Add(() => DalamudServices.ClientState.Logout -= OnLogout);
+            lifetime.OnStopping(() => DalamudServices.ClientState.Logout -= OnLogout);
             DalamudServices.ClientState.TerritoryChanged += OnTerritoryChanged;
-            lifetime.Add(() => DalamudServices.ClientState.TerritoryChanged -= OnTerritoryChanged);
+            lifetime.OnStopping(() => DalamudServices.ClientState.TerritoryChanged -= OnTerritoryChanged);
 
             if (DalamudServices.ClientState.IsLoggedIn && !GameState.IsInPVPArea)
             {
@@ -177,7 +180,14 @@ public sealed partial class MitigationMonitor
                         action,
                         targetBattleChara,
                         source);
-                    var statuses = snapshotBuilder.Build(targetBattleChara, source, target, damage.Kind, now);
+                    var statuses = snapshotBuilder.Build(
+                        targetBattleChara,
+                        source,
+                        target,
+                        damage.Kind,
+                        damage.Blocked,
+                        damage.Parried,
+                        now);
                     combatLog.AddDamage(new(
                         MitigationRecordKind.Damage,
                         now,
@@ -229,7 +239,7 @@ public sealed partial class MitigationMonitor
 
             if (!pvpStateCleared)
             {
-                combatLog.ClearRealtime();
+                combatLog.FinalizeAndClearRealtime(DateTime.UtcNow);
                 pvpStateCleared = true;
                 lock (cacheSyncRoot)
                 {
@@ -343,10 +353,10 @@ public sealed partial class MitigationMonitor
         };
 
         private static uint GetShieldValue(ICharacter? target) =>
-            target == null || target.CurrentHp == 0
+            target == null || target.MaxHp == 0
                 ? 0
                 : (uint)Math.Max(0d, Math.Round(
-                    target.CurrentHp * target.ShieldPercentage / 100d,
+                    target.MaxHp * target.ShieldPercentage / 100d,
                     MidpointRounding.AwayFromZero));
 
         private static string GetJobName(ICharacter? character) =>
@@ -395,6 +405,20 @@ public sealed partial class MitigationMonitor
             }
         }
 
+        private void OnDutyCompleted(IDutyStateEventArgs _)
+        {
+            if (!DalamudServices.ClientState.IsLoggedIn || GameState.IsInPVPArea)
+            {
+                return;
+            }
+
+            combatLog.RecordDutyCompleted(DateTime.UtcNow);
+            lock (cacheSyncRoot)
+            {
+                snapshotBuilder.ClearTargetWindows();
+            }
+        }
+
         private void OnLogout
         (
             int _,
@@ -405,7 +429,7 @@ public sealed partial class MitigationMonitor
 
         private void ClearRuntimeState()
         {
-            combatLog.ClearRealtime();
+            combatLog.FinalizeAndClearRealtime(DateTime.UtcNow);
             pvpStateCleared = false;
             lock (cacheSyncRoot)
             {

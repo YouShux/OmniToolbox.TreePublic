@@ -54,7 +54,7 @@ public sealed partial class LootRollHistory
         OmniControls.InputInt("##lootReplaySaveCount", ref config.ReplaySaveCount, OmniTheme.Scale(96f));
         if (ImGui.IsItemDeactivatedAfterEdit())
         {
-            config.ReplaySaveCount = Math.Clamp(config.ReplaySaveCount, 1, MAX_LOOT_SESSIONS);
+            config.ReplaySaveCount = Math.Clamp(config.ReplaySaveCount, 1, MAX_LOOT_SAVE_COUNT);
             storage?.SetLootLimit(config.ReplaySaveCount);
             changed = true;
         }
@@ -69,7 +69,7 @@ public sealed partial class LootRollHistory
     {
         config.GlobalScale = float.IsFinite(config.GlobalScale) ? Math.Clamp(config.GlobalScale, 0.5f, 2f) : 1f;
         config.Opacity = float.IsFinite(config.Opacity) ? Math.Clamp(config.Opacity, 0f, 1f) : 0.7f;
-        config.ReplaySaveCount = Math.Clamp(config.ReplaySaveCount, 1, MAX_LOOT_SESSIONS);
+        config.ReplaySaveCount = Math.Clamp(config.ReplaySaveCount, 1, MAX_LOOT_SAVE_COUNT);
         if (!Enum.IsDefined(config.HideKeyModifier))
             config.HideKeyModifier = LootHotkeyModifier.None;
         if (!float.IsFinite(config.Position.X) || !float.IsFinite(config.Position.Y))

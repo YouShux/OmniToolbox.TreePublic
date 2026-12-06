@@ -31,26 +31,39 @@ public sealed unsafe partial class AutoHandlePartyInvite
 
             using var cellPadding = ImRaii.PushStyle(
                 ImGuiStyleVar.CellPadding,
-                new Vector2(ImGui.GetStyle().CellPadding.X, OmniTheme.Scale(2f)));
+                new Vector2(
+                    MathF.Max(ImGui.GetStyle().CellPadding.X, OmniTheme.Scale(8f)),
+                    OmniTheme.Scale(5f)));
             var rowContentHeight = MathF.Max(
                 OmniTheme.CheckboxSize(),
                 MathF.Max(OmniTheme.SmallButtonSize().Y, ImGui.GetFrameHeight()));
 
             var characterHeader = OmniLoc.Get(module, "Column.CharacterName");
             var worldHeader = OmniLoc.Get(module, "Column.World");
+            var partyHeader = OmniLoc.Get(module, "Column.Party");
+            var teleportHeader = OmniLoc.Get(module, "Column.Teleport");
             var actionHeader = OmniLoc.Get(module, "Common.Action");
             var acceptText = OmniLoc.Get(module, "Action.Accept");
             var declineText = OmniLoc.Get(module, "Action.Decline");
             var deleteLabel = OmniLoc.Get(module, "Common.Delete");
 
+            var checkboxWidth = OmniControls.MeasureCheckbox(string.Empty).X;
+            var enabledDesiredWidth = MathF.Max(checkboxWidth + OmniTheme.Scale(8f), OmniTheme.Scale(40f));
+            var toggleMinWidth = MathF.Max(
+                checkboxWidth,
+                MathF.Max(
+                    OmniTextMeasurements.Measure(partyHeader).X,
+                    OmniTextMeasurements.Measure(teleportHeader).X)) + OmniTheme.Scale(8f);
+            var toggleDesiredWidth = MathF.Max(toggleMinWidth + OmniTheme.Scale(24f), OmniTheme.Scale(84f));
             var modeWidth = MathF.Ceiling(
                 MathF.Max(
                     OmniControls.MeasureCombo(acceptText).X,
                     OmniControls.MeasureCombo(declineText).X));
             var deleteSize = OmniControls.CompactButtonSize(deleteLabel);
-            var actionGap = OmniTheme.Scale(4f);
+            var actionGap = MathF.Max(ImGui.GetStyle().ItemSpacing.X, OmniTheme.Scale(8f));
             var actionGroupWidth = modeWidth + actionGap + deleteSize.X;
-            var actionWidth = MathF.Max(OmniTextMeasurements.Measure(actionHeader).X, actionGroupWidth);
+            var actionMinWidth = MathF.Max(OmniTextMeasurements.Measure(actionHeader).X, actionGroupWidth);
+            var actionDesiredWidth = MathF.Max(actionMinWidth, actionGroupWidth + OmniTheme.Scale(20f));
 
             var nameWidth = MathF.Max(ImGui.GetFontSize() * 6f, OmniTextMeasurements.Measure(characterHeader).X);
             var worldWidth = MathF.Max(ImGui.GetFontSize() * 6f, OmniTextMeasurements.Measure(worldHeader).X);
@@ -76,9 +89,9 @@ public sealed unsafe partial class AutoHandlePartyInvite
             var deleteIndex = -1;
             using (var table = OmniControls.DataTable(
                        "##autoHandlePartyInviteRules",
-                       ["##autoHandlePartyInviteEnabled", characterHeader, worldHeader, actionHeader],
-                       [OmniControls.MeasureCheckbox(string.Empty).X, nameWidth, worldWidth, actionWidth],
-                       [OmniControls.MeasureCheckbox(string.Empty).X, nameWidth, worldWidth, actionWidth],
+                       ["##autoHandlePartyInviteEnabled", characterHeader, worldHeader, partyHeader, teleportHeader, actionHeader],
+                       [checkboxWidth, nameWidth, worldWidth, toggleMinWidth, toggleMinWidth, actionMinWidth],
+                       [enabledDesiredWidth, nameWidth, worldWidth, toggleDesiredWidth, toggleDesiredWidth, actionDesiredWidth],
                        out var detailLayout,
                        ImGuiTableFlags.Borders |
                        ImGuiTableFlags.RowBg |
@@ -114,6 +127,8 @@ public sealed unsafe partial class AutoHandlePartyInvite
                 {
                     OmniControls.TableHeader(characterHeader, rowContentHeight);
                     OmniControls.TableHeader(worldHeader, rowContentHeight);
+                    OmniControls.TableHeader(partyHeader, rowContentHeight);
+                    OmniControls.TableHeader(teleportHeader, rowContentHeight);
                     OmniControls.TableHeader(actionHeader, rowContentHeight);
                 }
 
@@ -151,6 +166,25 @@ public sealed unsafe partial class AutoHandlePartyInvite
                     else
                     {
                         OmniControls.TableWorldNameCentered(worldName, rowContentHeight);
+                    }
+
+                    var checkboxHeight = detailLayout ? OmniTheme.CheckboxSize() : rowContentHeight;
+                    OmniControls.NextTableField(partyHeader, detailLayout);
+                    OmniControls.CenterTableItem(new Vector2(OmniTheme.CheckboxSize()), checkboxHeight);
+                    var partyInvite = rule.PartyInvite;
+                    if (OmniControls.Checkbox("##partyInvite", ref partyInvite))
+                    {
+                        rule.PartyInvite = partyInvite;
+                        changed          = true;
+                    }
+
+                    OmniControls.NextTableField(teleportHeader, detailLayout);
+                    OmniControls.CenterTableItem(new Vector2(OmniTheme.CheckboxSize()), checkboxHeight);
+                    var teleportOffer = rule.TeleportOffer;
+                    if (OmniControls.Checkbox("##teleportOffer", ref teleportOffer))
+                    {
+                        rule.TeleportOffer = teleportOffer;
+                        changed            = true;
                     }
 
                     OmniControls.NextTableField(actionHeader, detailLayout);
@@ -206,7 +240,7 @@ public sealed unsafe partial class AutoHandlePartyInvite
 
             if (changed)
             {
-                module.ResetTracking();
+                module.ReevaluatePendingInvites();
             }
 
             return changed;

@@ -31,7 +31,7 @@ public sealed partial class LootRollHistory
 
         public HistoryStorage(string directory, int lootLimit)
         {
-            if (lootLimit is < 1 or > MAX_LOOT_SESSIONS)
+            if (lootLimit is < 1 or > MAX_LOOT_SAVE_COUNT)
                 throw new ArgumentOutOfRangeException(nameof(lootLimit));
 
             this.directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
@@ -67,7 +67,7 @@ public sealed partial class LootRollHistory
 
         public void SetLootLimit(int limit)
         {
-            if (limit is < 1 or > MAX_LOOT_SESSIONS)
+            if (limit is < 1 or > MAX_LOOT_SAVE_COUNT)
                 throw new ArgumentOutOfRangeException(nameof(limit));
 
             requests.Writer.TryWrite(new(0, LootLimit: limit));
@@ -268,9 +268,6 @@ public sealed partial class LootRollHistory
                     loot.Select(entry => entry.ID).Distinct().Count() != loot.Length)
                     throw new InvalidDataException("Loot history contains invalid entries.");
 
-                if (loot.Select(entry => entry.SessionID).Distinct().Count() > MAX_LOOT_SESSIONS)
-                    throw new InvalidDataException("Loot history contains too many sessions.");
-
                 foreach (var entry in loot)
                 {
                     if (entry.Status == LootStatus.Pending)
@@ -278,6 +275,8 @@ public sealed partial class LootRollHistory
                     history.Loot.Add(entry.Status == LootStatus.Pending ? entry with { Status = LootStatus.Interrupted } : entry);
                 }
                 history.Loot.Sort(static (left, right) => right.Time.CompareTo(left.Time));
+                if (TrimLoot(history.Loot))
+                    history.LootDirty = true;
             }
             catch (FileNotFoundException)
             {
@@ -363,27 +362,33 @@ public sealed partial class LootRollHistory
 
         private bool TrimLoot(List<LootRecord> loot)
         {
-            var sessions = loot.GroupBy(entry => entry.SessionID)
-                .Select(group => new
+            if (loot.Count <= lootLimit)
+                return false;
+
+            loot.Sort(static (left, right) => right.Time.CompareTo(left.Time));
+            var pendingCount = 0;
+            foreach (var entry in loot)
+            {
+                if (entry.Status == LootStatus.Pending)
+                    pendingCount++;
+            }
+
+            var finishedBudget = Math.Max(0, lootLimit - pendingCount);
+            var keptFinished = 0;
+            var removed = false;
+            for (var index = 0; index < loot.Count; index++)
+            {
+                if (loot[index].Status == LootStatus.Pending)
+                    continue;
+                if (keptFinished < finishedBudget)
                 {
-                    ID = group.Key,
-                    Time = group.Max(entry => entry.Time),
-                    Pending = group.Any(entry => entry.Status == LootStatus.Pending)
-                })
-                .OrderByDescending(session => session.Time)
-                .ToArray();
-            var retained = sessions.Take(lootLimit).Select(session => session.ID).ToHashSet();
-            foreach (var session in sessions)
-            {
-                if (session.Pending)
-                    retained.Add(session.ID);
+                    keptFinished++;
+                    continue;
+                }
+                loot.RemoveAt(index--);
+                removed = true;
             }
-            for (var index = sessions.Length - 1; index >= 0 && retained.Count > MAX_LOOT_SESSIONS; index--)
-            {
-                if (!sessions[index].Pending)
-                    retained.Remove(sessions[index].ID);
-            }
-            return loot.RemoveAll(entry => !retained.Contains(entry.SessionID)) > 0;
+            return removed;
         }
 
         private sealed record HistoryRequest(ulong CharacterID, RandomRoll? Roll = null, LootRecord? Loot = null,

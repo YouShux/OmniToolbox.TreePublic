@@ -95,25 +95,35 @@ public sealed partial class LootRollHistory
                     name = $"{name} ×{record.Count.ToString(CultureInfo.CurrentCulture)}";
                 var pendingPlayers = "—";
                 var pendingNames = "—";
-                if (record.Status == LootStatus.Pending)
+                var time = record.Time.ToLocalTime();
+                string info;
+                if (record.IsPersonal)
                 {
-                    if (record.Unassigned.Length > 0 || record.Participants.Length == 0)
-                        pendingNames = Text("PendingHint");
-                    else
+                    pendingPlayers = Text("PersonalLoot");
+                    info = string.Format(Text("PersonalRecordInfo"), name, GetAreaName(record.TerritoryID, record.DutyID),
+                        time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture));
+                }
+                else
+                {
+                    if (record.Status == LootStatus.Pending)
                     {
-                        var pending = record.Participants.Where(player => player.Choice == LootChoice.Pending).ToArray();
-                        if (pending.Length == 0)
-                            pendingNames = Text("NoPending");
+                        if (record.Unassigned.Length > 0 || record.Participants.Length == 0)
+                            pendingNames = Text("PendingHint");
                         else
                         {
-                            pendingPlayers = string.Join("、", pending.Select(player => player.PlayerName));
-                            pendingNames = string.Join("\n          ", pending.Select(player => GetPlayerName(player.PlayerName, player.HomeWorldID)));
+                            var pending = record.Participants.Where(player => player.Choice == LootChoice.Pending).ToArray();
+                            if (pending.Length == 0)
+                                pendingNames = Text("NoPending");
+                            else
+                            {
+                                pendingPlayers = string.Join("、", pending.Select(player => player.PlayerName));
+                                pendingNames = string.Join("\n          ", pending.Select(player => GetPlayerName(player.PlayerName, player.HomeWorldID)));
+                            }
                         }
                     }
+                    info = string.Format(Text("RecordInfo"), name, GetAreaName(record.TerritoryID, record.DutyID),
+                        time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture), pendingNames);
                 }
-                var time = record.Time.ToLocalTime();
-                var info = string.Format(Text("RecordInfo"), name, GetAreaName(record.TerritoryID, record.DutyID),
-                    time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture), pendingNames);
                 return new LootDisplayRow(record, time.ToString("HH:mm:ss", CultureInfo.CurrentCulture), name, pendingPlayers, info);
             }).ToArray() ?? [];
             randomRows = snapshot?.Rolls.Select(roll => new DisplayRow(
@@ -345,14 +355,20 @@ public sealed partial class LootRollHistory
             participantRows = participants.Select(player => new ParticipantDisplay(player,
                 player.PlayerName,
                 GetWorldName(player.HomeWorldID),
-                player.Choice == LootChoice.Pending ? Text(record.Unassigned.Length > 0 ? "Unknown" : "Pending")
+                player.Choice == LootChoice.Pending
+                    ? record.Winner is { } awarded && awarded.EntityID == player.EntityID
+                        ? Text("Obtained")
+                        : Text(record.Unassigned.Length > 0 ? "Unknown" : "Pending")
                     : GetChoiceName(player.Choice), player.Value?.ToString(CultureInfo.CurrentCulture) ?? "—")).ToArray();
-            detailHeading = $"{record.Time.ToLocalTime():MM-dd HH:mm:ss} · {GetAreaName(record.TerritoryID, record.DutyID)}";
+            detailHeading = record.IsPersonal
+                ? $"{record.Time.ToLocalTime():MM-dd HH:mm:ss} · {GetAreaName(record.TerritoryID, record.DutyID)} · {Text("PersonalLoot")}"
+                : $"{record.Time.ToLocalTime():MM-dd HH:mm:ss} · {GetAreaName(record.TerritoryID, record.DutyID)}";
             detailStatus = Text(record.Status switch
             {
                 LootStatus.Pending => "Waiting",
                 LootStatus.Ended when record.Unassigned.Length == 0 && record.Participants.Length > 0 &&
-                                      record.Participants.All(player => player.Choice == LootChoice.Pass) => "AllPassed",
+                                      record.Participants.All(player => player.Choice == LootChoice.Pass)
+                    => record.IsPersonal ? "Passed" : "AllPassed",
                 LootStatus.Ended => "Ended",
                 LootStatus.Interrupted => "Interrupted",
                 _ => "Unknown"
@@ -392,7 +408,8 @@ public sealed partial class LootRollHistory
                         ImGui.TableNextColumn();
                         OmniControls.TablePlayerInfoCentered(participant.PlayerName, participant.WorldName, ImGui.GetTextLineHeight());
                         ImGui.TableNextColumn();
-                        if (player.Choice == LootChoice.Pending)
+                        if (player.Choice == LootChoice.Pending &&
+                            (record.Winner is null || record.Winner.EntityID != player.EntityID))
                         {
                             DrawCenteredCell(participant.Choice);
                             if (record.Unassigned.Length == 0)

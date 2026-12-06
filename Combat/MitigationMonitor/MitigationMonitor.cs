@@ -1,3 +1,4 @@
+using System.IO;
 using Dalamud.Interface.Textures;
 using OmenTools;
 using OmenTools.Extensions;
@@ -134,11 +135,25 @@ public sealed partial class MitigationMonitor : OmniModuleBase
         NormalizeConfig();
         combatLog.SetReplaySaveCount(config.ReplaySaveCount);
         var lifetime = Activation;
+
+        var historyStorage = new MitigationHistoryStorage(
+            Path.Combine(DalamudServices.PluginInterface.GetPluginConfigDirectory(), "TreeHouse", nameof(MitigationMonitor)),
+            combatLog);
+        combatLog.SetHistoryChangedHandler(historyStorage.EnqueueSave);
+        lifetime.AddAsync(historyStorage.DisposeAsync);
+        lifetime.Track(historyStorage.Completion);
+        lifetime.TrackStartup(historyStorage.Initialization);
+        lifetime.OnStopping(() =>
+        {
+            combatLog.FinalizeAndClearRealtime(DateTime.UtcNow);
+            combatLog.SetHistoryChangedHandler(null);
+            historyStorage.Stop();
+        });
+
         lifetime.Add(() =>
         {
             hotkey.Reset();
             recorder.Reset();
-            combatLog.ClearAll();
             overlay.ResetRuntime();
         });
         hotkey.Register(lifetime);

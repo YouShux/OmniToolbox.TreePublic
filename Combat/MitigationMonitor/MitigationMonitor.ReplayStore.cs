@@ -3,8 +3,11 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.Channels;
+using System.Threading.Tasks;
 using OmenTools;
 using OmenTools.OmenService;
+using TreeTools.IO;
 using static OmniToolbox.TreePublic.MitigationMonitor;
 
 namespace OmniToolbox.TreePublic;
@@ -19,6 +22,73 @@ public sealed partial class MitigationMonitor
             WriteIndented = true,
             Converters = { new JsonStringEnumConverter() }
         };
+
+        private static readonly JsonSerializerOptions CompactJSONOptions = new()
+        {
+            TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
+            WriteIndented = false,
+            Converters = { new JsonStringEnumConverter() }
+        };
+
+        public static string SerializeHistoryStore(IReadOnlyList<MitigationCombatHistory> items)
+        {
+            var store = new HistoryStoreDto
+            {
+                Version = HISTORY_STORE_VERSION,
+                SavedUTC = DateTime.UtcNow,
+                Items = new List<ReplayDto>(items.Count)
+            };
+            foreach (var item in items)
+            {
+                if (item.Records.Length == 0)
+                {
+                    continue;
+                }
+
+                var dto = ToDTO(item);
+                dto.Key = item.Key;
+                store.Items.Add(dto);
+            }
+
+            return JsonSerializer.Serialize(store, CompactJSONOptions);
+        }
+
+        public static MitigationCombatHistory[] DeserializeHistoryStore(string content)
+        {
+            if (string.IsNullOrWhiteSpace(content))
+            {
+                return [];
+            }
+
+            var store = JsonSerializer.Deserialize<HistoryStoreDto>(content, CompactJSONOptions);
+            if (store == null || store.Version != HISTORY_STORE_VERSION || store.Items == null)
+            {
+                throw new InvalidDataException("Unsupported or empty mitigation history store.");
+            }
+
+            var result = new List<MitigationCombatHistory>(Math.Min(store.Items.Count, MAX_HISTORY_STORE_ITEMS));
+            var usedKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var dto in store.Items)
+            {
+                if (result.Count >= MAX_HISTORY_STORE_ITEMS)
+                {
+                    break;
+                }
+
+                if (!TryCreateHistory(dto, out var history, out _))
+                {
+                    continue;
+                }
+
+                var key = !string.IsNullOrWhiteSpace(dto?.Key) && dto.Key.Length <= 64 && usedKeys.Add(dto.Key)
+                    ? dto.Key
+                    : $"P{Guid.NewGuid():N}";
+                usedKeys.Add(key);
+                result.Add(history with { Key = key });
+            }
+
+            return [.. result];
+        }
 
         public string Export(MitigationCombatHistory history)
         {
@@ -288,9 +358,20 @@ public sealed partial class MitigationMonitor
                 : result;
         }
 
+        private sealed class HistoryStoreDto
+        {
+            public int Version { get; set; } = HISTORY_STORE_VERSION;
+
+            public DateTime SavedUTC { get; set; }
+
+            public List<ReplayDto> Items { get; set; } = [];
+        }
+
         private sealed class ReplayDto
         {
             public int Version { get; set; } = EXPORT_VERSION;
+
+            public string? Key { get; set; }
 
             public DateTime ExportedUTC { get; set; }
 
@@ -373,6 +454,10 @@ public sealed partial class MitigationMonitor
 
         private const int EXPORT_VERSION = 1;
 
+        private const int HISTORY_STORE_VERSION = 1;
+
+        private const int MAX_HISTORY_STORE_ITEMS = 300;
+
         private const int MAX_REPLAY_RECORDS = 100_000;
 
         private const int MAX_STATUSES_PER_RECORD = 64;
@@ -382,6 +467,136 @@ public sealed partial class MitigationMonitor
         private const string EXPORT_DIRECTORY_NAME = "MitigationExports";
 
         private const string EXPORT_EXTENSION = ".omni-mitigation.json";
+
+        #endregion
+    }
+
+    internal sealed class MitigationHistoryStorage : IAsyncDisposable
+    {
+        private readonly string directory;
+        private readonly string filePath;
+        private readonly MitigationCombatLog combatLog;
+        private readonly Channel<MitigationCombatHistory[]> pendingSaves =
+            Channel.CreateBounded<MitigationCombatHistory[]>(new BoundedChannelOptions(1)
+            {
+                SingleReader = true,
+                FullMode = BoundedChannelFullMode.DropOldest,
+                AllowSynchronousContinuations = false
+            });
+        private readonly TaskCompletionSource initialization = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public MitigationHistoryStorage(string directory, MitigationCombatLog combatLog)
+        {
+            this.directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+            filePath = Path.Combine(this.directory, HISTORY_FILE_NAME);
+            this.combatLog = combatLog;
+            Completion = Task.Run(ProcessAsync);
+        }
+
+        public Task Initialization => initialization.Task;
+
+        public Task Completion { get; }
+
+        public void EnqueueSave(MitigationCombatHistory[] snapshot) =>
+            pendingSaves.Writer.TryWrite(snapshot);
+
+        public void Stop() => pendingSaves.Writer.TryComplete();
+
+        public async ValueTask DisposeAsync()
+        {
+            Stop();
+            await Completion.ConfigureAwait(false);
+        }
+
+        private async Task ProcessAsync()
+        {
+            try
+            {
+                await LoadExistingAsync().ConfigureAwait(false);
+                initialization.TrySetResult();
+            }
+            catch (Exception exception)
+            {
+                DalamudServices.PluginLog.Warning(exception, "[MitigationMonitor] 读取历史减伤回放失败。");
+                initialization.TrySetResult();
+            }
+
+            MitigationCombatHistory[]? latest = null;
+            while (await pendingSaves.Reader.WaitToReadAsync().ConfigureAwait(false))
+            {
+                while (pendingSaves.Reader.TryRead(out var next))
+                    latest = next;
+
+                await Task.Delay(250).ConfigureAwait(false);
+                while (pendingSaves.Reader.TryRead(out var newer))
+                    latest = newer;
+
+                if (latest is not null)
+                {
+                    await SaveSnapshotAsync(latest).ConfigureAwait(false);
+                    latest = null;
+                }
+            }
+
+            while (pendingSaves.Reader.TryRead(out var finalSnapshot))
+                latest = finalSnapshot;
+            if (latest is not null)
+                await SaveSnapshotAsync(latest).ConfigureAwait(false);
+        }
+
+        private async Task LoadExistingAsync()
+        {
+            var root = new DirectoryInfo(directory);
+            if (root.Exists && (root.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Mitigation history directory is a reparse point.");
+            if (!File.Exists(filePath))
+                return;
+            if ((File.GetAttributes(filePath) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Mitigation history file is a reparse point.");
+
+            await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                4096, useAsync: true);
+            if (stream.Length is <= 0 or > MAX_HISTORY_FILE_BYTES)
+                throw new InvalidDataException("Mitigation history file size is invalid.");
+
+            var bytes = new byte[(int)stream.Length];
+            await stream.ReadExactlyAsync(bytes).ConfigureAwait(false);
+            var loaded = MitigationReplayStore.DeserializeHistoryStore(Encoding.UTF8.GetString(bytes));
+            if (loaded.Length > 0)
+                combatLog.LoadPersistedHistory(loaded);
+        }
+
+        private async Task SaveSnapshotAsync(MitigationCombatHistory[] snapshot)
+        {
+            try
+            {
+                var root = new DirectoryInfo(directory);
+                if (root.Exists && (root.Attributes & FileAttributes.ReparsePoint) != 0)
+                    return;
+                root.Create();
+                if (File.Exists(filePath) && (File.GetAttributes(filePath) & FileAttributes.ReparsePoint) != 0)
+                    return;
+
+                var content = MitigationReplayStore.SerializeHistoryStore(snapshot);
+                if (Encoding.UTF8.GetByteCount(content) > MAX_HISTORY_FILE_BYTES)
+                {
+                    DalamudServices.PluginLog.Warning("[MitigationMonitor] 历史减伤回放体积超出上限，跳过持久化。");
+                    return;
+                }
+
+                await AtomicFile.WriteAllTextAsync(filePath, content, Encoding.UTF8).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                DalamudServices.PluginLog.Warning(exception, "[MitigationMonitor] 保存历史减伤回放失败。");
+            }
+        }
+
+        #region 常量
+
+        private const string HISTORY_FILE_NAME = "history.json";
+
+        private const int MAX_HISTORY_FILE_BYTES = 32 * 1024 * 1024;
 
         #endregion
     }

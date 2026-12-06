@@ -555,7 +555,7 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
         }
 
         var localPlayer = (Character*)localGameObject;
-        var isBound = GameState.TerritoryIntendedUse is not (TerritoryIntendedUse.OccultCrescent or TerritoryIntendedUse.Bozja) &&
+        var isBound = !IsAllowedDutyTerritory() &&
                       DalamudServices.Condition[ConditionFlag.BoundByDuty] &&
                       localGameObject->EventId.ContentId != EventHandlerContent.TreasureHuntDirector;
         RefreshVisibilityContext(objectManager, localPlayer);
@@ -1500,7 +1500,7 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
 
     private static bool ShouldSuspendByTerritory()
     {
-        if (GameState.TerritoryIntendedUse is TerritoryIntendedUse.OccultCrescent or TerritoryIntendedUse.Bozja)
+        if (IsAllowedDutyTerritory())
         {
             return false;
         }
@@ -1509,6 +1509,14 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
                GameState.IsInPVPArea ||
                GameState.TerritoryIntendedUse == TerritoryIntendedUse.IslandSanctuary;
     }
+
+    private static bool IsAllowedDutyTerritory() =>
+        GameState.TerritoryIntendedUse is
+            TerritoryIntendedUse.Eureka or
+            TerritoryIntendedUse.Bozja or
+            TerritoryIntendedUse.DelubrumReginae or
+            TerritoryIntendedUse.DelubrumReginaeSavage or
+            TerritoryIntendedUse.OccultCrescent;
 
     private static bool IsObjectIDInParty(uint objectID)
     {

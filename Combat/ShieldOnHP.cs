@@ -108,7 +108,7 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
     private void DrawShieldValue()
     {
         if (!TryGetShieldMetrics(out var metrics) ||
-            !TryGetHpBarComponent(out var parameterWidget, out var hpBar, out _) ||
+            !TryGetHpBarComponent(out var hpBar, out _) ||
             metrics.ShieldAmount == 0)
         {
             return;
@@ -129,16 +129,25 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
             shieldTextSize = OmniTextMeasurements.Measure(shieldText);
             shieldTextFontRevision = fontRevision;
         }
-        var position = new Vector2(
+        var viewportPos = ImGui.GetMainViewport().Pos;
+        var position = viewportPos + new Vector2(
             hpBar->AtkResNode.ScreenX + 64f * scale.X,
             hpBar->AtkResNode.ScreenY - shieldTextSize.Y + 5f * scale.Y);
-        if (GameWindowClip.IsCoveredByWindow(parameterWidget, position, position + shieldTextSize))
-        {
-            return;
-        }
+        var maximum = position + shieldTextSize + Vector2.One;
         var drawList = ImGui.GetBackgroundDrawList();
-        drawList.AddText(position + Vector2.One, 0x9D00A2FF, shieldText);
-        drawList.AddText(position, 0xFFFFFFFF, shieldText);
+        foreach (var clip in GameWindowClip.GetVisibleRegions())
+        {
+            if (maximum.X <= clip.Min.X || position.X >= clip.Max.X ||
+                maximum.Y <= clip.Min.Y || position.Y >= clip.Max.Y)
+            {
+                continue;
+            }
+
+            drawList.PushClipRect(clip.Min, clip.Max, true);
+            drawList.AddText(position + Vector2.One, 0x9D00A2FF, shieldText);
+            drawList.AddText(position, 0xFFFFFFFF, shieldText);
+            drawList.PopClipRect();
+        }
     }
 
     private static void OnParameterWidgetFinalize
@@ -150,7 +159,7 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
 
     private void OnUpdate(IFramework _)
     {
-        if (!TryGetHpBarComponent(out AtkUnitBase* _, out var hpBar, out var hpNineGrid))
+        if (!TryGetHpBarComponent(out var hpBar, out var hpNineGrid))
         {
             return;
         }
@@ -186,19 +195,16 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
 
     private static bool TryGetHpBarComponent
     (
-        out AtkUnitBase*      parameterWidget,
         out AtkComponentNode* hpBar,
         out AtkNineGridNode*  hpNineGrid
     )
     {
-        parameterWidget = null;
-        hpBar           = null;
-        hpNineGrid      = null;
-        if (!AddonHelper.TryGetByName(PARAMETER_WIDGET_ADDON_NAME, out parameterWidget) ||
+        hpBar      = null;
+        hpNineGrid = null;
+        if (!AddonHelper.TryGetByName(PARAMETER_WIDGET_ADDON_NAME, out var parameterWidget) ||
             parameterWidget->UldManager.LoadedState != AtkLoadState.Loaded ||
             !parameterWidget->IsVisible)
         {
-            parameterWidget = null;
             return false;
         }
 
@@ -232,14 +238,26 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
         }
 
         var data = &localPlayer->CharacterData;
-        if (data->Health == 0 || data->MaxHealth == 0 || data->ShieldValue == 0)
+        return TryComputeShieldMetrics(data->Health, data->MaxHealth, data->ShieldValue, out metrics);
+    }
+
+    internal static bool TryComputeShieldMetrics
+    (
+        uint              health,
+        uint              maxHealth,
+        byte              shieldValue,
+        out ShieldMetrics metrics
+    )
+    {
+        metrics = default;
+        if (health == 0 || maxHealth == 0 || shieldValue == 0)
         {
             return false;
         }
 
-        var shieldPercentage = data->ShieldValue / 100f;
+        var shieldPercentage = shieldValue / 100f;
         var hpPercentage = Math.Clamp(
-            (float)data->Health / data->MaxHealth,
+            (float)health / maxHealth,
             0f,
             1f);
         var overShieldPercentage = Math.Clamp(shieldPercentage - (1f - hpPercentage), 0f, 1f);
@@ -247,9 +265,9 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
             hpPercentage,
             Math.Clamp(shieldPercentage - overShieldPercentage, 0f, 1f),
             overShieldPercentage,
-            (uint)MathF.Round(
-                data->Health * shieldPercentage,
-                MidpointRounding.AwayFromZero));
+            (uint)Math.Max(0d, Math.Round(
+                maxHealth * (double)shieldValue / 100d,
+                MidpointRounding.AwayFromZero)));
         return true;
     }
 
@@ -500,7 +518,7 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
     private static byte ToColorByte(float value) =>
         (byte)Math.Clamp((int)MathF.Round(value * byte.MaxValue), byte.MinValue, byte.MaxValue);
 
-    private readonly struct ShieldMetrics
+    internal readonly struct ShieldMetrics
     (
         float hpPercentage,
         float shieldPercentage,
