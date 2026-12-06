@@ -19,7 +19,9 @@ public sealed partial class MitigationMonitor
         private readonly List<MitigationCombatHistory>      history                        = new(40);
         private readonly Dictionary<uint, MitigationRecord> lastDamageByTarget             = [];
         private readonly HashSet<uint>                      deadTargets                    = [];
+        private Action<MitigationCombatHistory[]>?          onHistoryChanged;
         private DateTime?                                   combatStartUTC;
+        private string                                      combatZoneName                 = string.Empty;
         private long                                        recordsVersion;
         private long                                        historyVersion;
         private int                                         replaySaveCount                = Math.Clamp(replaySaveCount, 1, 300);
@@ -29,6 +31,58 @@ public sealed partial class MitigationMonitor
         public long RecordsVersion => Interlocked.Read(ref recordsVersion);
 
         public long HistoryVersion => Interlocked.Read(ref historyVersion);
+
+        public void SetHistoryChangedHandler(Action<MitigationCombatHistory[]>? handler)
+        {
+            lock (syncRoot)
+            {
+                onHistoryChanged = handler;
+            }
+        }
+
+        public void LoadPersistedHistory(IReadOnlyList<MitigationCombatHistory> persisted)
+        {
+            if (persisted.Count == 0)
+            {
+                return;
+            }
+
+            MitigationCombatHistory[]? snapshot = null;
+            Action<MitigationCombatHistory[]>? handler = null;
+            lock (syncRoot)
+            {
+                var changed = false;
+                foreach (var item in persisted)
+                {
+                    if (item.Records.Length == 0 || HasMatchingReplayNoLock(item))
+                    {
+                        continue;
+                    }
+
+                    history.Add(item);
+                    changed = true;
+                }
+
+                if (!changed)
+                {
+                    return;
+                }
+
+                history.Sort(static (left, right) => right.EndUTC.CompareTo(left.EndUTC));
+                historyVersion++;
+                var trimmed = TrimHistoryNoLock();
+                if (trimmed)
+                {
+                    snapshot = history.ToArray();
+                    handler  = onHistoryChanged;
+                }
+            }
+
+            if (snapshot is not null)
+            {
+                handler?.Invoke(snapshot);
+            }
+        }
 
         public bool ShouldSuppressWrites()
         {
@@ -66,6 +120,11 @@ public sealed partial class MitigationMonitor
             lock (syncRoot)
             {
                 combatStartUTC ??= record.TimestampUTC;
+                if (string.IsNullOrEmpty(combatZoneName))
+                {
+                    combatZoneName = GetCurrentZoneDisplayName();
+                }
+
                 record = record with
                 {
                     Elapsed = record.TimestampUTC - combatStartUTC.Value
@@ -136,6 +195,8 @@ public sealed partial class MitigationMonitor
 
         public void RecordWipe(DateTime now)
         {
+            MitigationCombatHistory[]? snapshot = null;
+            Action<MitigationCombatHistory[]>? handler = null;
             lock (syncRoot)
             {
                 if (records.Count == 0)
@@ -182,16 +243,89 @@ public sealed partial class MitigationMonitor
 
                 suppressRecordsUntilNextCombat = true;
                 sawOutOfCombatAfterWipe        = false;
-                FinalizeCurrentNoLock(now);
+                if (FinalizeCurrentNoLock(now))
+                {
+                    snapshot = history.ToArray();
+                    handler  = onHistoryChanged;
+                }
+            }
+
+            if (snapshot is not null)
+            {
+                handler?.Invoke(snapshot);
+            }
+        }
+
+        public void RecordDutyCompleted(DateTime now)
+        {
+            MitigationCombatHistory[]? snapshot = null;
+            Action<MitigationCombatHistory[]>? handler = null;
+            lock (syncRoot)
+            {
+                if (records.Count == 0)
+                {
+                    ClearCurrentNoLock();
+                    return;
+                }
+
+                suppressRecordsUntilNextCombat = true;
+                sawOutOfCombatAfterWipe        = !DalamudServices.Condition[ConditionFlag.InCombat];
+                if (FinalizeCurrentNoLock(now))
+                {
+                    snapshot = history.ToArray();
+                    handler  = onHistoryChanged;
+                }
+            }
+
+            if (snapshot is not null)
+            {
+                handler?.Invoke(snapshot);
+            }
+        }
+
+        public void FinalizeAndClearRealtime(DateTime now)
+        {
+            MitigationCombatHistory[]? snapshot = null;
+            Action<MitigationCombatHistory[]>? handler = null;
+            lock (syncRoot)
+            {
+                if (FinalizeCurrentNoLock(now))
+                {
+                    snapshot = history.ToArray();
+                    handler  = onHistoryChanged;
+                }
+                else
+                {
+                    ClearCurrentNoLock();
+                }
+
+                suppressRecordsUntilNextCombat = false;
+                sawOutOfCombatAfterWipe        = false;
+            }
+
+            if (snapshot is not null)
+            {
+                handler?.Invoke(snapshot);
             }
         }
 
         public void SetReplaySaveCount(int value)
         {
+            MitigationCombatHistory[]? snapshot = null;
+            Action<MitigationCombatHistory[]>? handler = null;
             lock (syncRoot)
             {
                 replaySaveCount = Math.Clamp(value, 1, 300);
-                TrimHistoryNoLock();
+                if (TrimHistoryNoLock())
+                {
+                    snapshot = history.ToArray();
+                    handler  = onHistoryChanged;
+                }
+            }
+
+            if (snapshot is not null)
+            {
+                handler?.Invoke(snapshot);
             }
         }
 
@@ -255,6 +389,9 @@ public sealed partial class MitigationMonitor
 
         public string? AddImported(MitigationCombatHistory item)
         {
+            string? key;
+            MitigationCombatHistory[]? snapshot = null;
+            Action<MitigationCombatHistory[]>? handler = null;
             lock (syncRoot)
             {
                 foreach (var existing in history)
@@ -267,8 +404,17 @@ public sealed partial class MitigationMonitor
 
                 history.Insert(0, item);
                 historyVersion++;
-                return item.Key;
+                key      = item.Key;
+                snapshot = history.ToArray();
+                handler  = onHistoryChanged;
             }
+
+            if (snapshot is not null)
+            {
+                handler?.Invoke(snapshot);
+            }
+
+            return key;
         }
 
         public void ClearRealtime()
@@ -283,13 +429,26 @@ public sealed partial class MitigationMonitor
 
         public void ClearAll()
         {
+            MitigationCombatHistory[]? snapshot = null;
+            Action<MitigationCombatHistory[]>? handler = null;
             lock (syncRoot)
             {
+                var hadHistory = history.Count > 0;
                 ClearCurrentNoLock();
                 history.Clear();
                 historyVersion++;
                 suppressRecordsUntilNextCombat = false;
                 sawOutOfCombatAfterWipe        = false;
+                if (hadHistory)
+                {
+                    snapshot = [];
+                    handler  = onHistoryChanged;
+                }
+            }
+
+            if (snapshot is not null)
+            {
+                handler?.Invoke(snapshot);
             }
         }
 
@@ -299,29 +458,46 @@ public sealed partial class MitigationMonitor
             recordsVersion++;
         }
 
-        private void FinalizeCurrentNoLock(DateTime now)
+        private bool FinalizeCurrentNoLock(DateTime now)
         {
             if (records.Count == 0)
             {
-                return;
+                return false;
             }
 
             var snapshot = records.ToArray();
-            var key = now.Ticks.ToString("X", CultureInfo.InvariantCulture);
+            var ticks = now.Ticks;
+            var key = ticks.ToString("X", CultureInfo.InvariantCulture);
+            while (FindHistoryNoLock(key).HasValue)
+            {
+                ticks++;
+                key = ticks.ToString("X", CultureInfo.InvariantCulture);
+            }
+
             var startUTC = combatStartUTC ?? snapshot[0].TimestampUTC;
+            var endUTC = now < startUTC ? snapshot[^1].TimestampUTC : now;
+            if (endUTC < startUTC)
+            {
+                endUTC = startUTC;
+            }
+
+            var zoneName = string.IsNullOrWhiteSpace(combatZoneName)
+                ? GetCurrentZoneDisplayName()
+                : combatZoneName;
             history.Insert(0, new(
                 key,
                 snapshot,
                 startUTC,
-                now,
-                MitigationText.FormatElapsed(now - startUTC),
-                GetCurrentZoneDisplayName()));
+                endUTC,
+                MitigationText.FormatElapsed(endUTC - startUTC),
+                zoneName));
             historyVersion++;
             TrimHistoryNoLock();
             ClearCurrentNoLock();
+            return true;
         }
 
-        private void TrimHistoryNoLock()
+        private bool TrimHistoryNoLock()
         {
             var changed = false;
             while (history.Count > replaySaveCount)
@@ -334,6 +510,21 @@ public sealed partial class MitigationMonitor
             {
                 historyVersion++;
             }
+
+            return changed;
+        }
+
+        private bool HasMatchingReplayNoLock(MitigationCombatHistory candidate)
+        {
+            foreach (var existing in history)
+            {
+                if (existing.Key == candidate.Key || existing.MatchesReplay(candidate))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void ClearCurrentNoLock()
@@ -343,11 +534,17 @@ public sealed partial class MitigationMonitor
             lastDamageByTarget.Clear();
             deadTargets.Clear();
             combatStartUTC = null;
+            combatZoneName = string.Empty;
         }
 
         private TimeSpan GetElapsedNoLock(DateTime now)
         {
             combatStartUTC ??= now;
+            if (string.IsNullOrEmpty(combatZoneName))
+            {
+                combatZoneName = GetCurrentZoneDisplayName();
+            }
+
             return now - combatStartUTC.Value;
         }
 

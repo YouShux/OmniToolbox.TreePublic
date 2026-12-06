@@ -131,7 +131,7 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
                 return;
             }
 
-            var drawList = ImGui.GetForegroundDrawList();
+            var drawList = ImGui.GetBackgroundDrawList();
             var partyList = AddonHelper.GetByName<AddonPartyList>("_PartyList");
             var alliance1List = AddonHelper.GetByName<AddonAllianceListX>("_AllianceList1");
             var alliance2List = AddonHelper.GetByName<AddonAllianceListX>("_AllianceList2");
@@ -222,15 +222,10 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
             partyList->Y + partyList->PartyListAtkResNode->Y +
             memberNode->AtkResNode.Y * partyList->Scale +
             iconNode->Y * partyList->Scale + iconNode->Height * partyList->Scale / 2f);
-        var drawPosition = iconPosition + (new Vector2(-7f, -5f) + config.PartyIconOffset) * partyList->Scale;
-        if (GameWindowClip.IsCoveredByWindow(&partyList->AtkUnitBase, drawPosition, drawPosition + iconSize))
-        {
-            return;
-        }
         DrawReadyCheckIcon(
             drawList,
             status,
-            drawPosition,
+            iconPosition + (new Vector2(-7f, -5f) + config.PartyIconOffset) * partyList->Scale,
             iconSize,
             readyCheckTextureHandle,
             notPresentTextureHandle);
@@ -269,15 +264,10 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
             iconNode->X * allianceList->Scale + iconNode->Width * allianceList->Scale / 2f,
             allianceList->Y + memberNode->AtkResNode.Y * allianceList->Scale +
             iconNode->Y * allianceList->Scale + iconNode->Height * allianceList->Scale / 2f);
-        var drawPosition = iconPosition + config.AllianceIconOffset * allianceList->Scale;
-        if (GameWindowClip.IsCoveredByWindow(&allianceList->AtkUnitBase, drawPosition, drawPosition + iconSize))
-        {
-            return;
-        }
         DrawReadyCheckIcon(
             drawList,
             status,
-            drawPosition,
+            iconPosition + config.AllianceIconOffset * allianceList->Scale,
             iconSize,
             readyCheckTextureHandle,
             notPresentTextureHandle);
@@ -329,15 +319,10 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
             allianceList->Y + allianceNode->AtkResNode.Y * allianceList->Scale +
             memberNode->AtkResNode.Y * allianceList->Scale +
             iconNode->Y * allianceList->Scale + iconNode->Height * allianceList->Scale / 2f);
-        var drawPosition = iconPosition + config.CrossWorldAllianceIconOffset * allianceList->Scale;
-        if (GameWindowClip.IsCoveredByWindow(&allianceList->AtkUnitBase, drawPosition, drawPosition + iconSize))
-        {
-            return;
-        }
         DrawReadyCheckIcon(
             drawList,
             status,
-            drawPosition,
+            iconPosition + config.CrossWorldAllianceIconOffset * allianceList->Scale,
             iconSize,
             readyCheckTextureHandle,
             notPresentTextureHandle);
@@ -353,40 +338,47 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
         ImTextureID      notPresentTextureHandle
     )
     {
-        var min = PixelSnap(position);
-        var max = PixelSnap(position + size);
-        if (status == ReadyCheckStatus.MemberNotPresent)
+        var viewportPos = ImGui.GetMainViewport().Pos;
+        var min = PixelSnap(viewportPos + position);
+        var max = PixelSnap(viewportPos + position + size);
+        foreach (var clip in GameWindowClip.GetVisibleRegions())
         {
-            if (notPresentTextureHandle != nint.Zero)
+            if (max.X <= clip.Min.X || min.X >= clip.Max.X ||
+                max.Y <= clip.Min.Y || min.Y >= clip.Max.Y)
             {
-                drawList.AddImage(notPresentTextureHandle, min, max);
+                continue;
             }
 
-            return;
-        }
-
-        if (readyCheckTextureHandle == nint.Zero)
-        {
-            return;
-        }
-
-        if (status == ReadyCheckStatus.NotReady)
-        {
-            drawList.AddImage(
-                readyCheckTextureHandle,
-                min,
-                max,
-                new Vector2(0.5f, 0f),
-                Vector2.One);
-        }
-        else if (status == ReadyCheckStatus.Ready)
-        {
-            drawList.AddImage(
-                readyCheckTextureHandle,
-                min,
-                max,
-                Vector2.Zero,
-                new Vector2(0.5f, 1f));
+            drawList.PushClipRect(clip.Min, clip.Max, true);
+            if (status == ReadyCheckStatus.MemberNotPresent)
+            {
+                if (notPresentTextureHandle != nint.Zero)
+                {
+                    drawList.AddImage(notPresentTextureHandle, min, max);
+                }
+            }
+            else if (readyCheckTextureHandle != nint.Zero)
+            {
+                if (status == ReadyCheckStatus.NotReady)
+                {
+                    drawList.AddImage(
+                        readyCheckTextureHandle,
+                        min,
+                        max,
+                        new Vector2(0.5f, 0f),
+                        Vector2.One);
+                }
+                else if (status == ReadyCheckStatus.Ready)
+                {
+                    drawList.AddImage(
+                        readyCheckTextureHandle,
+                        min,
+                        max,
+                        Vector2.Zero,
+                        new Vector2(0.5f, 1f));
+                }
+            }
+            drawList.PopClipRect();
         }
     }
 

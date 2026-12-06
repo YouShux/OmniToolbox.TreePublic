@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Plugin.Services;
@@ -9,6 +8,7 @@ using OmenTools.Dalamud.Services.Game.Object.Abstractions.ObjectKinds;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
 using OmenTools.OmenService;
+using OmniToolbox.Combat;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
@@ -724,6 +724,7 @@ public sealed unsafe partial class AutoUseVariantAction : OmniModuleBase
 
     private static bool HasIncomingTankBusterOrAoe(IPlayerCharacter player)
     {
+        var combat = CombatDataCatalog.Current;
         foreach (var battleChara in CombatCharacterSnapshot.BattleCharas)
         {
             if (battleChara.IsDead ||
@@ -751,7 +752,7 @@ public sealed unsafe partial class AutoUseVariantAction : OmniModuleBase
                 continue;
             }
 
-            if (KnownVariantThreatActions.Contains(castActionID))
+            if (combat.IsAoeAction(castActionID) || combat.IsTankbusterAction(castActionID))
             {
                 return true;
             }
@@ -909,9 +910,10 @@ public sealed unsafe partial class AutoUseVariantAction : OmniModuleBase
 
     private static bool HasInvulnerableStatus(IBattleChara target)
     {
+        var combat = CombatDataCatalog.Current;
         foreach (var status in target.StatusList)
         {
-            if (InvulnerableStatuses.Contains(status.StatusID))
+            if (combat.IsInvincibleStatus(status.StatusID))
             {
                 return true;
             }
@@ -1000,20 +1002,6 @@ public sealed unsafe partial class AutoUseVariantAction : OmniModuleBase
     private const uint STATUS_VARIANT_SPIRIT_DART = 3359;
     private const uint STATUS_VARIANT_RAMPART = 3360;
     private const uint STATUS_VARIANT_RAMPART_BARRIER = 3405;
-
-    // 已知多变迷宫全屏 AOE / 死刑技能集合（补充通用结构特征，覆盖脚本型或无明显范围参数的读条）。
-    private static readonly FrozenSet<uint> KnownVariantThreatActions = new uint[]
-    {
-        30134, 30206, 33445, 33490, 35695, 35715,
-        45489, 45515, 45764, 46295, 46376, 46638, 46644
-    }.ToFrozenSet();
-
-    // 常见敌方无敌状态，避免对无敌目标浪费精神镖与锐眼追击。
-    private static readonly FrozenSet<uint> InvulnerableStatuses = new uint[]
-    {
-        325, 394, 529, 656, 671, 775, 776, 969, 981,
-        1570, 1697, 1829, 1936, 2413, 3039, 3052, 3054
-    }.ToFrozenSet();
 
     #endregion
 }

@@ -4,6 +4,7 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using KamiToolKit.Core.Primitives;
+using KamiToolKit.Services.Controllers;
 using KamiToolKit.UI;
 using KamiToolKit.UI.Nodes;
 using KamiToolKit.Core.Enums;
@@ -60,7 +61,6 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
     private LootWindow?                 window;
     private NativeOverlayController?    overlayController;
     private DutyLootTodoOverlayNode?    todoOverlayNode;
-    private DutyLootOverlayNode?        overlayNode;
     private uint                        activeDutyID;
     private bool                        exchangeDataPending;
     private long                        nextExchangeRetryAt;
@@ -104,17 +104,15 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
         overlayController = new();
         todoOverlayNode   = new(this);
         overlayController.AddNode(todoOverlayNode);
-        overlayNode = new DutyLootOverlayNode(this);
-        overlayController.AddNode(overlayNode);
         lifetime.Add(() =>
         {
             todoOverlayNode?.HideButtonNow();
             todoOverlayNode = null;
-            overlayNode?.HideButtonsNow();
-            overlayNode = null;
             overlayController?.Dispose();
             overlayController = null;
         });
+
+        InitializeFinderButtons(lifetime);
 
         if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate))
         {
@@ -216,16 +214,15 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
         }
     }
 
-    // 按钮挂在自有悬浮层 Addon 上，不进入 _ToDoList / ContentsFinder / RaidFinder 的节点树；
-    // 这些窗口刷新重建时会按自有结构遍历子节点，外来节点会让原生 RequestedUpdate 崩溃。
+    // _ToDoList 在刷新任务/副本列表时会批量销毁并复制子节点，按钮挂在与 _ToDoList 同层的 BehindUserInterface 浮层上；
+    // 该图层原生位于所有普通窗口（DepthLayer 4+）之下，遮挡时由游戏原生像素级裁剪且自动拦截点击。
     private sealed class DutyLootTodoOverlayNode : OverlayNode
     {
-        private readonly IconButtonNode     todoButton;
-        private readonly BackgroundTextNode todoTooltip;
+        private readonly IconButtonNode todoButton;
 
         public DutyLootTodoOverlayNode(DutyLootPreview module)
         {
-            todoButton                          = new()
+            todoButton = new()
             {
                 IconId = DUTY_LOOT_ICON_ID,
                 Size = new(44f, 44f),
@@ -233,8 +230,8 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                 IsVisible = false
             };
             todoButton.BackgroundNode.IsVisible = false;
+            todoButton.SetTextTooltip(OmniLoc.Get("Feature.DutyLootPreview.ButtonTooltip"));
             todoButton.AttachNode(this);
-            todoTooltip = CreateTooltip(this, todoButton);
         }
 
         public override OverlayLayer OverlayLayer => OverlayLayer.BehindUserInterface;
@@ -243,8 +240,8 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
 
         public void HideButtonNow()
         {
-            todoButton.IsVisible  = false;
-            todoTooltip.IsVisible = false;
+            todoButton.HideTooltip();
+            todoButton.IsVisible = false;
         }
 
         protected override void OnUpdate()
@@ -261,8 +258,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                 addon->RootNode == null || !addon->RootNode->IsVisible() ||
                 (((AtkUnitBase*)addon)->VisibilityFlags & 5) != 0)
             {
-                todoButton.IsVisible  = false;
-                todoTooltip.IsVisible = false;
+                HideButtonNow();
                 return;
             }
 
@@ -277,7 +273,10 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                                    ((AtkUnitBase*)addon)->IsVisible &&
                                    nameNode != null && nameNode->GetVisibility();
             if (!todoButton.IsVisible)
-                todoTooltip.IsVisible = false;
+            {
+                todoButton.HideTooltip();
+                return;
+            }
 
             if (nameNode != null)
             {
@@ -292,16 +291,6 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                     nameNode->ScreenY +
                     (nameHeight - todoButton.Height * scale.Y) * 0.5f +
                     TODO_BUTTON_Y_OFFSET * scale.Y);
-                if (GameWindowClip.IsCoveredByWindow(
-                        (AtkUnitBase*)addon,
-                        todoButton.Position,
-                        todoButton.Position + todoButton.Size * todoButton.Scale))
-                {
-                    HideButtonNow();
-                    return;
-                }
-
-                PositionTooltip(todoTooltip, todoButton);
             }
         }
 
@@ -347,53 +336,86 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
         #endregion
     }
 
-    private sealed class DutyLootOverlayNode : OverlayNode
+    private void InitializeFinderButtons(FeatureLifetime lifetime)
     {
-        private readonly TextButtonNode     finderButton;
-        private readonly TextButtonNode     raidFinderButton;
-        private readonly BackgroundTextNode finderTooltip;
-        private readonly BackgroundTextNode raidFinderTooltip;
-        private int                         buttonTheme = -1;
-
-        public DutyLootOverlayNode(DutyLootPreview module)
-        {
-            finderButton = CreateFinderButton(module);
-            finderButton.AttachNode(this);
-            finderTooltip = CreateTooltip(this, finderButton);
-
-            raidFinderButton = CreateFinderButton(module);
-            raidFinderButton.AttachNode(this);
-            raidFinderTooltip = CreateTooltip(this, raidFinderButton);
-        }
-
-        public override OverlayLayer OverlayLayer => OverlayLayer.AboveUserInterface;
-
-        public override bool HideWithNativeUi => false;
-
-        public void HideButtonsNow()
-        {
-            finderButton.IsVisible      = false;
-            finderTooltip.IsVisible     = false;
-            raidFinderButton.IsVisible  = false;
-            raidFinderTooltip.IsVisible = false;
-        }
-
-        protected override void OnUpdate()
-        {
-            var hidden = IsOverlayHidden();
-            IsVisible = !hidden;
-            UpdateFinderButtons(hidden);
-        }
-
-        private void UpdateFinderButtons(bool hidden)
-        {
-            if (!hidden && DalamudServices.ClientState.IsLoggedIn)
+        AddFinderButton(
+            lifetime,
+            "ContentsFinder",
+            static addon => (nint)((AddonContentsFinder*)addon)->ClearSelectionButton,
+            static () =>
             {
-                var theme = (int)AtkStage.Instance()->AtkUIColorHolder->ActiveColorThemeType;
-                if (buttonTheme != theme)
+                var agent = AgentContentsFinder.Instance();
+                return agent != null && agent->IsAddonShown() &&
+                       agent->SelectedDuty.ContentType == ContentsType.Regular &&
+                       agent->SelectedDuty.Id != 0;
+            });
+        AddFinderButton(
+            lifetime,
+            "RaidFinder",
+            static addon => (nint)((AddonRaidFinder*)addon)->UnselectButton,
+            static () =>
+            {
+                var raidAgent = AgentRaidFinder.Instance();
+                return raidAgent != null && raidAgent->IsAddonShown() &&
+                       raidAgent->InterfaceSub.SelectedDutyId > 0;
+            });
+    }
+
+    private void AddFinderButton
+    (
+        FeatureLifetime                    lifetime,
+        string                             addonName,
+        Func<nint, nint>                   getAnchorButton,
+        Func<bool>                         hasSelectedDuty
+    )
+    {
+        TextButtonNode? button = null;
+        var buttonTheme = -1;
+        var controller = new AddonController
+        {
+            AddonName = addonName,
+            OnUpdate = addon =>
+            {
+                if (!addon->IsAddonAndNodesReady() || addon->RootNode == null)
+                    return;
+
+                var anchorButton = (AtkComponentButton*)getAnchorButton((nint)addon);
+                var anchor = anchorButton != null ? anchorButton->OwnerNode : null;
+                if (anchor == null)
                 {
-                    // 登录后的首次显示及主题切换时，重新解析按钮纹理和文字颜色。
-                    foreach (var button in new[] { finderButton, raidFinderButton })
+                    if (button is not null)
+                        button.IsVisible = false;
+                    return;
+                }
+
+                if (button is null)
+                {
+                    button = new()
+                    {
+                        String = OmniLoc.Get("Feature.DutyLootPreview.Button"),
+                        OnClick = ToggleWindow,
+                        IsVisible = false
+                    };
+                    button.SetTextTooltip(OmniLoc.Get("Feature.DutyLootPreview.ButtonTooltip"));
+                    button.AttachNode(addon);
+                    NativeNodeDetach.UpdateNodeLists(addon);
+                    buttonTheme = -1;
+                }
+
+                var hidden = IsOverlayHidden();
+                var anchorNode = (AtkResNode*)anchor;
+                if (hidden || !addon->IsVisible || !anchorNode->IsVisible() ||
+                    !TryGetPositionInRoot(addon, anchorNode, out var anchorPosition, out var anchorScale))
+                {
+                    button.HideTooltip();
+                    button.IsVisible = false;
+                    return;
+                }
+
+                if (DalamudServices.ClientState.IsLoggedIn)
+                {
+                    var theme = (int)AtkStage.Instance()->AtkUIColorHolder->ActiveColorThemeType;
+                    if (buttonTheme != theme)
                     {
                         ((SimpleNineGridNode)button.BackgroundNode).TexturePath = "ui/uld/ButtonA.tex";
                         button.LabelNode.TextColor                              = ColorHelper.GetColor(50);
@@ -401,90 +423,72 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                         button.LabelNode.TextFlags                              = theme == 0
                             ? button.LabelNode.TextFlags | TextFlags.Emboss
                             : button.LabelNode.TextFlags & ~TextFlags.Emboss;
+                        buttonTheme = theme;
                     }
-
-                    buttonTheme = theme;
                 }
-            }
 
-            AtkUnitBase* contentsAddon = null;
-            AtkComponentButton* contentsAnchor = null;
-            if (!hidden &&
-                AddonHelper.TryGetByName<AddonContentsFinder>("ContentsFinder", out var contentsFinder) &&
-                ((AtkUnitBase*)contentsFinder)->IsAddonAndNodesReady())
+                var size = new Vector2(112f, anchorNode->Height);
+                if (button.Size != size)
+                    button.Size = size;
+                if (button.Scale != anchorScale)
+                    button.Scale = anchorScale;
+                var position = new Vector2(
+                    anchorPosition.X - (button.Width + 6f) * anchorScale.X,
+                    anchorPosition.Y);
+                if (button.Position != position)
+                    button.Position = position;
+                button.IsVisible = true;
+                button.IsEnabled = DalamudServices.ClientState.IsLoggedIn && hasSelectedDuty();
+            },
+            OnFinalize = addon =>
             {
-                contentsAddon  = (AtkUnitBase*)contentsFinder;
-                contentsAnchor = contentsFinder->ClearSelectionButton;
+                if (button is null)
+                    return;
+
+                NativeNodeDetach.DetachAndDestroyComponent(button);
+                NativeNodeDetach.UpdateNodeLists(addon);
+                button      = null;
+                buttonTheme = -1;
             }
-
-            var agent = AgentContentsFinder.Instance();
-            UpdateFinderButton(
-                contentsAddon,
-                contentsAnchor,
-                finderButton,
-                agent != null && agent->IsAddonShown() && agent->SelectedDuty.ContentType == ContentsType.Regular &&
-                agent->SelectedDuty.Id != 0);
-
-            AtkUnitBase* raidAddon = null;
-            AtkComponentButton* raidAnchor = null;
-            if (!hidden &&
-                AddonHelper.TryGetByName<AddonRaidFinder>("RaidFinder", out var raidFinder) &&
-                ((AtkUnitBase*)raidFinder)->IsAddonAndNodesReady())
-            {
-                raidAddon  = (AtkUnitBase*)raidFinder;
-                raidAnchor = raidFinder->UnselectButton;
-            }
-
-            var raidAgent = AgentRaidFinder.Instance();
-            UpdateFinderButton(
-                raidAddon,
-                raidAnchor,
-                raidFinderButton,
-                raidAgent != null && raidAgent->IsAddonShown() && raidAgent->InterfaceSub.SelectedDutyId > 0);
-        }
-
-        private static TextButtonNode CreateFinderButton(DutyLootPreview module) => new()
-        {
-            String = OmniLoc.Get("Feature.DutyLootPreview.Button"),
-            OnClick = module.ToggleWindow,
-            IsVisible = false
         };
+        lifetime.Add(controller.Dispose);
+        lifetime.OnStopping(controller.Disable);
+        controller.Enable();
+    }
 
-        private void UpdateFinderButton
-        (
-            AtkUnitBase*        addon,
-            AtkComponentButton* anchorButton,
-            TextButtonNode      button,
-            bool                hasSelectedDuty
-        )
+    private static bool TryGetPositionInRoot
+    (
+        AtkUnitBase* addon,
+        AtkResNode*  node,
+        out Vector2  position,
+        out Vector2  scale
+    )
+    {
+        position = Vector2.Zero;
+        scale    = Vector2.One;
+        if (addon == null || addon->RootNode == null || node == null)
+            return false;
+
+        var root = addon->RootNode;
+        var pos = new Vector2(node->X, node->Y);
+        pos -= new Vector2(node->OriginX * (node->ScaleX - 1f), node->OriginY * (node->ScaleY - 1f));
+        var localScale = new Vector2(node->ScaleX, node->ScaleY);
+        var parent = node->ParentNode;
+        while (parent != null && parent != root)
         {
-            var anchor = anchorButton != null ? anchorButton->OwnerNode : null;
-            button.IsVisible = addon != null && addon->IsVisible && anchor != null && anchor->IsVisible();
-            if (!button.IsVisible)
-            {
-                GetTooltip(button).IsVisible = false;
-                return;
-            }
-
-            var anchorNode = (AtkResNode*)anchor;
-            var anchorScale = anchorNode->GetScale();
-            button.Size     = new(112f, anchor->Height);
-            button.Scale    = anchorScale;
-            button.Position = new(
-                anchorNode->ScreenX - (button.Width + 6f) * anchorScale.X,
-                anchorNode->ScreenY);
-            if (GameWindowClip.IsCoveredByWindow(addon, button.Position, button.Position + button.Size * button.Scale))
-            {
-                button.IsVisible             = false;
-                GetTooltip(button).IsVisible = false;
-                return;
-            }
-            button.IsEnabled = DalamudServices.ClientState.IsLoggedIn && hasSelectedDuty;
-            PositionTooltip(GetTooltip(button), button);
+            pos *= new Vector2(parent->ScaleX, parent->ScaleY);
+            pos += new Vector2(parent->X, parent->Y);
+            pos -= new Vector2(parent->OriginX * (parent->ScaleX - 1f), parent->OriginY * (parent->ScaleY - 1f));
+            localScale *= new Vector2(parent->ScaleX, parent->ScaleY);
+            parent = parent->ParentNode;
         }
 
-        private BackgroundTextNode GetTooltip(NodeBase button) =>
-            button == finderButton ? finderTooltip : raidFinderTooltip;
+        if (parent != root)
+            return false;
+
+        position = pos;
+        scale    = localScale;
+        return true;
     }
 
     private static bool IsOverlayHidden()
@@ -492,41 +496,6 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
         var unitManager = RaptureAtkUnitManager.Instance();
         return DalamudServices.Condition.IsBetweenAreas || !UIModule.IsScreenReady() || GameState.IsInPVPArea ||
                (unitManager != null && unitManager->IsEditingHudLayout);
-    }
-
-    private static BackgroundTextNode CreateTooltip
-    (
-        NodeBase parent,
-        NodeBase button
-    )
-    {
-        var tooltip = new BackgroundTextNode
-        {
-            String = OmniLoc.Get("Feature.DutyLootPreview.ButtonTooltip"),
-            IsVisible = false
-        };
-        tooltip.AlignmentType    = AlignmentType.Center;
-        tooltip.TextColor        = ColorHelper.GetColor(50);
-        tooltip.TextOutlineColor = ColorHelper.GetColor(7);
-        tooltip.FontType         = FontType.Axis;
-        tooltip.FontSize         = 18;
-        tooltip.Size             = tooltip.TextNode.GetTextDrawSize(false) + new Vector2(24f, 8f);
-        tooltip.AttachNode(parent);
-        button.AddEvent(AtkEventType.MouseOver, () => tooltip.IsVisible = button.IsVisible);
-        button.AddEvent(AtkEventType.MouseOut, () => tooltip.IsVisible = false);
-        return tooltip;
-    }
-
-    private static void PositionTooltip
-    (
-        BackgroundTextNode tooltip,
-        NodeBase           button
-    )
-    {
-        tooltip.Scale    = Vector2.One;
-        tooltip.Position = button.Position + new Vector2(
-            (button.Width * button.Scale.X - tooltip.Width) * 0.5f,
-            -tooltip.Height - 4f);
     }
 
     public sealed class Config

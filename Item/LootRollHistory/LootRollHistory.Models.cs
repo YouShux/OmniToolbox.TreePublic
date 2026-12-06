@@ -14,6 +14,7 @@ public sealed partial class LootRollHistory
         public uint TerritoryID { get; init; }
         public uint DutyID { get; init; }
         public Guid SessionID { get; init; }
+        public bool IsPersonal { get; init; }
     }
 
     private enum LootChoice
@@ -37,7 +38,7 @@ public sealed partial class LootRollHistory
 
     private const int MAX_LOOT_PARTICIPANTS = 48;
     private const int MAX_UNASSIGNED_EVENTS = 64;
-    private const int MAX_LOOT_SESSIONS = 200;
+    private const int MAX_LOOT_SAVE_COUNT = 1000;
 
     #endregion
 }

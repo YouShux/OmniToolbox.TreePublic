@@ -54,6 +54,9 @@ public sealed unsafe partial class LootRollHistory : OmniModuleBase
             ["Feature.LootRollHistory.Need"] = "Feature.LootRollHistory.Need",
             ["Feature.LootRollHistory.Greed"] = "Feature.LootRollHistory.Greed",
             ["Feature.LootRollHistory.Pass"] = "Feature.LootRollHistory.Pass",
+            ["Feature.LootRollHistory.Passed"] = "Feature.LootRollHistory.Passed",
+            ["Feature.LootRollHistory.PersonalLoot"] = "Feature.LootRollHistory.PersonalLoot",
+            ["Feature.LootRollHistory.PersonalRecordInfo"] = "Feature.LootRollHistory.PersonalRecordInfo",
             ["Feature.LootRollHistory.Pending"] = "Feature.LootRollHistory.Pending",
             ["Feature.LootRollHistory.PendingHint"] = "Feature.LootRollHistory.PendingHint",
             ["Feature.LootRollHistory.NoPending"] = "Feature.LootRollHistory.NoPending",
@@ -163,6 +166,8 @@ public sealed unsafe partial class LootRollHistory : OmniModuleBase
         var observer = new LootRollObserver(OnLootNotice);
         activation.Add(observer);
         lootTrackingSupported = observer.IsSupported;
+        if (!lootTrackingSupported)
+            DalamudServices.PluginLog.Warning("[LootRollHistory] 动态解析战利品封包操作码失败：{Summary}", ZoneOpcodeResolver.DiagnosticSummary);
         CaptureLoot();
         activation.OnStopping(() =>
         {
@@ -211,8 +216,8 @@ public sealed unsafe partial class LootRollHistory : OmniModuleBase
     private void OnFrameworkUpdate(IFramework _)
     {
         RefreshCharacter();
-        CaptureLoot();
         DrainLootNotices();
+        CaptureLoot();
         SyncLootPresence();
         window?.UpdateHotkey();
     }

@@ -14,16 +14,10 @@ public sealed partial class MitigationMonitor
         {
             DamageKind.Physical => Physical,
             DamageKind.Magical => Magical,
-            _ => Math.Max(Physical, Magical)
+            _ => Special
         };
 
-        public int DisplayValueFor(DamageKind kind)
-        {
-            var value = PercentValueFor(kind);
-            return value > 0 ? value : Special;
-        }
-
-        public bool HasPercentMitigation => Physical > 0 || Magical > 0;
+        public bool HasPercentMitigation => Physical > 0 || Magical > 0 || Special > 0;
     }
 
     internal readonly record struct ActionDisplayInfo(string Name);

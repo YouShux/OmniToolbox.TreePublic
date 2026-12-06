@@ -37,9 +37,6 @@ public sealed partial class LootRollHistory
                 if (!records.TryAdd(entry.ID, entry) && !SameLootRecord(records[entry.ID], entry))
                     throw new HistoryImportException(entry.ID);
 
-            if (imported.Records.Select(entry => entry.SessionID).Distinct().Count() > MAX_LOOT_SESSIONS)
-                throw new InvalidDataException("Loot export contains too many sessions.");
-
             cancellationToken.ThrowIfCancellationRequested();
             var completion = new TaskCompletionSource<LootRecord[]>(TaskCreationOptions.RunContinuationsAsynchronously);
             var request = new LootImport([.. records.Values], cancellationToken, completion);
