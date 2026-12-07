@@ -14,22 +14,24 @@ public sealed partial class AutoSortItems
         public bool Draw(Settings config)
         {
             var changed = false;
+            var sortArmouryLabel = OmniLoc.Get("Feature.AutoSortItems.SortArmouryOnJobChange");
+            var autoMergeLabel = OmniLoc.Get("Feature.AutoSortItems.AutoMerge");
+            var saddlebagMergeButtonLabel = OmniLoc.Get("Feature.AutoSortItems.SaddlebagMergeButton");
+            var helpSpacing = OmniTheme.Scale(4f);
+            var helpSize = OmniControls.HelpIconSize();
             using (var optionsTable = OmniControls.SettingsTable(
                        "##autoSortItemsOptions",
-                       [OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.AutoSortItems.SortArmouryOnJobChange")),
-                    OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.AutoSortItems.AutoMerge"))],
-                       ["##sortArmouryOnJobChange", "##autoMerge"],
-                       flags: ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX, columnsPerRow: 2))
+                       [OmniControls.MeasureCheckbox(sortArmouryLabel),
+                    OmniControls.MeasureCheckbox(autoMergeLabel),
+                    OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(saddlebagMergeButtonLabel), helpSize], helpSpacing)],
+                       ["##sortArmouryOnJobChange", "##autoMerge", "##saddlebagMergeButton"],
+                       flags: ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX, columnsPerRow: 3))
             {
                 if (optionsTable)
                 {
-                    ImGui.TableNextRow();
                     ImGui.TableNextColumn();
-
                     var sortArmouryOnJobChange = config.SortArmouryOnJobChange;
-                    if (OmniControls.Checkbox(
-                            OmniLoc.Get("Feature.AutoSortItems.SortArmouryOnJobChange"),
-                            ref sortArmouryOnJobChange))
+                    if (OmniControls.Checkbox(sortArmouryLabel, ref sortArmouryOnJobChange))
                     {
                         config.SortArmouryOnJobChange = sortArmouryOnJobChange;
                         changed                       = true;
@@ -37,11 +39,23 @@ public sealed partial class AutoSortItems
 
                     ImGui.TableNextColumn();
                     var autoMerge = config.AutoMerge;
-                    if (OmniControls.Checkbox(OmniLoc.Get("Feature.AutoSortItems.AutoMerge"), ref autoMerge))
+                    if (OmniControls.Checkbox(autoMergeLabel, ref autoMerge))
                     {
                         config.AutoMerge = autoMerge;
                         changed          = true;
                     }
+
+                    ImGui.TableNextColumn();
+                    var showSaddlebagMergeButton = config.ShowSaddlebagMergeButton;
+                    if (OmniControls.Checkbox(saddlebagMergeButtonLabel, ref showSaddlebagMergeButton))
+                    {
+                        config.ShowSaddlebagMergeButton = showSaddlebagMergeButton;
+                        changed                         = true;
+                    }
+                    ImGui.SameLine(0f, helpSpacing);
+                    OmniControls.HelpIcon(
+                        OmniLoc.Get("Feature.AutoSortItems.SaddlebagMergeButtonHelp"),
+                        referenceText: saddlebagMergeButtonLabel);
                 }
             }
 

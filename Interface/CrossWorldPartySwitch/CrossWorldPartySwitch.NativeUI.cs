@@ -46,7 +46,7 @@ public sealed unsafe partial class CrossWorldPartySwitch
 
     private void OnPartyMemberListSync(AtkUnitBase* addon)
     {
-        if (addon == null || !addon->IsAddonAndNodesReady() || addon->RootNode == null)
+        if (addon == null || !addon->IsFullyLoaded() || addon->RootNode == null)
             return;
 
         if (attachedAddonAddress != nint.Zero && attachedAddonAddress != (nint)addon)
@@ -135,7 +135,7 @@ public sealed unsafe partial class CrossWorldPartySwitch
 
         RestoreNativeRowLayout(addon);
 
-        if (addon != null && addon->IsAddonAndNodesReady())
+        if (addon != null && addon->IsFullyLoaded() && addon->RootNode != null)
             NativeNodeDetach.UpdateNodeLists(addon);
 
         attachedAddonAddress = nint.Zero;
@@ -163,8 +163,9 @@ public sealed unsafe partial class CrossWorldPartySwitch
             OnClick   = StartConversion
         };
 
-        if (referenceButton->ButtonTextNode != null && referenceButton->ButtonTextNode->FontSize > 0)
-            switchButton.LabelNode.FontSize = referenceButton->ButtonTextNode->FontSize;
+        var referenceTextNode = GetButtonTextNode(referenceButton);
+        if (referenceTextNode != null && referenceTextNode->FontSize > 0)
+            switchButton.LabelNode.FontSize = referenceTextNode->FontSize;
 
         // 挂在 Addon 根节点而非受时间轴 TL 80 驱动的容器节点 27 内，避免原生动画遍历子节点冲突。
         switchButton.AttachNode(addon);
@@ -299,7 +300,7 @@ public sealed unsafe partial class CrossWorldPartySwitch
     private void RestoreNativeRowLayout(AtkUnitBase* addon)
     {
         if (!layoutApplied || !hasLayoutSnapshot || addon == null ||
-            layoutAddonAddress != (nint)addon || !addon->IsAddonAndNodesReady())
+            layoutAddonAddress != (nint)addon || !addon->IsFullyLoaded() || addon->RootNode == null)
         {
             layoutApplied = false;
             return;
@@ -331,34 +332,62 @@ public sealed unsafe partial class CrossWorldPartySwitch
         }
 
         layoutApplied = false;
+        NativeNodeDetach.UpdateNodeLists(addon);
+    }
+
+    // PartyMemberList.uld 的底部按钮组件数据中 Nodes[0] 为 0，原生不填充 ButtonTextNode，需要按子节点 ID 2 兜底。
+    private static AtkTextNode* GetButtonTextNode(AtkComponentButton* button)
+    {
+        if (button == null)
+            return null;
+
+        if (button->ButtonTextNode != null)
+            return button->ButtonTextNode;
+
+        var textNode = button->UldManager.SearchNodeById(BUTTON_TEXT_CHILD_NODE_ID);
+        return textNode != null && textNode->GetNodeType() == NodeType.Text
+            ? (AtkTextNode*)textNode
+            : null;
+    }
+
+    private static AtkResNode* GetButtonBackgroundNode(AtkComponentButton* button)
+    {
+        if (button == null)
+            return null;
+
+        return button->ButtonBGNode != null
+            ? button->ButtonBGNode
+            : button->UldManager.SearchNodeById(BUTTON_BACKGROUND_CHILD_NODE_ID);
     }
 
     private static bool IsButtonReady(AtkComponentButton* button) =>
         button != null &&
         button->OwnerNode != null &&
-        button->ButtonTextNode != null &&
-        button->ButtonBGNode != null &&
+        GetButtonTextNode(button) != null &&
+        GetButtonBackgroundNode(button) != null &&
         button->UldManager.SearchNodeById(BUTTON_COLLISION_CHILD_NODE_ID) != null;
 
     private static ButtonLayoutSnapshot CaptureButtonLayout(AtkComponentButton* button)
     {
         var ownerNode = (AtkResNode*)button->OwnerNode;
+        var textNode = GetButtonTextNode(button);
+        var backgroundNode = GetButtonBackgroundNode(button);
         var collisionNode = button->UldManager.SearchNodeById(BUTTON_COLLISION_CHILD_NODE_ID);
         return new(
             ownerNode->X,
             ownerNode->Y,
             ownerNode->Width,
-            button->ButtonTextNode->Width,
-            button->ButtonBGNode->Width,
+            textNode != null ? textNode->Width : ownerNode->Width,
+            backgroundNode != null ? backgroundNode->Width : ownerNode->Width,
             collisionNode != null ? collisionNode->Width : ownerNode->Width);
     }
 
     private static bool ApplyButtonLayout
     (
-        AtkComponentButton*        button,
-        in ButtonLayoutSnapshot    original,
-        float                      targetX,
-        ushort                     targetWidth
+        AtkComponentButton*     button,
+        in ButtonLayoutSnapshot original,
+        float                   targetX,
+        ushort                  targetWidth
     )
     {
         var changed = false;
@@ -374,8 +403,14 @@ public sealed unsafe partial class CrossWorldPartySwitch
 
         var delta = targetWidth - original.Width;
         ownerNode->SetWidth(targetWidth);
-        button->ButtonTextNode->SetWidth(ClampWidth(original.LabelWidth + delta));
-        button->ButtonBGNode->SetWidth(ClampWidth(original.BackgroundWidth + delta));
+
+        var textNode = GetButtonTextNode(button);
+        if (textNode != null)
+            textNode->SetWidth(ClampWidth(original.LabelWidth + delta));
+
+        var backgroundNode = GetButtonBackgroundNode(button);
+        if (backgroundNode != null)
+            backgroundNode->SetWidth(ClampWidth(original.BackgroundWidth + delta));
 
         var collisionNode = button->UldManager.SearchNodeById(BUTTON_COLLISION_CHILD_NODE_ID);
         if (collisionNode != null)
@@ -397,10 +432,13 @@ public sealed unsafe partial class CrossWorldPartySwitch
         ownerNode->SetPositionFloat(original.X, original.Y);
         ownerNode->SetWidth(original.Width);
 
-        if (button->ButtonTextNode != null)
-            button->ButtonTextNode->SetWidth(original.LabelWidth);
-        if (button->ButtonBGNode != null)
-            button->ButtonBGNode->SetWidth(original.BackgroundWidth);
+        var textNode = GetButtonTextNode(button);
+        if (textNode != null)
+            textNode->SetWidth(original.LabelWidth);
+
+        var backgroundNode = GetButtonBackgroundNode(button);
+        if (backgroundNode != null)
+            backgroundNode->SetWidth(original.BackgroundWidth);
 
         var collisionNode = button->UldManager.SearchNodeById(BUTTON_COLLISION_CHILD_NODE_ID);
         if (collisionNode != null)
@@ -494,26 +532,28 @@ public sealed unsafe partial class CrossWorldPartySwitch
 
     #region 常量
 
-    private const string PARTY_MEMBER_LIST_ADDON_NAME   = "PartyMemberList";
-    private const uint   BUTTON_CONTAINER_NODE_ID       = 27;
-    private const uint   SORT_BUTTON_NODE_ID            = 28;
-    private const uint   LEAVE_BUTTON_NODE_ID           = 29;
-    private const uint   DISBAND_BUTTON_NODE_ID         = 30;
-    private const uint   WORLD_PARTY_BUTTON_NODE_ID     = 31;
-    private const uint   SETTINGS_BUTTON_NODE_ID        = 33;
-    private const uint   CHAT_SETTINGS_BUTTON_NODE_ID   = 34;
-    private const uint   BUTTON_COLLISION_CHILD_NODE_ID = 4;
+    private const string PARTY_MEMBER_LIST_ADDON_NAME    = "PartyMemberList";
+    private const uint   BUTTON_CONTAINER_NODE_ID        = 27;
+    private const uint   SORT_BUTTON_NODE_ID             = 28;
+    private const uint   LEAVE_BUTTON_NODE_ID            = 29;
+    private const uint   DISBAND_BUTTON_NODE_ID          = 30;
+    private const uint   WORLD_PARTY_BUTTON_NODE_ID      = 31;
+    private const uint   SETTINGS_BUTTON_NODE_ID         = 33;
+    private const uint   CHAT_SETTINGS_BUTTON_NODE_ID    = 34;
+    private const uint   BUTTON_TEXT_CHILD_NODE_ID       = 2;
+    private const uint   BUTTON_BACKGROUND_CHILD_NODE_ID = 3;
+    private const uint   BUTTON_COLLISION_CHILD_NODE_ID  = 4;
 
     private const ushort COMPACT_CONTAINER_WIDTH  = 510;
-    private const ushort SHORT_BUTTON_WIDTH       = 86;
-    private const ushort WIDE_BUTTON_WIDTH        = 96;
+    private const ushort SHORT_BUTTON_WIDTH       = 84;
+    private const ushort WIDE_BUTTON_WIDTH        = 100;
     private const float  SORT_BUTTON_X            = 0f;
-    private const float  LEAVE_BUTTON_X           = 86f;
-    private const float  DISBAND_BUTTON_X         = 172f;
-    private const float  WORLD_PARTY_BUTTON_X     = 258f;
-    private const float  CROSS_WORLD_BUTTON_X     = 354f;
-    private const float  SETTINGS_BUTTON_X        = 452f;
-    private const float  CHAT_SETTINGS_BUTTON_X   = 480f;
+    private const float  LEAVE_BUTTON_X           = 84f;
+    private const float  DISBAND_BUTTON_X         = 168f;
+    private const float  WORLD_PARTY_BUTTON_X     = 252f;
+    private const float  CROSS_WORLD_BUTTON_X     = 352f;
+    private const float  SETTINGS_BUTTON_X        = 454f;
+    private const float  CHAT_SETTINGS_BUTTON_X   = 482f;
     private const float  POSITION_EPSILON         = 0.5f;
     private const float  POSITION_EPSILON_SQUARED = 0.25f;
 
