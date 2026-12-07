@@ -80,9 +80,10 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
             ["Feature.AutoMemoryCleanup.NotifyResultWithSystem"] = "Feature.AutoMemoryCleanup.NotifyResultWithSystem"
         });
 
-    private const int TERRITORY_SETTLE_SECONDS   = 2;
-    private const int SNAPSHOT_INTERVAL_SECONDS  = 2;
-    private const int AUTO_COOLDOWN_SECONDS      = 60;
+    private const int TERRITORY_SETTLE_SECONDS        = 2;
+    private const int SNAPSHOT_INTERVAL_SECONDS       = 2;
+    private const int AUTO_COOLDOWN_SECONDS           = 60;
+    private const int DISRUPTIVE_TRIM_COOLDOWN_SECONDS = 300;
 
     private readonly Settings            config;
     private readonly bool                isElevated;
@@ -90,6 +91,7 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
     private MemorySnapshot               latestSnapshot;
     private DateTime                     lastSnapshotUTC;
     private DateTime                     lastCleanupUTC;
+    private DateTime                     lastDisruptiveTrimUTC;
     private DateTime                     startedUTC;
     private DateTime                     territoryChangedUTC;
     private bool                         pendingTerritoryCleanup;
@@ -204,7 +206,48 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
             return;
         }
 
-        BeginCleanup(trigger.Value, policy.Regions);
+        var plan = ResolveExecutionPlan(
+            policy.Regions,
+            trigger.Value,
+            GameState.IsForeground,
+            nowUTC,
+            lastDisruptiveTrimUTC);
+        if (plan.Regions == CleanupRegion.None)
+        {
+            return;
+        }
+
+        BeginCleanup(trigger.Value, plan);
+    }
+
+    internal static CleanupExecutionPlan ResolveExecutionPlan
+    (
+        CleanupRegion  requestedRegions,
+        CleanupTrigger trigger,
+        bool           isForeground,
+        DateTime       nowUTC,
+        DateTime       lastDisruptiveTrimUTC
+    )
+    {
+        if (requestedRegions == CleanupRegion.None)
+        {
+            return new(CleanupRegion.None, false);
+        }
+
+        if (trigger == CleanupTrigger.Manual || !isForeground)
+        {
+            return new(requestedRegions, false);
+        }
+
+        // 游戏位于前台时，切图和定时清理不主动逐出进程工作集与系统文件缓存，避免引发大量缺页卡顿；仅内存超限时受冷却保护执行。
+        var isPressureTrigger = trigger is CleanupTrigger.MemoryThreshold or CleanupTrigger.ProcessLimit;
+        var allowDisruptiveTrim = isPressureTrigger &&
+            (lastDisruptiveTrimUTC == default ||
+             (nowUTC - lastDisruptiveTrimUTC).TotalSeconds >= DISRUPTIVE_TRIM_COOLDOWN_SECONDS);
+        var regions = allowDisruptiveTrim
+            ? requestedRegions
+            : requestedRegions & ~DISRUPTIVE_FOREGROUND_REGIONS;
+        return new(regions, true);
     }
 
     internal static CleanupTrigger? EvaluateAutoTrigger
@@ -227,11 +270,6 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
             return null;
         }
 
-        if (policy.CleanOnTerritoryChange && territoryReady)
-        {
-            return CleanupTrigger.TerritoryChange;
-        }
-
         if (policy.CleanOnThreshold &&
             snapshot.TotalPhysicalBytes > 0UL &&
             snapshot.SystemLoadPercent >= (uint)policy.MemoryThresholdPercent)
@@ -243,6 +281,11 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
             snapshot.ProcessWorkingSetBytes >= (ulong)policy.ProcessWorkingSetLimitMB * 1024UL * 1024UL)
         {
             return CleanupTrigger.ProcessLimit;
+        }
+
+        if (policy.CleanOnTerritoryChange && territoryReady)
+        {
+            return CleanupTrigger.TerritoryChange;
         }
 
         if (policy.CleanOnInterval &&
@@ -286,20 +329,23 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
 
     private void BeginCleanup
     (
-        CleanupTrigger trigger,
-        CleanupRegion  regions
+        CleanupTrigger       trigger,
+        CleanupExecutionPlan plan
     )
     {
-        if (IsBusy || regions == CleanupRegion.None)
+        if (IsBusy || plan.Regions == CleanupRegion.None)
         {
             return;
         }
 
         lastError = null;
         var elevated = isElevated;
-        var task = Task.Run(() => NativeMemoryCleaner.Execute(regions, trigger, elevated));
-        activeTask = task;
         var lifetime = IsEnabled ? Activation : InstanceLifetime;
+        var cancellationToken = lifetime.CancellationToken;
+        var task = Task.Run(
+            () => NativeMemoryCleaner.Execute(plan, trigger, elevated, cancellationToken),
+            cancellationToken);
+        activeTask = task;
         lifetime.Track(task);
     }
 
@@ -311,12 +357,26 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
         }
 
         activeTask = null;
+        if (completed.IsCanceled)
+        {
+            return;
+        }
+
         try
         {
             var result = completed.Result;
+            if (result.ExecutedRegions == CleanupRegion.None)
+            {
+                return;
+            }
+
             lastResult     = result;
             lastCleanupUTC = result.CompletedAtUTC;
-            lastError      = null;
+            if ((result.ExecutedRegions & DISRUPTIVE_FOREGROUND_REGIONS) != 0)
+            {
+                lastDisruptiveTrimUTC = result.CompletedAtUTC;
+            }
+            lastError = null;
             RefreshSnapshot(force: true, result.CompletedAtUTC);
 
             if (result.Trigger == CleanupTrigger.Manual || config.NotifyOnCleanup)

@@ -142,7 +142,7 @@ public sealed partial class AutoMemoryCleanup
         {
             if (OmniControls.SmallButton(cleanNowLabel, false))
             {
-                BeginCleanup(CleanupTrigger.Manual, policy.Regions);
+                BeginCleanup(CleanupTrigger.Manual, new(policy.Regions, false));
             }
         }
 

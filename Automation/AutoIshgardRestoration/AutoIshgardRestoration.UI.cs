@@ -89,7 +89,9 @@ public sealed partial class AutoIshgardRestoration
         if (chrome.ApplyCollapse(ref windowCollapsed) || windowCollapsed) return;
 
         var layout = OmniAutomationPanel.Arrange(framePosition, frameSize, buttonSize, showCollapseButton: true, minimumSelectorWidth: 0f, compact: panelSize.IsCompact);
-        var (runClicked, compactClicked) = OmniAutomationPanel.DrawButtons(layout, runLabel, running || startPending, compactLabel);
+        var switcherFailure = PluginDependencies.GetAutoSwitchVnavmeshFailure();
+        var (runClicked, compactClicked) = OmniAutomationPanel.DrawButtons(layout, runLabel, running || startPending, compactLabel,
+            !(running || startPending) && switcherFailure is not null);
         if (panelSize.ApplyCompact(compactClicked)) return;
         if (runClicked)
             ToggleProduction();
@@ -115,10 +117,18 @@ public sealed partial class AutoIshgardRestoration
 
     private void DrawConfigurationContents()
     {
-        OmniAutomationPanel.DrawStatusLine(status,
-            string.IsNullOrWhiteSpace(lastError) ? null :
-                string.Format(CultureInfo.InvariantCulture, OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.Error"), lastError),
-            showStatusLabel: true);
+        var switcherFailure = PluginDependencies.GetAutoSwitchVnavmeshFailure();
+        var switcherNotice = switcherFailure is null
+            ? null
+            : PluginDependencies.DescribeFailure(switcherFailure) ?? switcherFailure;
+        if (switcherFailure is null && !string.IsNullOrEmpty(lastError) &&
+            lastError == (PluginDependencies.DescribeFailure(PluginDependencies.AUTO_SWITCH_VNAVMESH_REQUIRED_CODE) ??
+                          PluginDependencies.AUTO_SWITCH_VNAVMESH_REQUIRED_CODE))
+            lastError = string.Empty;
+        var notice = switcherNotice ?? (string.IsNullOrWhiteSpace(lastError)
+            ? null
+            : string.Format(CultureInfo.InvariantCulture, OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.Error"), lastError));
+        OmniAutomationPanel.DrawStatusLine(status, notice, showStatusLabel: true);
 
         var selected = FindRecipe(config.SelectedRecipeID);
         var playerState = DalamudServices.PlayerState;

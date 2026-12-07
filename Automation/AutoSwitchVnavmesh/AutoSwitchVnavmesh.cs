@@ -21,11 +21,11 @@ public sealed partial class AutoSwitchVnavmesh(AutoSwitchVnavmesh.Settings confi
     private const string SetupConfirmPopupID = "##autoSwitchVnavmeshSetupConfirm";
 
     private readonly DalamudVnavmeshBridge bridge = new();
-    private readonly SemaphoreSlim switchGate = new(1, 1);
 
     private VnavmeshSnapshot cachedSnapshot;
     private string? cachedSnapshotError;
     private long nextSnapshotRefresh;
+    private int operationActive;
     private bool wasAutomationRunning;
     private bool wasAutoDutyCNLoaded;
     private bool isSwitching;
@@ -99,8 +99,6 @@ public sealed partial class AutoSwitchVnavmesh(AutoSwitchVnavmesh.Settings confi
         isConfiguring = false;
         errorMessage = string.Empty;
     }
-
-    protected override void OnDestroy() => switchGate.Dispose();
 
     public override bool TryHandleCommand(string arguments)
     {
@@ -307,9 +305,9 @@ public sealed partial class AutoSwitchVnavmesh(AutoSwitchVnavmesh.Settings confi
     private void RequestAutoSwitchToCN(FeatureLifetime activation)
     {
         RefreshSnapshot(force: true);
-        if (!cachedSnapshot.HasCN)
-            return;
         if (cachedSnapshot.IsCNLoaded && !cachedSnapshot.IsOriginalLoaded)
+            return;
+        if (!cachedSnapshot.HasCN && !bridge.CanAutoRestoreVariant(VnavmeshVariant.CN))
             return;
         // 仅在当前启用原版 vnavmesh 或两者均未启用时自动切入 vnavmesh CN。
         StartSwitch(VnavmeshVariant.CN, isAutomatic: true, activation);
@@ -317,7 +315,9 @@ public sealed partial class AutoSwitchVnavmesh(AutoSwitchVnavmesh.Settings confi
 
     private void StartSetupBoth(FeatureLifetime activation)
     {
-        if (!switchGate.Wait(0))
+        if (DalamudServices.IsUnloading || !IsEnabled || activation.IsStopping)
+            return;
+        if (Interlocked.CompareExchange(ref operationActive, 1, 0) != 0)
         {
             Report(Text("Busy"), isError: true, NotificationType.Warning);
             return;
@@ -340,7 +340,7 @@ public sealed partial class AutoSwitchVnavmesh(AutoSwitchVnavmesh.Settings confi
             }
             finally
             {
-                switchGate.Release();
+                Interlocked.Exchange(ref operationActive, 0);
             }
 
             await DalamudServices.RunOnFramework(() =>
@@ -369,7 +369,9 @@ public sealed partial class AutoSwitchVnavmesh(AutoSwitchVnavmesh.Settings confi
 
     private void StartSwitch(VnavmeshVariant target, bool isAutomatic, FeatureLifetime activation)
     {
-        if (!switchGate.Wait(0))
+        if (DalamudServices.IsUnloading || !IsEnabled || activation.IsStopping)
+            return;
+        if (Interlocked.CompareExchange(ref operationActive, 1, 0) != 0)
         {
             if (!isAutomatic)
                 Report(Text("Busy"), isError: true, NotificationType.Warning);
@@ -393,7 +395,7 @@ public sealed partial class AutoSwitchVnavmesh(AutoSwitchVnavmesh.Settings confi
             }
             finally
             {
-                switchGate.Release();
+                Interlocked.Exchange(ref operationActive, 0);
             }
 
             await DalamudServices.RunOnFramework(() =>

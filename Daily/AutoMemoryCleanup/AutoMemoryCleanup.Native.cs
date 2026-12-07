@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime;
 using System.Runtime.InteropServices;
+using System.Threading;
 using OmenTools;
 
 namespace OmniToolbox.TreePublic;
@@ -30,6 +31,12 @@ public sealed partial class AutoMemoryCleanup
             : 0UL;
     }
 
+    internal readonly record struct CleanupExecutionPlan
+    (
+        CleanupRegion Regions,
+        bool          PreferNonBlockingGC
+    );
+
     internal sealed record CleanupExecutionResult
     (
         CleanupTrigger Trigger,
@@ -58,6 +65,8 @@ public sealed partial class AutoMemoryCleanup
 
         private const string SE_PROFILE_SINGLE_PROCESS_NAME = "SeProfileSingleProcessPrivilege";
         private const string SE_INCREASE_QUOTA_NAME         = "SeIncreaseQuotaPrivilege";
+        private const int    BACKGROUND_GC_WAIT_STEP_MS     = 20;
+        private const int    BACKGROUND_GC_WAIT_TIMEOUT_MS  = 2000;
 
         private static bool privilegesInitialized;
 
@@ -123,25 +132,25 @@ public sealed partial class AutoMemoryCleanup
 
         public static CleanupExecutionResult Execute
         (
-            CleanupRegion  requestedRegions,
-            CleanupTrigger trigger,
-            bool           isElevated
+            CleanupExecutionPlan plan,
+            CleanupTrigger       trigger,
+            bool                 isElevated,
+            CancellationToken    cancellationToken
         )
         {
             var startTicks = Stopwatch.GetTimestamp();
             var before = QueryMemorySnapshot();
             var executed = CleanupRegion.None;
+            var requestedRegions = plan.Regions;
 
             if ((requestedRegions & CleanupRegion.ManagedHeapGC) != 0)
             {
-                GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true);
-                GC.WaitForPendingFinalizers();
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true);
+                CollectManagedHeap(plan.PreferNonBlockingGC, cancellationToken);
                 executed |= CleanupRegion.ManagedHeapGC;
             }
 
-            if ((requestedRegions & CleanupRegion.ProcessWorkingSet) != 0)
+            if (!cancellationToken.IsCancellationRequested &&
+                (requestedRegions & CleanupRegion.ProcessWorkingSet) != 0)
             {
                 if (SetProcessWorkingSetSizeEx(GetCurrentProcess(), new nint(-1), new nint(-1), 0U))
                 {
@@ -150,7 +159,9 @@ public sealed partial class AutoMemoryCleanup
             }
 
             var systemRequested = requestedRegions & SYSTEM_ALL_REGIONS;
-            if (systemRequested != CleanupRegion.None && isElevated)
+            if (!cancellationToken.IsCancellationRequested &&
+                systemRequested != CleanupRegion.None &&
+                isElevated)
             {
                 EnsurePrivilegesEnabled();
                 ExecuteSystemRegions(systemRequested, ref executed);
@@ -166,6 +177,49 @@ public sealed partial class AutoMemoryCleanup
                 ExecutedRegions: executed,
                 ElapsedMS: elapsedMS,
                 CompletedAtUTC: DateTime.UtcNow);
+        }
+
+        private static void CollectManagedHeap
+        (
+            bool              preferNonBlockingGC,
+            CancellationToken cancellationToken
+        )
+        {
+            if (preferNonBlockingGC)
+            {
+                var backgroundIndexBefore = GC.GetGCMemoryInfo(GCKind.Background).Index;
+                var blockingIndexBefore = GC.GetGCMemoryInfo(GCKind.FullBlocking).Index;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, false, false);
+                WaitForBackgroundGCCompletion(backgroundIndexBefore, blockingIndexBefore, cancellationToken);
+                return;
+            }
+
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true);
+        }
+
+        private static void WaitForBackgroundGCCompletion
+        (
+            long              backgroundIndexBefore,
+            long              blockingIndexBefore,
+            CancellationToken cancellationToken
+        )
+        {
+            var deadline = Stopwatch.GetTimestamp() + (Stopwatch.Frequency * BACKGROUND_GC_WAIT_TIMEOUT_MS / 1000L);
+            while (!cancellationToken.IsCancellationRequested &&
+                   GC.GetGCMemoryInfo(GCKind.Background).Index == backgroundIndexBefore &&
+                   GC.GetGCMemoryInfo(GCKind.FullBlocking).Index == blockingIndexBefore &&
+                   Stopwatch.GetTimestamp() < deadline)
+            {
+                if (cancellationToken.CanBeCanceled)
+                {
+                    cancellationToken.WaitHandle.WaitOne(BACKGROUND_GC_WAIT_STEP_MS);
+                }
+                else
+                {
+                    Thread.Sleep(BACKGROUND_GC_WAIT_STEP_MS);
+                }
+            }
         }
 
         private static void EnsurePrivilegesEnabled()

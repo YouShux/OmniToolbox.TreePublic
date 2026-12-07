@@ -24,6 +24,11 @@ public sealed partial class AutoMemoryCleanup
     internal const CleanupRegion PROCESS_DEFAULT_REGIONS =
         CleanupRegion.ManagedHeapGC | CleanupRegion.ProcessWorkingSet;
 
+    internal const CleanupRegion DISRUPTIVE_FOREGROUND_REGIONS =
+        CleanupRegion.ProcessWorkingSet |
+        CleanupRegion.SystemWorkingSets |
+        CleanupRegion.SystemFileCache;
+
     internal const CleanupRegion SYSTEM_SAFE_REGIONS =
         CleanupRegion.SystemFileCache |
         CleanupRegion.StandbyPriority0List;
@@ -58,7 +63,7 @@ public sealed partial class AutoMemoryCleanup
         public bool          CleanOnThreshold         = true;
         public int           MemoryThresholdPercent   = 85;
         public bool          CleanOnProcessLimit      = true;
-        public int           ProcessWorkingSetLimitMB = 4096;
+        public int           ProcessWorkingSetLimitMB = 6144;
         public bool          CleanOnInterval          = true;
         public int           IntervalMinutes          = 30;
         public bool          CleanOnTerritoryChange   = true;
@@ -73,7 +78,7 @@ public sealed partial class AutoMemoryCleanup
                 CleanOnThreshold: false,
                 MemoryThresholdPercent: 85,
                 CleanOnProcessLimit: false,
-                ProcessWorkingSetLimitMB: 4096,
+                ProcessWorkingSetLimitMB: 6144,
                 CleanOnInterval: true,
                 IntervalMinutes: 30,
                 CleanOnTerritoryChange: true,
@@ -85,7 +90,7 @@ public sealed partial class AutoMemoryCleanup
                 CleanOnThreshold: true,
                 MemoryThresholdPercent: 85,
                 CleanOnProcessLimit: true,
-                ProcessWorkingSetLimitMB: 4096,
+                ProcessWorkingSetLimitMB: 6144,
                 CleanOnInterval: true,
                 IntervalMinutes: 30,
                 CleanOnTerritoryChange: true,
@@ -97,7 +102,7 @@ public sealed partial class AutoMemoryCleanup
                 CleanOnThreshold: true,
                 MemoryThresholdPercent: 85,
                 CleanOnProcessLimit: true,
-                ProcessWorkingSetLimitMB: 4096,
+                ProcessWorkingSetLimitMB: 6144,
                 CleanOnInterval: true,
                 IntervalMinutes: 30,
                 CleanOnTerritoryChange: true,
@@ -141,7 +146,7 @@ public sealed partial class AutoMemoryCleanup
             CleanOnThreshold         = true;
             MemoryThresholdPercent   = 85;
             CleanOnProcessLimit      = true;
-            ProcessWorkingSetLimitMB = 4096;
+            ProcessWorkingSetLimitMB = 6144;
             CleanOnInterval          = true;
             IntervalMinutes          = 30;
             CleanOnTerritoryChange   = true;

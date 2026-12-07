@@ -274,6 +274,12 @@ public sealed partial class AutoIshgardRestoration : OmniModuleBase
             return;
         }
 
+        if (PluginDependencies.GetAutoSwitchVnavmeshFailure() is { } switcherFailure)
+        {
+            Fail(PluginDependencies.DescribeFailure(switcherFailure) ?? switcherFailure);
+            return;
+        }
+
         lastError    = string.Empty;
         status       = OmniLoc.Get(this, "Feature.AutoIshgardRestoration.StartPending");
         startPending = true;
