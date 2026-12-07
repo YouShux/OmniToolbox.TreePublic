@@ -86,6 +86,13 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
             ["Feature.AutoSortItems.DeleteRule"] = "Feature.AutoSortItems.DeleteRule",
             ["Feature.AutoSortItems.Order.Ascending"] = "Feature.AutoSortItems.Order.Ascending",
             ["Feature.AutoSortItems.Order.Descending"] = "Feature.AutoSortItems.Order.Descending",
+            ["Feature.AutoSortItems.SaddlebagMergeButton"] = "Feature.AutoSortItems.SaddlebagMergeButton",
+            ["Feature.AutoSortItems.SaddlebagMergeButtonHelp"] = "Feature.AutoSortItems.SaddlebagMergeButtonHelp",
+            ["Feature.AutoSortItems.SaddlebagMergeCompleted"] = "Feature.AutoSortItems.SaddlebagMergeCompleted",
+            ["Feature.AutoSortItems.SaddlebagMergeNoMatches"] = "Feature.AutoSortItems.SaddlebagMergeNoMatches",
+            ["Feature.AutoSortItems.SaddlebagMergePartial"] = "Feature.AutoSortItems.SaddlebagMergePartial",
+            ["Feature.AutoSortItems.SaddlebagMergeTooltip"] = "Feature.AutoSortItems.SaddlebagMergeTooltip",
+            ["Feature.AutoSortItems.SaddlebagMergeUnconfirmed"] = "Feature.AutoSortItems.SaddlebagMergeUnconfirmed",
             ["Feature.AutoSortItems.SortArmouryOnJobChange"] = "Feature.AutoSortItems.SortArmouryOnJobChange",
             ["Feature.AutoSortItems.Tab"] = "Feature.AutoSortItems.Tab",
             ["Feature.AutoSortItems.Unset"] = "Feature.AutoSortItems.Unset"
@@ -178,6 +185,7 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
     private AddonEventRegistry?      addonEvents;
     private Func<bool>?              pendingMergeCompletion;
     private bool                     retainerTransferActive;
+    private bool                     saddlebagMergeActive;
     private bool                     sortFailed;
 
     protected override void OnStart(FeatureLifetime activation)
@@ -196,6 +204,7 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
         RegisterAutoSortAddon("InventoryRetainerLarge", () => QueueCategory("retainer"));
         RegisterAutoSortAddon("InventoryBuddy", () => QueueSaddlebags());
         RegisterAutoSortAddon("InventoryBuddy2", () => QueueSaddlebags());
+        InitializeSaddlebagMerge(activation);
         DalamudServices.ClientState.ClassJobChanged += OnClassJobChanged;
     }
 
@@ -207,7 +216,17 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
         queuedCategories.Clear();
         pendingMergeCompletion = null;
         retainerTransferActive = false;
+        saddlebagMergeActive = false;
         sortFailed = false;
+    }
+
+    protected override bool OnInterruptAutomation()
+    {
+        if (!saddlebagMergeActive)
+            return false;
+
+        StopSaddlebagMerge();
+        return true;
     }
 
     protected override void OnDestroy()
@@ -222,7 +241,7 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
 
     public void RequestSort()
     {
-        if (!IsEnabled || Activation.IsStopping)
+        if (!IsEnabled || Activation.IsStopping || saddlebagMergeActive)
             return;
 
         EnsureRules(config);
@@ -303,7 +322,8 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
     {
         queuedCategories.Clear();
         pendingMergeCompletion = null;
-        sortFailed = true;
+        saddlebagMergeActive   = false;
+        sortFailed             = true;
     }
 
     private void RegisterAutoSortAddon
@@ -356,7 +376,11 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
         }
     }
 
-    private void QueueSaddlebags(bool manual = false)
+    private void QueueSaddlebags
+    (
+        bool manual = false,
+        bool executeWhenNoRules = false
+    )
     {
         EnsureRules(config);
         var queued = new HashSet<string>(StringComparer.Ordinal);
@@ -366,25 +390,26 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
                      .Distinct(StringComparer.Ordinal)
                      .Where(IsCategoryEnabled))
         {
-            QueueCategory(category, manual: manual);
+            QueueCategory(category, manual: manual, executeWhenNoRules: executeWhenNoRules);
             queued.Add(category);
         }
 
         if (queued.Add("saddlebag"))
         {
-            QueueCategory("saddlebag", manual: manual);
+            QueueCategory("saddlebag", manual: manual, executeWhenNoRules: executeWhenNoRules);
         }
 
         if (queued.Add("rightsaddlebag"))
         {
-            QueueCategory("rightsaddlebag", manual: manual);
+            QueueCategory("rightsaddlebag", manual: manual, executeWhenNoRules: executeWhenNoRules);
         }
     }
 
     private void QueueCategory
     (
         string category,
-        bool   manual = false
+        bool   manual = false,
+        bool   executeWhenNoRules = false
     )
     {
         if (taskHelper is null || Activation.IsStopping)
@@ -413,7 +438,8 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
         }
 
         var shouldMerge = config.AutoMerge && GetMergeContainers(category) is not null;
-        if (rules.Length == 0 && !shouldMerge && category != "retainer")
+        var shouldSort = rules.Length > 0 || category == "retainer" || executeWhenNoRules;
+        if (!shouldSort && !shouldMerge)
         {
             queuedCategories.Remove(category);
             return;
@@ -426,7 +452,7 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
                 $"Merge stacks {category}");
         }
 
-        if (rules.Length > 0 || category == "retainer")
+        if (shouldSort)
         {
             taskHelper.Enqueue(() => StartSort(category, rules, manual), $"Start sort {category}");
         }
@@ -647,7 +673,9 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
             return false;
         }
 
-        if (category is "inventory" or "retainer" && retainerTransferActive || IsInventoryUpdatePending())
+        if (category is "inventory" or "retainer" && retainerTransferActive ||
+            category is "inventory" or "saddlebag" or "rightsaddlebag" && saddlebagMergeActive ||
+            IsInventoryUpdatePending())
             return false;
 
         var isVisibleInventoryInteraction =
@@ -915,6 +943,8 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
         public bool SortArmouryOnJobChange { get; set; } = true;
 
         public bool AutoMerge { get; set; } = true;
+
+        public bool ShowSaddlebagMergeButton { get; set; } = true;
 
         public sealed record Rule
         (
