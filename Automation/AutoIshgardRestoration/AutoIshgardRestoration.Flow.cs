@@ -35,6 +35,12 @@ public sealed partial class AutoIshgardRestoration
         }
 
         lastError = string.Empty;
+        if (PluginDependencies.GetAutoSwitchVnavmeshFailure() is { } switcherFailure)
+        {
+            Fail(PluginDependencies.DescribeFailure(switcherFailure) ?? switcherFailure);
+            return;
+        }
+
         var playerState = DalamudServices.PlayerState;
         if (!playerState.IsLoaded)
         {
@@ -144,6 +150,11 @@ public sealed partial class AutoIshgardRestoration
         }
 
         nextCheckAt = DateTime.UtcNow.AddMilliseconds(100);
+        if (PluginDependencies.GetAutoSwitchVnavmeshFailure() is { } switcherFailure)
+        {
+            FailAutomation(PluginDependencies.DescribeFailure(switcherFailure) ?? switcherFailure);
+            return;
+        }
         if (TryStopAtScripThreshold()) return;
 
         UpdateVoucherCount(DateTime.UtcNow);
