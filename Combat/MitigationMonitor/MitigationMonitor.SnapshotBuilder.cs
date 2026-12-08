@@ -336,8 +336,7 @@ public sealed partial class MitigationMonitor
             }
 
             var display = GetStatusInfo(statusID);
-            var stackCount = Math.Max(1, (int)param);
-            var iconID = stackCount is > 1 and <= 16 ? display.IconID + (uint)(stackCount - 1) : display.IconID;
+            var (stackCount, iconID) = ResolveStatusDisplay(display.IconID, display.MaxStacks, param & 0xFF);
             var displayRemainingTime = MathF.Max(0f, remainingTime);
             if (statusID == SACRED_SOIL_STATUS_ID && sacredSoilUntilUTC.TryGetValue(target.EntityID, out var seenUntil))
             {
@@ -446,6 +445,22 @@ public sealed partial class MitigationMonitor
                 isInDeepDungeon,
                 supportJobLevel,
                 ref blockMitigationCounted);
+        }
+
+        internal static (int StackCount, uint IconID) ResolveStatusDisplay
+        (
+            uint baseIconID,
+            byte maxStacks,
+            int  rawStackCount
+        )
+        {
+            if (maxStacks == 0)
+            {
+                return (1, baseIconID);
+            }
+
+            var stackCount = Math.Clamp(rawStackCount, 1, maxStacks);
+            return (stackCount, baseIconID == 0 ? 0u : baseIconID + (uint)(stackCount - 1));
         }
 
         internal static int ResolvePercentValue
@@ -638,8 +653,8 @@ public sealed partial class MitigationMonitor
             }
 
             var info = LuminaGetter.TryGetRow<LuminaStatus>(statusID, out var row)
-                ? new StatusDisplayInfo(row.Name.ToString(), row.Icon)
-                : new StatusDisplayInfo(statusID.ToString(CultureInfo.InvariantCulture), 0);
+                ? new StatusDisplayInfo(row.Name.ToString(), row.Icon, row.MaxStacks)
+                : new StatusDisplayInfo(statusID.ToString(CultureInfo.InvariantCulture), 0, 0);
             statusCache[statusID] = info;
             return info;
         }

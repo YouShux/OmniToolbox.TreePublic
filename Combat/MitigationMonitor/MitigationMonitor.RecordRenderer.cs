@@ -2,7 +2,6 @@ using OmniToolbox.UI.Widgets;
 using System.Drawing;
 using System.Globalization;
 using Dalamud.Interface;
-using Dalamud.Interface.Textures;
 using OmenTools.Extensions;
 using OmniToolbox.UI.Theme;
 using TreeToolKit;
@@ -22,7 +21,6 @@ public sealed partial class MitigationMonitor
             62413, 62414, 62415, 62416, 62417, 62418, 62419, 62420, 62421, 62422
         ];
 
-        private readonly Dictionary<uint, ISharedImmediateTexture> iconTextures = [];
         private readonly Dictionary<MitigationRecord, RecordDisplay> recordDisplays = [];
         private readonly Dictionary<(string Text, float Width), string> fittedTexts = [];
         private readonly Dictionary<float, string> statusDurations = [];
@@ -127,7 +125,6 @@ public sealed partial class MitigationMonitor
 
         public void ResetRuntime()
         {
-            iconTextures.Clear();
             recordDisplays.Clear();
             fittedTexts.Clear();
             statusDurations.Clear();
@@ -469,21 +466,8 @@ public sealed partial class MitigationMonitor
             return text;
         }
 
-        private ImTextureID? GetIconHandle(uint iconID)
-        {
-            if (iconID == 0)
-            {
-                return null;
-            }
-
-            if (!iconTextures.TryGetValue(iconID, out var texture))
-            {
-                texture              = DalamudServices.TextureProvider.GetFromGameIcon(new GameIconLookup(iconID));
-                iconTextures[iconID] = texture;
-            }
-
-            return texture.GetWrapOrDefault()?.Handle;
-        }
+        private static ImTextureID? GetIconHandle(uint iconID) =>
+            IconBrowser.GetGameIconWrap(iconID)?.Handle;
 
         private static uint GetTargetIconID
         (

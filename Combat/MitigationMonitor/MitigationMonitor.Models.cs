@@ -154,7 +154,8 @@ public sealed partial class MitigationMonitor
     internal readonly record struct StatusDisplayInfo
     (
         string Name,
-        uint   IconID
+        uint   IconID,
+        byte   MaxStacks
     );
 
     internal struct TargetDamageResult
