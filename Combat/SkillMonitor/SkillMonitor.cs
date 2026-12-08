@@ -40,8 +40,6 @@ public sealed partial class SkillMonitor : OmniModuleBase
             ["Feature.SkillMonitor.Custom.Delete"] = "Feature.SkillMonitor.Custom.Delete",
             ["Feature.SkillMonitor.Custom.Duplicate"] = "Feature.SkillMonitor.Custom.Duplicate",
             ["Feature.SkillMonitor.Custom.Invalid"] = "Feature.SkillMonitor.Custom.Invalid",
-            ["Feature.SkillMonitor.Duration.Minutes"] = "Feature.SkillMonitor.Duration.Minutes",
-            ["Feature.SkillMonitor.Duration.Seconds"] = "Feature.SkillMonitor.Duration.Seconds",
             ["Feature.SkillMonitor.GeneralPosition"] = "Feature.SkillMonitor.GeneralPosition",
             ["Feature.SkillMonitor.GeneralPosition.First"] = "Feature.SkillMonitor.GeneralPosition.First",
             ["Feature.SkillMonitor.GeneralPosition.Last"] = "Feature.SkillMonitor.GeneralPosition.Last",

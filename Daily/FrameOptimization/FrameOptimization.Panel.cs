@@ -155,7 +155,10 @@ public sealed partial class FrameOptimization
         var profile = config.ResolveProfile();
         var shownFPS = renderedFPS * pacingController.FrameMultiplier;
         var frameTimeText = pacingController.FrameTimeP50MS > 0f
-            ? string.Format(Text("StatusFrameTime"), pacingController.FrameTimeP50MS, pacingController.FrameTimeP99MS)
+            ? string.Format(
+                Text("StatusFrameTime"),
+                pacingController.FrameTimeP50MS,
+                OmniNumberFormatter.FormatMilliseconds(pacingController.FrameTimeP99MS, "0.0"))
             : string.Empty;
         var capShown = pacingController.GetCurrentCap().Shown;
         var capText = capShown > 0f

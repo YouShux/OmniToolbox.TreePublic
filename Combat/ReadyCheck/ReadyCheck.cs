@@ -45,8 +45,7 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
             ["Feature.ReadyCheck.List"] = "Feature.ReadyCheck.List",
             ["Feature.ReadyCheck.Offset"] = "Feature.ReadyCheck.Offset",
             ["Feature.ReadyCheck.PartyList"] = "Feature.ReadyCheck.PartyList",
-            ["Feature.ReadyCheck.Scale"] = "Feature.ReadyCheck.Scale",
-            ["Feature.ReadyCheck.Seconds"] = "Feature.ReadyCheck.Seconds"
+            ["Feature.ReadyCheck.Scale"] = "Feature.ReadyCheck.Scale"
         });
 
     private readonly List<ReadyCheckMember>                     members                         = new(48);

@@ -152,6 +152,25 @@ public sealed partial class FrameOptimization
                 lastWatch = current;
             }
 
+            // 后台关闭 3D 渲染期间 DLSS 回调不会执行，暂停分辨率重建请求与 3 秒兜底校验，恢复渲染后再执行。
+            var renderManager = Manager.Instance();
+            if (renderManager != null && renderManager->Is3DRenderingDisabled)
+            {
+                if (verifyApplyAtUTC.HasValue)
+                {
+                    verifyApplyAtUTC = null;
+                    pendingApply     = true;
+                }
+
+                if (nowUTC >= nextStatsUTC)
+                {
+                    nextStatsUTC = nowUTC.AddSeconds(1d);
+                    RefreshStatus();
+                }
+
+                return;
+            }
+
             if (pendingApply && HooksReady && (nowUTC - lastApplyRequestUTC).TotalSeconds > 1d &&
                 TryRequestResolutionChange(nowUTC))
             {

@@ -90,7 +90,7 @@ public sealed unsafe partial class HouseExpirationReminder
                 CultureInfo.CurrentCulture,
                 OmniLoc.Get(this, "Feature.HouseExpirationReminder.RemainingMessage"),
                 OmniLoc.Get(this, "Feature.HouseExpirationReminder.PersonalHouse"),
-                NormalizeWarnDays(config.WarnDays)));
+                OmniNumberFormatter.FormatDays(NormalizeWarnDays(config.WarnDays))));
 
     internal bool ClearCharacterRecord(HouseExpirationReminderCharacterRecord record)
     {
@@ -273,7 +273,7 @@ public sealed unsafe partial class HouseExpirationReminder
                     CultureInfo.CurrentCulture,
                     OmniLoc.Get(this, "Feature.HouseExpirationReminder.HouseExpired"),
                     houseName,
-                    AutoDemolitionDays));
+                    OmniNumberFormatter.FormatDays(AutoDemolitionDays)));
             return;
         }
 
@@ -288,7 +288,7 @@ public sealed unsafe partial class HouseExpirationReminder
                 CultureInfo.CurrentCulture,
                 OmniLoc.Get(this, "Feature.HouseExpirationReminder.RemainingMessage"),
                 houseName,
-                remaining));
+                OmniNumberFormatter.FormatDays(remaining)));
     }
 
     private void TrySendDataRefreshReminder

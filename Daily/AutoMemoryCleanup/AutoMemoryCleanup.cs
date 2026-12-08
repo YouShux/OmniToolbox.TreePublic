@@ -53,7 +53,6 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
             ["Feature.AutoMemoryCleanup.CleanOnProcessLimit.Help"] = "Feature.AutoMemoryCleanup.CleanOnProcessLimit.Help",
             ["Feature.AutoMemoryCleanup.CleanOnInterval"] = "Feature.AutoMemoryCleanup.CleanOnInterval",
             ["Feature.AutoMemoryCleanup.CleanOnInterval.Help"] = "Feature.AutoMemoryCleanup.CleanOnInterval.Help",
-            ["Feature.AutoMemoryCleanup.IntervalUnit"] = "Feature.AutoMemoryCleanup.IntervalUnit",
             ["Feature.AutoMemoryCleanup.CleanOnTerritoryChange"] = "Feature.AutoMemoryCleanup.CleanOnTerritoryChange",
             ["Feature.AutoMemoryCleanup.CleanOnTerritoryChange.Help"] = "Feature.AutoMemoryCleanup.CleanOnTerritoryChange.Help",
             ["Feature.AutoMemoryCleanup.GuardSection"] = "Feature.AutoMemoryCleanup.GuardSection",

@@ -1,4 +1,5 @@
 using System.Globalization;
+using OmniToolbox.Config;
 using OmniToolbox.UI.Theme;
 using OmniToolbox.UI.Widgets;
 using TreeToolKit;
@@ -19,6 +20,8 @@ public sealed partial class TimeCardGuard
         private float                          measuredContentWidth;
         private float                          measuredScale;
         private long                           measuredLocRevision;
+        private IdleExitAction                 measuredAction;
+        private NumberDisplayMode              measuredNumberMode;
 
         public bool IsOpen => open;
 
@@ -61,23 +64,34 @@ public sealed partial class TimeCardGuard
             using var scale = new OmniTheme.ScaleScope(OmniTheme.ConfiguredScaleValue);
 
             var title = OmniLoc.Get(feature, "Feature.TimeCardGuard.WindowTitle");
-            var actionText = feature.FormatActionLabel(feature.ActiveAction);
+            var activeAction = feature.ActiveAction;
+            var actionText = feature.FormatActionLabel(activeAction);
             var (remainingSeconds, progress) = feature.GetConfirmationCountdown();
             var displaySeconds = Math.Max(0, (int)Math.Ceiling(remainingSeconds));
+            var formattedIdleMinutes = OmniNumberFormatter.FormatMinutes(feature.ConfiguredIdleMinutes);
             var formattedSeconds = OmniNumberFormatter.FormatSeconds(displaySeconds);
             var promptTemplate = OmniLoc.Get(feature, "Feature.TimeCardGuard.PromptMessage");
             var message = string.Format(
                 CultureInfo.CurrentCulture,
                 promptTemplate,
-                feature.ConfiguredIdleMinutes,
+                formattedIdleMinutes,
                 formattedSeconds,
                 actionText);
             var sizingMessage = string.Format(
                 CultureInfo.CurrentCulture,
                 promptTemplate,
-                feature.ConfiguredIdleMinutes,
+                formattedIdleMinutes,
                 OmniNumberFormatter.FormatSeconds(MAX_CONFIRM_SECONDS),
                 actionText);
+            var actionNote = activeAction switch
+            {
+                IdleExitAction.ReturnToTitle => OmniLoc.Get(feature, "Feature.TimeCardGuard.PromptNote.ReturnToTitle"),
+                IdleExitAction.ShutdownComputer => string.Format(
+                    CultureInfo.CurrentCulture,
+                    OmniLoc.Get(feature, "Feature.TimeCardGuard.PromptNote.ShutdownComputer"),
+                    OmniNumberFormatter.FormatSeconds(SYSTEM_SHUTDOWN_DELAY_SECONDS)),
+                _ => string.Empty
+            };
 
             var stayLabel = OmniLoc.Get(feature, "Feature.TimeCardGuard.StayOnline");
             var executeLabel = string.Format(
@@ -102,7 +116,9 @@ public sealed partial class TimeCardGuard
             var maxWindowWidth = MathF.Max(OmniTheme.Scale(320f), MathF.Min(OmniTheme.Scale(520f), workArea.X - OmniTheme.Scale(32f)));
             var maxContentWidth = MathF.Max(1f, maxWindowWidth - outerInsetX);
             var titleMinWidth = ImGui.CalcTextSize(title).X + OmniTheme.TitleExpandIconRight() + OmniTheme.Scale(28f);
-            var singleLineTextWidth = MathF.Max(ImGui.CalcTextSize(message).X, ImGui.CalcTextSize(sizingMessage).X) + OmniTheme.Scale(8f);
+            var singleLineTextWidth = MathF.Max(
+                MathF.Max(ImGui.CalcTextSize(message).X, ImGui.CalcTextSize(sizingMessage).X),
+                actionNote.Length > 0 ? ImGui.CalcTextSize(actionNote).X : 0f) + OmniTheme.Scale(8f);
             var desiredContentWidth = MathF.Max(
                 buttonsWidth,
                 MathF.Max(titleMinWidth, MathF.Min(singleLineTextWidth, maxContentWidth)));
@@ -111,23 +127,32 @@ public sealed partial class TimeCardGuard
 
             if (MathF.Abs(measuredContentWidth - wrapWidth) > 0.5f ||
                 MathF.Abs(measuredScale - OmniTheme.ScaleValue) > 0.001f ||
-                measuredLocRevision != OmniLoc.Revision)
+                measuredLocRevision != OmniLoc.Revision ||
+                measuredAction != activeAction ||
+                measuredNumberMode != OmniNumberFormatter.Mode)
             {
                 measuredContentHeight = 0f;
                 measuredContentWidth  = wrapWidth;
                 measuredScale         = OmniTheme.ScaleValue;
                 measuredLocRevision   = OmniLoc.Revision;
+                measuredAction        = activeAction;
+                measuredNumberMode    = OmniNumberFormatter.Mode;
             }
 
             var buttonsStack = buttonsWidth > wrapWidth;
             var buttonsHeight = buttonsStack
                 ? staySize.Y + OmniTheme.Scale(8f) + executeSize.Y
                 : buttonRowHeight;
+            var noteGap = OmniTheme.Scale(6f);
             var predictedTextHeight = MathF.Ceiling(MathF.Max(
                 ImGui.CalcTextSize(message, false, wrapWidth).Y,
                 ImGui.CalcTextSize(sizingMessage, false, wrapWidth).Y));
+            var predictedNoteHeight = actionNote.Length > 0
+                ? noteGap + MathF.Ceiling(ImGui.CalcTextSize(actionNote, false, wrapWidth).Y)
+                : 0f;
             var predictedContentHeight = MathF.Ceiling(
                 predictedTextHeight +
+                predictedNoteHeight +
                 sectionGap +
                 barHeight +
                 sectionGap +
@@ -221,6 +246,25 @@ public sealed partial class TimeCardGuard
                             ImGui.TextUnformatted(message);
 
                         var textBottomY = MathF.Max(predictedTextHeight, ImGui.GetItemRectMax().Y - contentPos.Y);
+                        if (actionNote.Length > 0)
+                        {
+                            ImGui.SetCursorPos(new Vector2(0f, textBottomY + noteGap));
+                            using (ImRaii.TextWrapPos(bodyWidth))
+                            {
+                                if (activeAction == IdleExitAction.ShutdownComputer)
+                                {
+                                    using (ImRaii.PushColor(ImGuiCol.Text, OmniTheme.Tokens.Warning))
+                                        ImGui.TextUnformatted(actionNote);
+                                }
+                                else
+                                {
+                                    ImGui.TextDisabled(actionNote);
+                                }
+                            }
+
+                            textBottomY = MathF.Max(predictedTextHeight + predictedNoteHeight, ImGui.GetItemRectMax().Y - contentPos.Y);
+                        }
+
                         var barTopY = textBottomY + sectionGap;
                         var barStart = new Vector2(contentPos.X, contentPos.Y + barTopY);
                         var barEnd = barStart + new Vector2(bodyWidth, barHeight);

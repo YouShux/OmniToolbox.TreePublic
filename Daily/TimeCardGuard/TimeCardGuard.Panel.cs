@@ -119,15 +119,8 @@ public sealed partial class TimeCardGuard
             }
 
             var elapsed = feature.GetCurrentIdleElapsed();
-            var elapsedText = string.Format(
-                CultureInfo.CurrentCulture,
-                OmniLoc.Get(feature, "Feature.TimeCardGuard.DurationMinutesSeconds"),
-                (int)elapsed.TotalMinutes,
-                OmniNumberFormatter.FormatSeconds(elapsed.Seconds));
-            var thresholdText = string.Format(
-                CultureInfo.CurrentCulture,
-                OmniLoc.Get(feature, "Feature.TimeCardGuard.DurationMinutes"),
-                NormalizeIdleMinutes(config.IdleMinutes));
+            var elapsedText = OmniNumberFormatter.FormatMinutesSeconds((long)elapsed.TotalMinutes, elapsed.Seconds);
+            var thresholdText = OmniNumberFormatter.FormatMinutes(NormalizeIdleMinutes(config.IdleMinutes));
 
             return (
                 string.Format(
@@ -148,10 +141,12 @@ public sealed partial class TimeCardGuard
             var actionLabel = OmniLoc.Get(feature, "Feature.TimeCardGuard.Action");
             var returnLabel = OmniLoc.Get(feature, "Feature.TimeCardGuard.Action.ReturnToTitle");
             var exitLabel = OmniLoc.Get(feature, "Feature.TimeCardGuard.Action.ExitGame");
+            var shutdownLabel = OmniLoc.Get(feature, "Feature.TimeCardGuard.Action.ShutdownComputer");
 
             var radioHeight = MathF.Max(ImGui.GetTextLineHeight(), OmniTheme.CheckboxSize());
             var returnWidth = OmniTextMeasurements.Measure(returnLabel).X + radioHeight + ImGui.GetStyle().ItemInnerSpacing.X;
             var exitWidth = OmniTextMeasurements.Measure(exitLabel).X + radioHeight + ImGui.GetStyle().ItemInnerSpacing.X;
+            var shutdownWidth = OmniTextMeasurements.Measure(shutdownLabel).X + radioHeight + ImGui.GetStyle().ItemInnerSpacing.X;
 
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(actionLabel);
@@ -172,6 +167,14 @@ public sealed partial class TimeCardGuard
                 changed              = true;
             }
 
+            OmniControls.SameLineOrWrap(shutdownWidth);
+            if (OmniControls.RadioButton(shutdownLabel, config.TimeoutAction == IdleExitAction.ShutdownComputer) &&
+                config.TimeoutAction != IdleExitAction.ShutdownComputer)
+            {
+                config.TimeoutAction = IdleExitAction.ShutdownComputer;
+                changed              = true;
+            }
+
             return changed;
         }
 
@@ -188,10 +191,7 @@ public sealed partial class TimeCardGuard
             var confirmHelp = OmniLoc.Get(feature, "Feature.TimeCardGuard.ConfirmSeconds.Help");
             var previewLabel = OmniLoc.Get(feature, "Feature.TimeCardGuard.Preview");
 
-            var idleFormat = string.Format(
-                CultureInfo.CurrentCulture,
-                OmniLoc.Get(feature, "Feature.TimeCardGuard.DurationMinutes"),
-                "%d");
+            var idleFormat = OmniNumberFormatter.MinutesFormat("%d");
             var confirmFormat = OmniNumberFormatter.SecondsFormat("%d");
 
             var sliderHeight = MathF.Max(OmniTheme.SmallButtonSize().Y, ImGui.GetFrameHeight());
