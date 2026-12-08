@@ -5,9 +5,11 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using Lumina.Excel;
 using OmenTools;
 using OmenTools.OmenService;
 using TreeTools.IO;
+using LuminaStatus = Lumina.Excel.Sheets.Status;
 using static OmniToolbox.TreePublic.MitigationMonitor;
 
 namespace OmniToolbox.TreePublic;
@@ -199,10 +201,11 @@ public sealed partial class MitigationMonitor
                 return false;
             }
 
+            var statusSheet = DalamudServices.DataManager?.GetExcelSheet<LuminaStatus>();
             var records = new MitigationRecord[dto.Records.Count];
             for (var index = 0; index < records.Length; index++)
             {
-                if (!TryCreateRecord(dto.Records[index], out records[index]))
+                if (!TryCreateRecord(dto.Records[index], statusSheet, out records[index]))
                 {
                     error = $"Replay record {index + 1} is invalid.";
                     return false;
@@ -234,8 +237,9 @@ public sealed partial class MitigationMonitor
 
         private static bool TryCreateRecord
         (
-            RecordDto?           dto,
-            out MitigationRecord record
+            RecordDto?                 dto,
+            ExcelSheet<LuminaStatus>?  statusSheet,
+            out MitigationRecord       record
         )
         {
             record = default;
@@ -268,13 +272,23 @@ public sealed partial class MitigationMonitor
                     return false;
                 }
 
+                var iconID = status.IconID;
+                var stackCount = Math.Max(1, status.StackCount);
+                if (status.StatusID != 0 && statusSheet?.GetRowOrDefault(status.StatusID) is { } statusRow)
+                {
+                    (stackCount, iconID) = MitigationSnapshotBuilder.ResolveStatusDisplay(
+                        statusRow.Icon,
+                        statusRow.MaxStacks,
+                        stackCount);
+                }
+
                 statuses[index] = new(
                     status.StatusID,
                     status.Name,
-                    status.IconID,
+                    iconID,
                     MathF.Max(0f, status.RemainingSeconds),
                     status.Value,
-                    Math.Max(1, status.StackCount),
+                    stackCount,
                     status.Category,
                     status.Useful,
                     status.AffectsPercent);

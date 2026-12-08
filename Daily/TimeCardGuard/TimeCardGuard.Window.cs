@@ -1,0 +1,295 @@
+using System.Globalization;
+using OmniToolbox.UI.Theme;
+using OmniToolbox.UI.Widgets;
+using TreeToolKit;
+
+namespace OmniToolbox.TreePublic;
+
+public sealed partial class TimeCardGuard
+{
+    private sealed class ConfirmationWindow(TimeCardGuard feature) : IEscapeClosableWindow
+    {
+        private readonly EscapeCloseController escape = new(DalamudServices.KeyState);
+        private bool                           open;
+        private bool                           collapsed;
+        private bool                           focused;
+        private bool                           focusRequested;
+        private bool                           centerRequested;
+        private float                          measuredContentHeight;
+        private float                          measuredContentWidth;
+        private float                          measuredScale;
+        private long                           measuredLocRevision;
+
+        public bool IsOpen => open;
+
+        public bool IsFocused => open && focused;
+
+        public void Open()
+        {
+            open                  = true;
+            collapsed             = false;
+            focusRequested        = true;
+            centerRequested       = true;
+            measuredContentHeight = 0f;
+            measuredContentWidth  = 0f;
+        }
+
+        public void Close()
+        {
+            open                  = false;
+            collapsed             = false;
+            focused               = false;
+            focusRequested        = false;
+            centerRequested       = false;
+            measuredContentHeight = 0f;
+            measuredContentWidth  = 0f;
+        }
+
+        public void Draw()
+        {
+            if (!open || !feature.IsConfirmationOpen)
+            {
+                open    = false;
+                focused = false;
+                OmniWindowChrome.UpdateEscapeClose(escape, this);
+                return;
+            }
+
+            using var placement = new OmniWindowPlacement.WindowScope(WINDOW_ID);
+            using var font = Fonts.GetUIFont().Push();
+            using var theme = new OmniStyleScope();
+            using var scale = new OmniTheme.ScaleScope(OmniTheme.ConfiguredScaleValue);
+
+            var title = OmniLoc.Get(feature, "Feature.TimeCardGuard.WindowTitle");
+            var actionText = feature.FormatActionLabel(feature.ActiveAction);
+            var (remainingSeconds, progress) = feature.GetConfirmationCountdown();
+            var displaySeconds = Math.Max(0, (int)Math.Ceiling(remainingSeconds));
+            var formattedSeconds = OmniNumberFormatter.FormatSeconds(displaySeconds);
+            var promptTemplate = OmniLoc.Get(feature, "Feature.TimeCardGuard.PromptMessage");
+            var message = string.Format(
+                CultureInfo.CurrentCulture,
+                promptTemplate,
+                feature.ConfiguredIdleMinutes,
+                formattedSeconds,
+                actionText);
+            var sizingMessage = string.Format(
+                CultureInfo.CurrentCulture,
+                promptTemplate,
+                feature.ConfiguredIdleMinutes,
+                OmniNumberFormatter.FormatSeconds(MAX_CONFIRM_SECONDS),
+                actionText);
+
+            var stayLabel = OmniLoc.Get(feature, "Feature.TimeCardGuard.StayOnline");
+            var executeLabel = string.Format(
+                CultureInfo.CurrentCulture,
+                OmniLoc.Get(feature, "Feature.TimeCardGuard.ExecuteNow"),
+                actionText);
+            var staySize = OmniControls.CompactButtonSize(stayLabel);
+            var executeSize = OmniControls.CompactButtonSize(executeLabel);
+            var buttonGap = OmniTheme.Scale(10f);
+            var buttonsWidth = staySize.X + buttonGap + executeSize.X;
+            var buttonRowHeight = MathF.Max(staySize.Y, executeSize.Y);
+
+            var contentInset = OmniTheme.WindowInset();
+            var chromeInset = OmniTheme.ChromeFrameInset();
+            var titleHeight = OmniTheme.TitleBarHeight();
+            var barHeight = OmniTheme.Scale(8f);
+            var sectionGap = OmniTheme.Scale(12f);
+            var outerInsetX = (chromeInset + contentInset) * 2f;
+            var outerInsetY = (chromeInset * 2f) + titleHeight + (contentInset * 2f);
+
+            var workArea = OmniWindowPlacement.GetWorkArea(WINDOW_ID).Size;
+            var maxWindowWidth = MathF.Max(OmniTheme.Scale(320f), MathF.Min(OmniTheme.Scale(520f), workArea.X - OmniTheme.Scale(32f)));
+            var maxContentWidth = MathF.Max(1f, maxWindowWidth - outerInsetX);
+            var titleMinWidth = ImGui.CalcTextSize(title).X + OmniTheme.TitleExpandIconRight() + OmniTheme.Scale(28f);
+            var singleLineTextWidth = MathF.Max(ImGui.CalcTextSize(message).X, ImGui.CalcTextSize(sizingMessage).X) + OmniTheme.Scale(8f);
+            var desiredContentWidth = MathF.Max(
+                buttonsWidth,
+                MathF.Max(titleMinWidth, MathF.Min(singleLineTextWidth, maxContentWidth)));
+            var targetWidth = MathF.Ceiling(MathF.Min(maxWindowWidth, MathF.Max(OmniTheme.Scale(340f), desiredContentWidth + outerInsetX)));
+            var wrapWidth = MathF.Max(1f, targetWidth - outerInsetX);
+
+            if (MathF.Abs(measuredContentWidth - wrapWidth) > 0.5f ||
+                MathF.Abs(measuredScale - OmniTheme.ScaleValue) > 0.001f ||
+                measuredLocRevision != OmniLoc.Revision)
+            {
+                measuredContentHeight = 0f;
+                measuredContentWidth  = wrapWidth;
+                measuredScale         = OmniTheme.ScaleValue;
+                measuredLocRevision   = OmniLoc.Revision;
+            }
+
+            var buttonsStack = buttonsWidth > wrapWidth;
+            var buttonsHeight = buttonsStack
+                ? staySize.Y + OmniTheme.Scale(8f) + executeSize.Y
+                : buttonRowHeight;
+            var predictedTextHeight = MathF.Ceiling(MathF.Max(
+                ImGui.CalcTextSize(message, false, wrapWidth).Y,
+                ImGui.CalcTextSize(sizingMessage, false, wrapWidth).Y));
+            var predictedContentHeight = MathF.Ceiling(
+                predictedTextHeight +
+                sectionGap +
+                barHeight +
+                sectionGap +
+                buttonsHeight +
+                OmniTheme.Scale(4f));
+            var contentHeight = MathF.Max(predictedContentHeight, measuredContentHeight);
+            var targetHeight = MathF.Ceiling(outerInsetY + contentHeight);
+
+            var expandedSize = new Vector2(targetWidth, MathF.Min(targetHeight, MathF.Max(1f, workArea.Y - OmniTheme.Scale(32f))));
+            var windowSize = collapsed ? OmniTheme.CollapsedWindowSize(targetWidth) : expandedSize;
+            ImGui.SetNextWindowSize(windowSize, ImGuiCond.Always);
+            if (centerRequested)
+            {
+                OmniWindowChrome.CenterNextWindow(WINDOW_ID, expandedSize);
+                centerRequested = false;
+            }
+            else
+            {
+                OmniWindowChrome.SetNextWindowPosition(WINDOW_ID);
+            }
+
+            if (focusRequested)
+            {
+                ImGui.SetNextWindowFocus();
+                focusRequested = false;
+            }
+
+            using var styles = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, Vector2.Zero)
+                .Push(ImGuiStyleVar.WindowBorderSize, 0f)
+                .Push(ImGuiStyleVar.WindowRounding, 0f);
+            using var colors = ImRaii.PushColor(ImGuiCol.WindowBg, Vector4.Zero);
+
+            const ImGuiWindowFlags FLAGS = ImGuiWindowFlags.NoTitleBar |
+                                           ImGuiWindowFlags.NoCollapse |
+                                           ImGuiWindowFlags.NoResize |
+                                           ImGuiWindowFlags.NoScrollbar |
+                                           ImGuiWindowFlags.NoSavedSettings;
+
+            var windowOpen = open;
+            if (!OmniWindowChrome.Begin(WINDOW_ID, ref windowOpen, FLAGS, collapsed: collapsed, allowMouseInput: true))
+            {
+                ImGui.End();
+                focused = false;
+                if (!windowOpen)
+                {
+                    feature.CancelConfirmation();
+                }
+
+                return;
+            }
+
+            focused = ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows | ImGuiFocusedFlags.NoPopupHierarchy);
+
+            var windowPos = ImGui.GetWindowPos();
+            var actualSize = ImGui.GetWindowSize();
+            var (framePos, frameSize) = OmniWindowChrome.GetFrameBounds(windowPos, actualSize, isCollapsed: collapsed);
+            var (contentPos, contentSize) = OmniWindowChrome.GetContentBounds(framePos, frameSize);
+
+            var chrome = OmniWindowChrome.Draw(
+                framePos,
+                frameSize,
+                isCollapsed: collapsed,
+                title,
+                COLLAPSE_ID,
+                CLOSE_ID,
+                drawTitle: true);
+
+            if (chrome.CollapseClicked || chrome.TitleDoubleClicked)
+            {
+                collapsed ^= true;
+            }
+
+            if (chrome.CloseClicked || !windowOpen)
+            {
+                ImGui.End();
+                feature.CancelConfirmation();
+                return;
+            }
+
+            if (!collapsed)
+            {
+                ImGui.SetCursorScreenPos(contentPos);
+                using (ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, Vector2.Zero))
+                using (ImRaii.PushColor(ImGuiCol.ChildBg, Vector4.Zero))
+                using (var child = ImRaii.Child("##timeCardGuardConfirmBody", contentSize, false, ImGuiWindowFlags.NoScrollbar))
+                {
+                    if (child)
+                    {
+                        var bodyWidth = MathF.Max(1f, contentSize.X);
+                        using (ImRaii.TextWrapPos(bodyWidth))
+                            ImGui.TextUnformatted(message);
+
+                        var textBottomY = MathF.Max(predictedTextHeight, ImGui.GetItemRectMax().Y - contentPos.Y);
+                        var barTopY = textBottomY + sectionGap;
+                        var barStart = new Vector2(contentPos.X, contentPos.Y + barTopY);
+                        var barEnd = barStart + new Vector2(bodyWidth, barHeight);
+                        var drawList = ImGui.GetWindowDrawList();
+                        var radius = barHeight * 0.5f;
+                        drawList.AddRectFilled(barStart, barEnd, OmniTheme.Color(OmniTheme.Tokens.Border with { W = 0.45f }), radius);
+                        var fillWidth = bodyWidth * progress;
+                        if (fillWidth > 0.5f)
+                        {
+                            var fillColor = progress <= 0.25f ? OmniTheme.Tokens.Error : OmniTheme.Tokens.Warning;
+                            drawList.AddRectFilled(barStart, barStart + new Vector2(fillWidth, barHeight), OmniTheme.Color(fillColor), radius);
+                        }
+
+                        var buttonsTopY = barTopY + barHeight + sectionGap;
+                        var stackButtons = buttonsWidth > bodyWidth;
+                        ImGui.SetCursorPos(new Vector2(
+                            MathF.Max(0f, (bodyWidth - (stackButtons ? staySize.X : buttonsWidth)) * 0.5f),
+                            buttonsTopY));
+                        if (OmniControls.SmallButton(stayLabel, true, staySize))
+                        {
+                            feature.CancelConfirmation();
+                        }
+
+                        var maxBottomY = ImGui.GetItemRectMax().Y - contentPos.Y;
+
+                        if (stackButtons)
+                        {
+                            ImGui.SetCursorPos(new Vector2(
+                                MathF.Max(0f, (bodyWidth - executeSize.X) * 0.5f),
+                                buttonsTopY + staySize.Y + OmniTheme.Scale(8f)));
+                        }
+                        else
+                        {
+                            ImGui.SetCursorPos(new Vector2(
+                                MathF.Max(0f, (bodyWidth - buttonsWidth) * 0.5f) + staySize.X + buttonGap,
+                                buttonsTopY));
+                        }
+
+                        if (OmniControls.SmallButton(executeLabel, false, executeSize))
+                        {
+                            feature.ExecuteConfirmationNow();
+                        }
+
+                        maxBottomY = MathF.Max(maxBottomY, ImGui.GetItemRectMax().Y - contentPos.Y);
+                        var requiredHeight = MathF.Ceiling(maxBottomY + OmniTheme.Scale(4f));
+                        if (requiredHeight > measuredContentHeight)
+                        {
+                            measuredContentHeight = requiredHeight;
+                        }
+                    }
+                }
+            }
+
+            OmniWindowChrome.DragBackground();
+            OmniWindowChrome.UpdateEscapeClose(escape, this);
+            ImGui.End();
+
+            if (!open)
+            {
+                feature.CancelConfirmation();
+            }
+        }
+
+        #region 常量
+
+        private const string WINDOW_ID = "##OmniTimeCardGuardConfirm";
+        private const string COLLAPSE_ID = "##OmniTimeCardGuardCollapse";
+        private const string CLOSE_ID = "##OmniTimeCardGuardClose";
+
+        #endregion
+    }
+}

@@ -1,5 +1,4 @@
 using OmniToolbox.UI.Widgets;
-using Dalamud.Interface.Textures;
 using OmenTools.Extensions;
 using OmniToolbox.UI.Theme;
 
@@ -211,9 +210,7 @@ public sealed partial class MitigationMonitor
                 $"##MitigationTargetDisplay{(int)mode}",
                 config.TargetDisplayMode == mode,
                 size);
-            var texture = DalamudServices.TextureProvider
-                .GetFromGameIcon(new GameIconLookup(iconID))
-                .GetWrapOrDefault();
+            var texture = IconBrowser.GetGameIconWrap(iconID);
             if (texture is not null)
             {
                 var iconSize = height - OmniTheme.Scale(6f);
