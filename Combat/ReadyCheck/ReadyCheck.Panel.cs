@@ -87,6 +87,7 @@ public sealed partial class ReadyCheck
         private static bool DrawClearSettings(ReadyCheckConfig config)
         {
             var changed = false;
+            var secondsUnit = OmniNumberFormatter.SecondsUnit;
             var secondsInputWidth = OmniTextMeasurements.Measure("000").X + ImGui.GetStyle().FramePadding.X * 4f;
             using var table = OmniControls.SettingsTable(
                 "##readyCheckClearSettings",
@@ -95,7 +96,7 @@ public sealed partial class ReadyCheck
                 OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.ReadyCheck.ClearOnInstancedCombat")),
                 OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.ReadyCheck.ClearAfterTime")),
                     OmniControls.MeasureInput("900", secondsInputWidth),
-                    OmniTextMeasurements.Measure(OmniLoc.Get("Feature.ReadyCheck.Seconds"))],
+                    OmniTextMeasurements.Measure(secondsUnit)],
                     MathF.Max(ImGui.GetStyle().ItemSpacing.X, OmniTheme.Scale(10f)))],
                 ["##readyCheckClearTerritory", "##readyCheckClearCombat", "##readyCheckClearDutyCombat", "##readyCheckClearTime"],
                 weights: [1f, 1f, 1f, 1.25f], flags: ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX, columnsPerRow: 4);
@@ -150,7 +151,7 @@ public sealed partial class ReadyCheck
             }
 
             OmniControls.SameLineOrWrap(OmniControls.MeasureInput("900", secondsInputWidth).X +
-                OmniTextMeasurements.Measure(OmniLoc.Get("Feature.ReadyCheck.Seconds")).X + ImGui.GetStyle().ItemSpacing.X, OmniTheme.Scale(10f));
+                OmniTextMeasurements.Measure(secondsUnit).X + ImGui.GetStyle().ItemSpacing.X, OmniTheme.Scale(10f));
             using (ImRaii.Disabled(!config.ClearAfterTime))
             {
                 ImGui.SetNextItemWidth(secondsInputWidth);
@@ -163,7 +164,7 @@ public sealed partial class ReadyCheck
                 changed |= ImGui.IsItemDeactivatedAfterEdit();
                 ImGui.SameLine();
                 ImGui.AlignTextToFramePadding();
-                ImGui.TextUnformatted(OmniLoc.Get("Feature.ReadyCheck.Seconds"));
+                ImGui.TextUnformatted(secondsUnit);
             }
 
             return changed;

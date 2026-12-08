@@ -1,3 +1,5 @@
+using OmniToolbox.Config;
+
 namespace OmniToolbox.TreePublic;
 
 public sealed partial class SkillMonitor
@@ -63,6 +65,8 @@ public sealed partial class SkillMonitor
         public int                      CooldownMilliseconds;
         public int                      StatusRemainingMilliseconds;
         public int                      DisplaySeconds;
+        public NumberDisplayMode        DisplayNumberMode;
+        public long                     DisplayLocalization;
         public string?                  CooldownText;
         public string?                  StatusText;
         public float                    CooldownProgress;

@@ -236,7 +236,7 @@ public sealed partial class AutoMemoryCleanup
         var thresholdLabel = Text("CleanOnThreshold");
         var processLimitLabel = Text("CleanOnProcessLimit");
         var intervalLabel = Text("CleanOnInterval");
-        var intervalUnit = Text("IntervalUnit");
+        var intervalUnit = OmniNumberFormatter.MinutesUnit;
         var territoryLabel = Text("CleanOnTerritoryChange");
 
         var minCellWidth = MathF.Max(

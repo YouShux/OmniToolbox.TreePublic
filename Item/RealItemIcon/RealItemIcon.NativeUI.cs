@@ -6,11 +6,9 @@ using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using FFXIVClientStructs.Interop;
-using KamiToolKit.UI.Nodes.Parts;
 using KamiToolKit.Core.Enums;
 using KamiToolKit.Core.Extensions;
 using KamiToolKit.UI.Nodes.Simplified;
-using OmniToolbox.Config;
 using OmniToolbox.Items;
 using TreeToolKit;
 
@@ -52,15 +50,17 @@ public sealed partial class RealItemIcon
             "RetainerGrid4"
         ];
 
-        private readonly RealItemIconConfig                 config;
-        private readonly RealItemIconReplacementResolver    resolver       = new();
-        private readonly RealItemIconInventoryIndex         inventoryIndex;
-        private readonly AddonEventRegistry                 addonEvents;
-        private readonly Dictionary<nint, ReplacementEntry> replacements   = [];
-        private readonly Dictionary<nint, OverlayEntry>     overlays       = [];
-        private readonly List<nint>                         keysToRemove   = [];
+        private readonly RealItemIconConfig                                   config;
+        private readonly RealItemIconReplacementResolver                      resolver     = new();
+        private readonly RealItemIconShopHandler                              shopHandler;
+        private readonly RealItemIconInterfaceHandler                         interfaceHandler;
+        private readonly RealItemIconInventoryIndex                           inventoryIndex;
+        private readonly AddonEventRegistry                                   addonEvents;
+        private readonly Dictionary<nint, ReplacementEntry>                   replacements = [];
+        private readonly Dictionary<nint, OverlayEntry>                       overlays     = [];
+        private readonly List<nint>                                           keysToRemove = [];
         private readonly Dictionary<nint, Dictionary<nint, CachedIconTarget>> targetCaches = [];
-        private bool                                        disposed;
+        private bool                                                          disposed;
 
         public RealItemIconNativeUI
         (
@@ -68,11 +68,16 @@ public sealed partial class RealItemIcon
             IInventorySnapshotReader inventoryService
         )
         {
-            this.config    = config;
-            inventoryIndex = new(inventoryService);
-            addonEvents    = new(DalamudServices.AddonLifecycle);
+            this.config      = config;
+            shopHandler      = new(config, resolver);
+            interfaceHandler = new(config, resolver);
+            inventoryIndex   = new(inventoryService);
+            addonEvents      = new(DalamudServices.AddonLifecycle);
             try
             {
+                shopHandler.Register(addonEvents);
+                interfaceHandler.Register(addonEvents);
+
                 for (var eventIndex = 0; eventIndex < ObservedEvents.Length; eventIndex++)
                 {
                     addonEvents.Register(ObservedEvents[eventIndex], GLASSES_ADDON_NAME, OnAddon);
@@ -85,6 +90,8 @@ public sealed partial class RealItemIcon
                             OnAddon);
                     }
                 }
+
+                interfaceHandler.SyncOpenNumberArrays(forceRestore: false);
             }
             catch
             {
@@ -96,10 +103,17 @@ public sealed partial class RealItemIcon
         public void OnConfigurationChanged()
         {
             resolver.InvalidateUnlocks();
-            if (!CanApply)
+            if (!config.FacewearGlasses)
+            {
+                ClearAllOverlays();
+            }
+
+            if (!HasAnyGenericOverride)
             {
                 RestoreAll();
             }
+
+            interfaceHandler.SyncOpenNumberArrays(forceRestore: !HasAnyGenericOverride);
         }
 
         public void Dispose()
@@ -116,12 +130,23 @@ public sealed partial class RealItemIcon
             }
             finally
             {
+                interfaceHandler.SyncOpenNumberArrays(forceRestore: true);
                 RestoreAll();
                 keysToRemove.Clear();
             }
         }
 
-        private bool CanApply => config.FacewearGlasses;
+        private bool HasAnyGenericOverride =>
+            config.FacewearGlasses || config.Hairstyles || config.MountWhistles || config.EmoteBooks;
+
+        private bool IsInventoryScopeEnabled(string addonName) =>
+            addonName switch
+            {
+                _ when IsInventoryGridAddon(addonName) => config.Inventory,
+                "InventoryBuddy" or "InventoryBuddy2" => config.Saddlebag,
+                _ when IsRetainerGridAddon(addonName) || IsRetainerInventoryParent(addonName) => config.Retainer,
+                _ => false,
+            };
 
         private void OnAddon
         (
@@ -139,7 +164,9 @@ public sealed partial class RealItemIcon
             {
                 resolver.InvalidateUnlocks();
                 if (targetCaches.TryGetValue(addonAddress, out var targets))
+                {
                     targets.Clear();
+                }
             }
 
             if (eventType == AddonEvent.PreFinalize)
@@ -148,24 +175,65 @@ public sealed partial class RealItemIcon
                 return;
             }
 
-            if (!CanApply)
-            {
-                RestoreAddon(addonAddress);
-                return;
-            }
-
-            resolver.PrepareUnlocks();
             switch (args.AddonName)
             {
                 case GLASSES_ADDON_NAME:
+                    if (!config.TryonGlasses || !config.FacewearGlasses)
+                    {
+                        RestoreAddon(addonAddress);
+                        return;
+                    }
+
+                    resolver.PrepareUnlocks();
                     ApplyToGlassesAddon((AtkUnitBase*)addonAddress);
-                    break;
+                    return;
                 case ITEM_DETAIL_ADDON_NAME:
+                    if (!config.ItemTooltip || !HasAnyGenericOverride)
+                    {
+                        RestoreAddon(addonAddress);
+                        return;
+                    }
+
                     ApplyToItemDetailAddon((AtkUnitBase*)addonAddress);
-                    break;
+                    return;
                 default:
+                    resolver.PrepareUnlocks();
                     ApplyToInventoryAddon((AtkUnitBase*)addonAddress, args.AddonName);
-                    break;
+                    return;
+            }
+        }
+
+        private void ApplyToItemDetailAddon(AtkUnitBase* addon)
+        {
+            var agent = AgentItemDetail.Instance();
+            if (addon == null ||
+                agent == null ||
+                !resolver.TryGetEnabledByItemID(agent->ItemId, config, out var replacement))
+            {
+                RestoreAddon((nint)addon);
+                return;
+            }
+
+            ClearOverlaysForAddon((nint)addon);
+            var primaryTarget = CreateTarget(*(AtkComponentIcon**)((byte*)addon + ITEM_DETAIL_ICON_OFFSET));
+            if (!primaryTarget.IsEmpty)
+            {
+                if (ApplyReplacement((nint)addon, primaryTarget, replacement.IconID, replacement.VanillaIconID))
+                {
+                    RemoveOverlay(primaryTarget.Node);
+                    return;
+                }
+
+                RestoreTarget((nint)addon, primaryTarget);
+                RemoveOverlay(primaryTarget.Node);
+            }
+
+            var fallbackTarget = ResolveIconTarget((nint)addon, &addon->UldManager);
+            if (!fallbackTarget.IsEmpty &&
+                fallbackTarget.Address != primaryTarget.Address &&
+                ApplyReplacement((nint)addon, fallbackTarget, replacement.IconID, replacement.VanillaIconID))
+            {
+                RemoveOverlay(fallbackTarget.Node);
             }
         }
 
@@ -200,7 +268,7 @@ public sealed partial class RealItemIcon
                     continue;
                 }
 
-                if (ApplyReplacement((nint)addon, target, replacement.IconID))
+                if (ApplyReplacement((nint)addon, target, replacement.IconID, replacement.VanillaIconID))
                 {
                     ApplyOverlay(target.Node, resolver.IsGlassesUnlocked(glassesID), (nint)addon);
                     continue;
@@ -228,8 +296,8 @@ public sealed partial class RealItemIcon
                 return byVisibleIndex.GlassesID;
             }
 
-            return TryFindGlassesIDInTextNodes(&renderer->UldManager, 0, out var glassesId)
-                ? glassesId
+            return TryFindGlassesIDInTextNodes(&renderer->UldManager, 0, out var glassesID)
+                ? glassesID
                 : 0;
         }
 
@@ -306,41 +374,11 @@ public sealed partial class RealItemIcon
             return digitCount > 0 && value > 0;
         }
 
-        private void ApplyToItemDetailAddon(AtkUnitBase* addon)
-        {
-            var agent = AgentItemDetail.Instance();
-            if (addon == null ||
-                agent == null ||
-                !resolver.TryGetByItemID(agent->ItemId, out var replacement))
-            {
-                RestoreAddon((nint)addon);
-                return;
-            }
-
-            ClearOverlaysForAddon((nint)addon);
-            var primaryTarget = CreateTarget(*(AtkComponentIcon**)((byte*)addon + ITEM_DETAIL_ICON_OFFSET));
-            if (!primaryTarget.IsEmpty)
-            {
-                if (ApplyReplacement((nint)addon, primaryTarget, replacement.IconID))
-                {
-                    RemoveOverlay(primaryTarget.Node);
-                    return;
-                }
-
-                RestoreTarget((nint)addon, primaryTarget);
-                RemoveOverlay(primaryTarget.Node);
-            }
-
-            var fallbackTarget = ResolveIconTarget((nint)addon, &addon->UldManager);
-            if (!fallbackTarget.IsEmpty &&
-                fallbackTarget.Address != primaryTarget.Address &&
-                ApplyReplacement((nint)addon, fallbackTarget, replacement.IconID))
-            {
-                RemoveOverlay(fallbackTarget.Node);
-            }
-        }
-
-        private void ApplyToInventoryAddon(AtkUnitBase* addon, string addonName)
+        private void ApplyToInventoryAddon
+        (
+            AtkUnitBase* addon,
+            string       addonName
+        )
         {
             if (addon == null)
             {
@@ -356,7 +394,10 @@ public sealed partial class RealItemIcon
             }
 
             if (inventoryIndex.Refresh())
+            {
                 resolver.InvalidateUnlocks();
+            }
+
             if (IsRetainerInventoryParent(addonName))
             {
                 ApplyToRetainerInventoryParent(addon, addonName, sorter);
@@ -419,6 +460,7 @@ public sealed partial class RealItemIcon
             var slotCount = addonName is "InventoryBuddy" or "InventoryBuddy2" ? 70 : 35;
             var parentTab = parentTabOverride == int.MinValue ? GetParentInventoryTab(addon) : parentTabOverride;
             var holderID = GetInventoryHolderID(addonName);
+            var scopeEnabled = HasAnyGenericOverride && IsInventoryScopeEnabled(addonName);
             for (var index = 0; index < slotCount; index++)
             {
                 var dragDrop = GetInventorySlot(addon, addonName, index);
@@ -428,20 +470,41 @@ public sealed partial class RealItemIcon
                 }
 
                 var target = CreateTarget(dragDrop);
-                if (!TryGetInventoryItemID(addonName, sorter, index, parentTab, holderID, out var itemId) ||
-                    !resolver.TryGetByItemID(itemId, out var replacement))
+                if (!TryGetInventoryItemID(addonName, sorter, index, parentTab, holderID, out var itemID))
                 {
                     RestoreTarget((nint)addon, target);
                     RemoveOverlay(target.Node);
                     continue;
                 }
 
-                if (ApplyReplacement((nint)addon, target, replacement.IconID))
+                if (!scopeEnabled || !resolver.TryGetEnabledByItemID(itemID, config, out var replacement))
                 {
-                    ApplyOverlay(
-                        target.Node,
-                        resolver.IsGlassesUnlocked(replacement.GlassesID),
-                        (nint)addon);
+                    RestoreTarget((nint)addon, target);
+                    if (resolver.TryGetAnyByItemID(itemID, out var disabledReplacement) &&
+                        disabledReplacement.VanillaIconID != 0 &&
+                        resolver.IsReplacementIcon(disabledReplacement, GetCurrentIconID(target)))
+                    {
+                        LoadIcon(target, disabledReplacement.VanillaIconID);
+                    }
+
+                    RemoveOverlay(target.Node);
+                    continue;
+                }
+
+                if (ApplyReplacement((nint)addon, target, replacement.IconID, replacement.VanillaIconID))
+                {
+                    if (replacement.Kind == ReplacementKind.FacewearGlasses && replacement.GlassesID != 0)
+                    {
+                        ApplyOverlay(
+                            target.Node,
+                            resolver.IsGlassesUnlocked(replacement.GlassesID),
+                            (nint)addon);
+                    }
+                    else
+                    {
+                        RemoveOverlay(target.Node);
+                    }
+
                     continue;
                 }
 
@@ -654,99 +717,6 @@ public sealed partial class RealItemIcon
             return best;
         }
 
-        private IconTarget ResolveIconTarget(nint addonAddress, AtkUldManager* uld,
-            AtkComponentListItemRenderer* renderer = null)
-        {
-            if (!targetCaches.TryGetValue(addonAddress, out var targets))
-                targetCaches.Add(addonAddress, targets = []);
-            if (!targets.TryGetValue((nint)uld, out var cached))
-                targets.Add((nint)uld, cached = new());
-            var dragDrop = renderer is null ? null : renderer->DragDropComponent;
-            var rendererTarget = CreateTarget(dragDrop);
-            var rendererState = rendererTarget.IsEmpty ? default :
-                CreateIconNodeState(rendererTarget.Node, (AtkComponentBase*)dragDrop, ComponentType.DragDrop, rendererTarget);
-            var changed = !cached.Parsed || cached.RendererState != rendererState;
-            var count = 0;
-            CaptureIconNodes(uld, 0, cached.Nodes, ref count, ref changed);
-            if (count < cached.Nodes.Count)
-            {
-                cached.Nodes.RemoveRange(count, cached.Nodes.Count - count);
-                changed = true;
-            }
-            if (changed)
-            {
-                cached.Target = renderer is null ? FindBestDetailIconTarget(uld) : FindBestRendererIconTarget(renderer);
-                cached.RendererState = rendererState;
-                cached.Parsed = true;
-            }
-            return cached.Target;
-        }
-
-        private static void CaptureIconNodes(AtkUldManager* uld, int depth, List<IconNodeState> nodes,
-            ref int count, ref bool changed)
-        {
-            if (uld is null || depth > MAX_NODE_DEPTH || uld->NodeList is null)
-                return;
-            for (var index = 0; index < uld->NodeListCount; index++)
-            {
-                var node = uld->NodeList[index];
-                if (node is null)
-                    continue;
-                var component = node->Type == NodeType.Component ? node->GetAsAtkComponentNode()->Component : null;
-                var info = component is null ? null : (AtkUldComponentInfo*)component->UldManager.Objects;
-                var componentType = info is null ? default : info->ComponentType;
-                var target = default(IconTarget);
-                if (node->Type == NodeType.Image)
-                    target = CreateTarget((AtkImageNode*)node);
-                else if (component is not null && componentType == ComponentType.Icon)
-                    target = CreateTarget((AtkComponentIcon*)component);
-                else if (component is not null && componentType == ComponentType.DragDrop)
-                    target = CreateTarget((AtkComponentDragDrop*)component);
-                var state = CreateIconNodeState(node, component, componentType, target);
-                if (count == nodes.Count)
-                {
-                    nodes.Add(state);
-                    changed = true;
-                }
-                else if (nodes[count] != state)
-                {
-                    nodes[count] = state;
-                    changed = true;
-                }
-                count++;
-                if (component is not null)
-                    CaptureIconNodes(&component->UldManager, depth + 1, nodes, ref count, ref changed);
-            }
-        }
-
-        private static IconNodeState CreateIconNodeState(AtkResNode* node, AtkComponentBase* component,
-            ComponentType componentType, IconTarget target)
-        {
-            var anchor = target.IsEmpty ? node : target.Node;
-            var text = node->Type == NodeType.Text ? (AtkTextNode*)node : null;
-            var visible = (!target.IsEmpty || text is not null) && anchor->IsVisible();
-            var hasContent = false;
-            var width = 0f;
-            var height = 0f;
-            var x = 0f;
-            if (visible)
-            {
-                hasContent = !target.IsEmpty ? GetCurrentIconID(target) != 0 :
-                    text->NodeText.StringPtr.HasValue && *text->NodeText.StringPtr.Value != 0;
-                if (hasContent)
-                {
-                    x = anchor->GetXFloat();
-                    if (!target.IsEmpty)
-                    {
-                        width = anchor->GetWidth();
-                        height = anchor->GetHeight();
-                    }
-                }
-            }
-            return new((nint)node, (nint)component, (nint)target.Icon, (nint)target.Node, node->Type, componentType,
-                width, height, x, visible, hasContent);
-        }
-
         private static IconTarget FindBestDetailIconTarget(AtkUldManager* uld)
         {
             var best = default(IconTarget);
@@ -759,6 +729,151 @@ public sealed partial class RealItemIcon
                 ref best,
                 ref bestScore);
             return best;
+        }
+
+        private IconTarget ResolveIconTarget
+        (
+            nint                          addonAddress,
+            AtkUldManager*                uld,
+            AtkComponentListItemRenderer* renderer = null
+        )
+        {
+            if (!targetCaches.TryGetValue(addonAddress, out var targets))
+            {
+                targetCaches.Add(addonAddress, targets = []);
+            }
+
+            if (!targets.TryGetValue((nint)uld, out var cached))
+            {
+                targets.Add((nint)uld, cached = new());
+            }
+
+            var dragDrop = renderer is null ? null : renderer->DragDropComponent;
+            var rendererTarget = CreateTarget(dragDrop);
+            var rendererState = rendererTarget.IsEmpty
+                ? default
+                : CreateIconNodeState(rendererTarget.Node, (AtkComponentBase*)dragDrop, ComponentType.DragDrop, rendererTarget);
+            var changed = !cached.Parsed || cached.RendererState != rendererState;
+            var count = 0;
+            CaptureIconNodes(uld, 0, cached.Nodes, ref count, ref changed);
+            if (count < cached.Nodes.Count)
+            {
+                cached.Nodes.RemoveRange(count, cached.Nodes.Count - count);
+                changed = true;
+            }
+
+            if (changed)
+            {
+                cached.Target        = renderer is null ? FindBestDetailIconTarget(uld) : FindBestRendererIconTarget(renderer);
+                cached.RendererState = rendererState;
+                cached.Parsed        = true;
+            }
+
+            return cached.Target;
+        }
+
+        private static void CaptureIconNodes
+        (
+            AtkUldManager*      uld,
+            int                 depth,
+            List<IconNodeState> nodes,
+            ref int             count,
+            ref bool            changed
+        )
+        {
+            if (uld is null || depth > MAX_NODE_DEPTH || uld->NodeList is null)
+            {
+                return;
+            }
+
+            for (var index = 0; index < uld->NodeListCount; index++)
+            {
+                var node = uld->NodeList[index];
+                if (node is null)
+                {
+                    continue;
+                }
+
+                var component = node->Type == NodeType.Component ? node->GetAsAtkComponentNode()->Component : null;
+                var info = component is null ? null : (AtkUldComponentInfo*)component->UldManager.Objects;
+                var componentType = info is null ? default : info->ComponentType;
+                var target = default(IconTarget);
+                if (node->Type == NodeType.Image)
+                {
+                    target = CreateTarget((AtkImageNode*)node);
+                }
+                else if (component is not null && componentType == ComponentType.Icon)
+                {
+                    target = CreateTarget((AtkComponentIcon*)component);
+                }
+                else if (component is not null && componentType == ComponentType.DragDrop)
+                {
+                    target = CreateTarget((AtkComponentDragDrop*)component);
+                }
+
+                var state = CreateIconNodeState(node, component, componentType, target);
+                if (count == nodes.Count)
+                {
+                    nodes.Add(state);
+                    changed = true;
+                }
+                else if (nodes[count] != state)
+                {
+                    nodes[count] = state;
+                    changed      = true;
+                }
+
+                count++;
+                if (component is not null)
+                {
+                    CaptureIconNodes(&component->UldManager, depth + 1, nodes, ref count, ref changed);
+                }
+            }
+        }
+
+        private static IconNodeState CreateIconNodeState
+        (
+            AtkResNode*       node,
+            AtkComponentBase* component,
+            ComponentType     componentType,
+            IconTarget        target
+        )
+        {
+            var anchor = target.IsEmpty ? node : target.Node;
+            var text = node->Type == NodeType.Text ? (AtkTextNode*)node : null;
+            var visible = (!target.IsEmpty || text is not null) && anchor->IsVisible();
+            var hasContent = false;
+            var width = 0f;
+            var height = 0f;
+            var x = 0f;
+            if (visible)
+            {
+                hasContent = !target.IsEmpty
+                    ? GetCurrentIconID(target) != 0
+                    : text->NodeText.StringPtr.HasValue && *text->NodeText.StringPtr.Value != 0;
+                if (hasContent)
+                {
+                    x = anchor->GetXFloat();
+                    if (!target.IsEmpty)
+                    {
+                        width  = anchor->GetWidth();
+                        height = anchor->GetHeight();
+                    }
+                }
+            }
+
+            return new(
+                (nint)node,
+                (nint)component,
+                (nint)target.Icon,
+                (nint)target.Node,
+                node->Type,
+                componentType,
+                width,
+                height,
+                x,
+                visible,
+                hasContent);
         }
 
         private static void FindBestTarget
@@ -950,7 +1065,8 @@ public sealed partial class RealItemIcon
         (
             nint       addonAddress,
             IconTarget target,
-            uint       replacementIconID
+            uint       replacementIconID,
+            uint       vanillaIconID
         )
         {
             if (target.IsEmpty || replacementIconID == 0)
@@ -964,7 +1080,9 @@ public sealed partial class RealItemIcon
                 return false;
             }
 
-            var originalIconID = currentIconID;
+            var originalIconID = currentIconID == replacementIconID && vanillaIconID != 0
+                ? vanillaIconID
+                : currentIconID;
             if (replacements.TryGetValue(target.Address, out var existing))
             {
                 if (existing.AddonAddress == addonAddress && currentIconID == existing.ReplacementIconID)
@@ -982,23 +1100,22 @@ public sealed partial class RealItemIcon
                 }
             }
 
-            if (currentIconID == replacementIconID)
-            {
-                return true;
-            }
-
-            if (!LoadIcon(target, replacementIconID))
+            if (currentIconID != replacementIconID && !LoadIcon(target, replacementIconID))
             {
                 return false;
             }
 
-            replacements[target.Address] = new(
-                addonAddress,
-                target.Kind,
-                target.Address,
-                (nint)target.Node,
-                originalIconID,
-                replacementIconID);
+            if (originalIconID != 0 && originalIconID != replacementIconID)
+            {
+                replacements[target.Address] = new(
+                    addonAddress,
+                    target.Kind,
+                    target.Address,
+                    (nint)target.Node,
+                    originalIconID,
+                    replacementIconID);
+            }
+
             return true;
         }
 
@@ -1025,8 +1142,8 @@ public sealed partial class RealItemIcon
             {
                 return;
             }
-            targetCaches.Remove(addonAddress);
 
+            targetCaches.Remove(addonAddress);
             keysToRemove.Clear();
             foreach (var pair in replacements)
             {
@@ -1076,6 +1193,11 @@ public sealed partial class RealItemIcon
             }
 
             replacements.Clear();
+            ClearAllOverlays();
+        }
+
+        private void ClearAllOverlays()
+        {
             foreach (var entry in overlays.Values)
             {
                 NativeNodeDetach.DetachAndDispose(entry.Node);
@@ -1131,7 +1253,7 @@ public sealed partial class RealItemIcon
                 var node = new SimpleImageNode
                 {
                     NodeFlags = NodeFlags.Visible | NodeFlags.Enabled,
-                    WrapMode = WrapMode.Stretch,
+                    WrapMode  = WrapMode.Stretch,
                 };
                 node.AttachNode(iconNode, NodePosition.AfterTarget);
                 entry         = new(node, addonAddress);
@@ -1139,16 +1261,18 @@ public sealed partial class RealItemIcon
             }
 
             var overlay = entry.Node;
-            overlay.NodeFlags          = NodeFlags.Visible | NodeFlags.Enabled;
+            overlay.NodeFlags = NodeFlags.Visible | NodeFlags.Enabled;
             var stage = AtkStage.Instance();
             var textureTheme = stage->AtkUIColorHolder->ActiveColorThemeType;
             var textureScale = stage->AtkTextureResourceManager->DefaultTextureScale;
-            if (entry.TextureTheme != textureTheme || entry.TextureScale != textureScale ||
+            if (entry.TextureTheme != textureTheme ||
+                entry.TextureScale != textureScale ||
                 !overlay.PartsList[0]->IsTextureReady)
             {
                 overlay.TexturePath = COLLECTED_CHECK_TEXTURE_PATH;
-                overlays[key] = entry with { TextureTheme = textureTheme, TextureScale = textureScale };
+                overlays[key]       = entry with { TextureTheme = textureTheme, TextureScale = textureScale };
             }
+
             overlay.TextureCoordinates = CollectedCheckTextureCoordinates;
             overlay.TextureSize        = CollectedCheckTextureSize;
             var width = Math.Max(16f, iconNode->GetWidth() * iconNode->GetScaleX());
@@ -1440,13 +1564,25 @@ public sealed partial class RealItemIcon
         private sealed class CachedIconTarget
         {
             public readonly List<IconNodeState> Nodes = [];
-            public IconTarget Target;
-            public IconNodeState RendererState;
-            public bool Parsed;
+            public IconTarget                   Target;
+            public IconNodeState                RendererState;
+            public bool                         Parsed;
         }
 
-        private readonly record struct IconNodeState(nint Address, nint Component, nint Icon, nint TargetNode, NodeType Type,
-            ComponentType ComponentType, float Width, float Height, float X, bool Visible, bool HasContent);
+        private readonly record struct IconNodeState
+        (
+            nint          Address,
+            nint          Component,
+            nint          Icon,
+            nint          TargetNode,
+            NodeType      Type,
+            ComponentType ComponentType,
+            float         Width,
+            float         Height,
+            float         X,
+            bool          Visible,
+            bool          HasContent
+        );
 
         private readonly record struct ReplacementEntry
         (
@@ -1482,17 +1618,12 @@ public sealed partial class RealItemIcon
 
         #region 常量
 
-        private const string GLASSES_ADDON_NAME = "TryonGlassesSelect";
-
-        private const string ITEM_DETAIL_ADDON_NAME = "ItemDetail";
-
-        private const int ITEM_DETAIL_ICON_OFFSET = 0x3C8;
-
-        private const int MAX_NODE_DEPTH = 12;
-
+        private const string GLASSES_ADDON_NAME           = "TryonGlassesSelect";
+        private const string ITEM_DETAIL_ADDON_NAME       = "ItemDetail";
+        private const int    ITEM_DETAIL_ICON_OFFSET      = 0x3C8;
+        private const int    MAX_NODE_DEPTH               = 12;
         private const string COLLECTED_CHECK_TEXTURE_PATH = "ui/uld/RecipeNoteBook.tex";
 
         #endregion
     }
-
 }

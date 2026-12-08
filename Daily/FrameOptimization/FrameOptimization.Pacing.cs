@@ -228,8 +228,8 @@ public sealed partial class FrameOptimization
                 return;
             }
 
-            // 游戏切到后台时主动让出 Reflex 节流与 VBlank 锁相，避免与 Omni 后台限帧（BackgroundFPSLimit）叠加阻塞。
-            if (!GameState.IsForeground)
+            // 游戏切到后台时主动让出 Reflex 节流与 VBlank 锁相，避免与 Omni 后台省电（BackgroundPowerSaver）叠加阻塞。
+            if (!GameState.IsForeground || BackgroundPowerSaver.IsControllingBackgroundFPS)
             {
                 lastLockStart = 0L;
                 lockThetaSet  = false;

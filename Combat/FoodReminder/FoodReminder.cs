@@ -40,7 +40,6 @@ public sealed partial class FoodReminder : OmniModuleBase
             ["Feature.FoodReminder.PartyMessage"] = "Feature.FoodReminder.PartyMessage",
             ["Feature.FoodReminder.ReminderTag"] = "Feature.FoodReminder.ReminderTag",
             ["Feature.FoodReminder.Reset"] = "Feature.FoodReminder.Reset",
-            ["Feature.FoodReminder.Seconds"] = "Feature.FoodReminder.Seconds",
             ["Feature.FoodReminder.TargetNameMode"] = "Feature.FoodReminder.TargetNameMode",
             ["Feature.FoodReminder.TargetNameMode.CharacterName"] = "Feature.FoodReminder.TargetNameMode.CharacterName",
             ["Feature.FoodReminder.TargetNameMode.Help"] = "Feature.FoodReminder.TargetNameMode.Help",

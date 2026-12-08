@@ -28,16 +28,18 @@ public sealed partial class DuplicateStatusPrevention
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(OmniLoc.Get("Feature.DuplicateStatusPrevention.OverlapThreshold"));
             ImGui.SameLine();
-            ImGui.SetNextItemWidth(OmniTheme.Scale(100f));
+            var secondsFormat = OmniNumberFormatter.SecondsFormat("%.1f");
             var overlapThreshold = config.OverlapThreshold;
-            if (OmniControls.InputFloat("##duplicateStatusOverlapThreshold", ref overlapThreshold, 0f, 0f, "%.1f"))
+            ImGui.SetNextItemWidth(OmniControls.MeasureFloatInput(overlapThreshold, secondsFormat, OmniTheme.Scale(100f)).X);
+            if (OmniControls.InputFloat("##duplicateStatusOverlapThreshold", ref overlapThreshold, 0f, 0f, secondsFormat))
             {
                 config.OverlapThreshold = overlapThreshold;
             }
 
             changed |= ImGui.IsItemDeactivatedAfterEdit();
             OmniControls.SameLineOrWrap(OmniControls.HelpIconSize().X);
-            OmniControls.HelpIcon(OmniLoc.Get("Feature.DuplicateStatusPrevention.OverlapThreshold.Help"), referenceText: overlapThreshold.ToString("F1"));
+            OmniControls.HelpIcon(OmniLoc.Get("Feature.DuplicateStatusPrevention.OverlapThreshold.Help"),
+                referenceText: OmniNumberFormatter.FormatSeconds(overlapThreshold, "F1"));
             ImGui.SameLine();
             var chatNotify = config.ChatNotify;
             if (OmniControls.Checkbox(

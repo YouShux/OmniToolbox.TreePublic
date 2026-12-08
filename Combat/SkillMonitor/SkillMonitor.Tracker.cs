@@ -223,10 +223,15 @@ public sealed partial class SkillMonitor
                             ? state.StatusRemainingMilliseconds
                             : Math.Max(0L, state.ActiveUntilTick - now);
                         var statusSeconds = (int)Math.Ceiling(remainingActiveMilliseconds / 1_000d);
-                        if (!wasActive || statusSeconds != state.DisplaySeconds)
+                        var formatChanged = definition.IsFood &&
+                            (state.DisplayNumberMode != OmniNumberFormatter.Mode ||
+                             state.DisplayLocalization != OmniLoc.Revision);
+                        if (!wasActive || statusSeconds != state.DisplaySeconds || formatChanged)
                         {
-                            state.DisplaySeconds = statusSeconds;
-                            state.StatusText     = statusSeconds > 0
+                            state.DisplaySeconds      = statusSeconds;
+                            state.DisplayNumberMode   = OmniNumberFormatter.Mode;
+                            state.DisplayLocalization = OmniLoc.Revision;
+                            state.StatusText          = statusSeconds > 0
                                 ? definition.IsFood
                                     ? FormatDuration(statusSeconds)
                                     : statusSeconds.ToString(CultureInfo.InvariantCulture)
@@ -383,8 +388,8 @@ public sealed partial class SkillMonitor
         }
 
         private static string FormatDuration(int seconds) => seconds >= 60
-                ? string.Format(CultureInfo.InvariantCulture, OmniLoc.Get("Feature.SkillMonitor.Duration.Minutes"), seconds / 60)
-                : string.Format(CultureInfo.InvariantCulture, OmniLoc.Get("Feature.SkillMonitor.Duration.Seconds"), seconds);
+                ? OmniNumberFormatter.FormatMinutes(seconds / 60)
+                : OmniNumberFormatter.FormatSeconds(seconds);
 
         private readonly record struct ActionUse
         (

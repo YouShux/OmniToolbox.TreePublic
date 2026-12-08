@@ -83,9 +83,10 @@ public sealed partial class FoodReminder
 
             ImGui.SameLine(0f, OmniTheme.Scale(4f));
             OmniControls.HelpIcon(OmniLoc.Get("Feature.FoodReminder.TargetNameMode.Help"), referenceText: OmniLoc.Get("Feature.FoodReminder.TargetNameMode.JobName"));
+            var secondsUnit = OmniNumberFormatter.SecondsUnit;
             OmniControls.SameLineOrWrap(OmniControls.MeasureGroup(
                 [OmniTextMeasurements.Measure(OmniLoc.Get("Feature.FoodReminder.Threshold")), OmniControls.MeasureInput("7200", OmniTheme.Scale(110f)),
-                OmniTextMeasurements.Measure(OmniLoc.Get("Feature.FoodReminder.Seconds")), OmniControls.HelpIconSize()]).X, OmniTheme.Scale(22f));
+                OmniTextMeasurements.Measure(secondsUnit), OmniControls.HelpIconSize()]).X, OmniTheme.Scale(22f));
             using (ImRaii.Group())
             {
                 ImGui.AlignTextToFramePadding();
@@ -100,11 +101,11 @@ public sealed partial class FoodReminder
 
                 changed |= ImGui.IsItemDeactivatedAfterEdit();
 
-                OmniControls.SameLineOrWrap(OmniTextMeasurements.Measure(OmniLoc.Get("Feature.FoodReminder.Seconds")).X);
+                OmniControls.SameLineOrWrap(OmniTextMeasurements.Measure(secondsUnit).X);
                 ImGui.AlignTextToFramePadding();
-                ImGui.TextUnformatted(OmniLoc.Get("Feature.FoodReminder.Seconds"));
+                ImGui.TextUnformatted(secondsUnit);
                 ImGui.SameLine(0f, OmniTheme.Scale(4f));
-                OmniControls.HelpIcon(OmniLoc.Get("Feature.FoodReminder.Threshold.Help"), referenceText: OmniLoc.Get("Feature.FoodReminder.Seconds"));
+                OmniControls.HelpIcon(OmniLoc.Get("Feature.FoodReminder.Threshold.Help"), referenceText: secondsUnit);
             }
             return changed;
         }

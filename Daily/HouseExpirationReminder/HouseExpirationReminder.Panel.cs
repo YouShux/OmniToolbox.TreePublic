@@ -179,7 +179,7 @@ public sealed partial class HouseExpirationReminder
             ImGui.TextUnformatted(string.Format(
                 CultureInfo.CurrentCulture,
                 OmniLoc.Get("Feature.HouseExpirationReminder.EstimatedRemaining"),
-                Math.Max(0, feature.GetRemainingDays(lastVisitUTC))));
+                OmniNumberFormatter.FormatDays(Math.Max(0, feature.GetRemainingDays(lastVisitUTC)))));
             return changed;
         }
 
@@ -283,7 +283,7 @@ public sealed partial class HouseExpirationReminder
                 CultureInfo.CurrentCulture,
                 OmniLoc.Get("Feature.HouseExpirationReminder.RecordSummary"),
                 lastVisitUTC.ToLocalTime(),
-                Math.Max(0, feature.GetRemainingDays(lastVisitUTC)));
+                OmniNumberFormatter.FormatDays(Math.Max(0, feature.GetRemainingDays(lastVisitUTC))));
         }
     }
 

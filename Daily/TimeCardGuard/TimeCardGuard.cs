@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
@@ -28,7 +29,8 @@ namespace OmniToolbox.TreePublic;
 public sealed unsafe partial class TimeCardGuard
 (
     TimeCardGuard.Settings config,
-    Action                 saveConfig
+    Action                 saveConfig,
+    AutoLogin?             autoLogin = null
 ) : OmniModuleBase
 {
     public override ModuleInfo Info { get; } = new()
@@ -44,6 +46,8 @@ public sealed unsafe partial class TimeCardGuard
             ["Feature.TimeCardGuard.Action"] = "Feature.TimeCardGuard.Action",
             ["Feature.TimeCardGuard.Action.ReturnToTitle"] = "Feature.TimeCardGuard.Action.ReturnToTitle",
             ["Feature.TimeCardGuard.Action.ExitGame"] = "Feature.TimeCardGuard.Action.ExitGame",
+            ["Feature.TimeCardGuard.Action.ShutdownComputer"] = "Feature.TimeCardGuard.Action.ShutdownComputer",
+            ["Feature.TimeCardGuard.ActionPrompt.ShutdownComputer"] = "Feature.TimeCardGuard.ActionPrompt.ShutdownComputer",
             ["Feature.TimeCardGuard.IdleMinutes"] = "Feature.TimeCardGuard.IdleMinutes",
             ["Feature.TimeCardGuard.IdleMinutes.Help"] = "Feature.TimeCardGuard.IdleMinutes.Help",
             ["Feature.TimeCardGuard.ConfirmSeconds"] = "Feature.TimeCardGuard.ConfirmSeconds",
@@ -58,13 +62,11 @@ public sealed unsafe partial class TimeCardGuard
             ["Feature.TimeCardGuard.Suppressed"] = "Feature.TimeCardGuard.Suppressed",
             ["Feature.TimeCardGuard.WindowTitle"] = "Feature.TimeCardGuard.WindowTitle",
             ["Feature.TimeCardGuard.PromptMessage"] = "Feature.TimeCardGuard.PromptMessage",
+            ["Feature.TimeCardGuard.PromptNote.ReturnToTitle"] = "Feature.TimeCardGuard.PromptNote.ReturnToTitle",
+            ["Feature.TimeCardGuard.PromptNote.ShutdownComputer"] = "Feature.TimeCardGuard.PromptNote.ShutdownComputer",
             ["Feature.TimeCardGuard.StayOnline"] = "Feature.TimeCardGuard.StayOnline",
             ["Feature.TimeCardGuard.ExecuteNow"] = "Feature.TimeCardGuard.ExecuteNow",
-            ["Feature.TimeCardGuard.Executing"] = "Feature.TimeCardGuard.Executing",
-            ["Feature.TimeCardGuard.DurationDaysHours"] = "Feature.TimeCardGuard.DurationDaysHours",
-            ["Feature.TimeCardGuard.DurationHoursMinutes"] = "Feature.TimeCardGuard.DurationHoursMinutes",
-            ["Feature.TimeCardGuard.DurationMinutes"] = "Feature.TimeCardGuard.DurationMinutes",
-            ["Feature.TimeCardGuard.DurationMinutesSeconds"] = "Feature.TimeCardGuard.DurationMinutesSeconds"
+            ["Feature.TimeCardGuard.Executing"] = "Feature.TimeCardGuard.Executing"
         });
 
     private TaskHelper?         tasks;
@@ -83,6 +85,7 @@ public sealed unsafe partial class TimeCardGuard
     private bool            isPreviewConfirmation;
     private IdleExitAction? pendingExitAction;
     private bool            sawExitDialog;
+    private bool            systemShutdownScheduled;
 
     protected override void OnStart(FeatureLifetime activation)
     {
@@ -128,11 +131,12 @@ public sealed unsafe partial class TimeCardGuard
             throw new InvalidOperationException("Time card guard update registration failed.");
         }
 
-        isConfirmationOpen    = false;
-        isPreviewConfirmation = false;
-        pendingExitAction     = null;
-        sawExitDialog         = false;
-        lastCaptureTickMS     = 0;
+        isConfirmationOpen      = false;
+        isPreviewConfirmation   = false;
+        pendingExitAction       = null;
+        sawExitDialog           = false;
+        systemShutdownScheduled = false;
+        lastCaptureTickMS       = 0;
 
         TryCaptureSubscriptionInfo(force: true);
         SyncIdentitySubscriptionRecords();
@@ -141,6 +145,11 @@ public sealed unsafe partial class TimeCardGuard
 
     protected override void OnStop()
     {
+        if (pendingExitAction is not null && !DalamudServices.IsUnloading && DalamudServices.ClientState.IsLoggedIn)
+        {
+            AbortPendingExit(cancelExternalEffects: true);
+        }
+
         isConfirmationOpen    = false;
         isPreviewConfirmation = false;
         pendingExitAction     = null;
@@ -160,7 +169,7 @@ public sealed unsafe partial class TimeCardGuard
 
         if (pendingExitAction is not null || tasks is { IsBusy: true })
         {
-            AbortPendingExit();
+            AbortPendingExit(cancelExternalEffects: true);
             interrupted = true;
         }
 
@@ -283,37 +292,32 @@ public sealed unsafe partial class TimeCardGuard
 
     internal string FormatActionLabel(IdleExitAction action) => OmniLoc.Get(
         this,
-        action == IdleExitAction.ExitGame
-            ? "Feature.TimeCardGuard.Action.ExitGame"
-            : "Feature.TimeCardGuard.Action.ReturnToTitle");
+        action switch
+        {
+            IdleExitAction.ExitGame => "Feature.TimeCardGuard.Action.ExitGame",
+            IdleExitAction.ShutdownComputer => "Feature.TimeCardGuard.ActionPrompt.ShutdownComputer",
+            _ => "Feature.TimeCardGuard.Action.ReturnToTitle"
+        });
 
     internal string FormatDuration(TimeSpan duration)
     {
         if (duration <= TimeSpan.Zero)
         {
-            return string.Format(CultureInfo.CurrentCulture, OmniLoc.Get(this, "Feature.TimeCardGuard.DurationMinutes"), 0);
+            return OmniNumberFormatter.FormatMinutes(0);
         }
 
         if (duration.TotalDays >= 1d)
         {
-            return string.Format(
-                CultureInfo.CurrentCulture,
-                OmniLoc.Get(this, "Feature.TimeCardGuard.DurationDaysHours"),
-                (int)duration.TotalDays,
-                duration.Hours);
+            return OmniNumberFormatter.FormatDaysHours((long)duration.TotalDays, duration.Hours);
         }
 
         if (duration.TotalHours >= 1d)
         {
-            return string.Format(
-                CultureInfo.CurrentCulture,
-                OmniLoc.Get(this, "Feature.TimeCardGuard.DurationHoursMinutes"),
-                (int)duration.TotalHours,
-                duration.Minutes);
+            return OmniNumberFormatter.FormatHoursMinutes((long)duration.TotalHours, duration.Minutes);
         }
 
         var minutes = Math.Max(1, (int)Math.Ceiling(duration.TotalMinutes));
-        return string.Format(CultureInfo.CurrentCulture, OmniLoc.Get(this, "Feature.TimeCardGuard.DurationMinutes"), minutes);
+        return OmniNumberFormatter.FormatMinutes(minutes);
     }
 
     private void OnLogin()
@@ -335,8 +339,12 @@ public sealed unsafe partial class TimeCardGuard
             CancelConfirmation();
         }
 
-        AbortPendingExit();
-        ResetIdleTracking();
+        if (pendingExitAction == IdleExitAction.ReturnToTitle)
+        {
+            autoLogin?.SuspendUntilNextLogin();
+        }
+
+        CompletePendingExit();
     }
 
     private void OnLobbyAddon(AddonEvent type, AddonArgs _)
@@ -358,9 +366,13 @@ public sealed unsafe partial class TimeCardGuard
 
         if (pendingExitAction is not null)
         {
-            if (!DalamudServices.ClientState.IsLoggedIn || IsProtectionSuppressed())
+            if (!DalamudServices.ClientState.IsLoggedIn)
             {
-                AbortPendingExit();
+                CompletePendingExit();
+            }
+            else if (IsProtectionSuppressed())
+            {
+                AbortPendingExit(cancelExternalEffects: true);
             }
 
             return;
@@ -466,15 +478,31 @@ public sealed unsafe partial class TimeCardGuard
         sawExitDialog     = false;
         tasks.Abort();
 
-        var command = action == IdleExitAction.ExitGame ? "/shutdown" : "/logout";
+        if (action == IdleExitAction.ReturnToTitle)
+        {
+            autoLogin?.SuppressNextLogoutAutoLogin();
+        }
+        else if (action == IdleExitAction.ShutdownComputer)
+        {
+            TryScheduleSystemShutdown();
+        }
+
+        var command = ExitsGame(action) ? "/shutdown" : "/logout";
         var prompts = GetExpectedExitPrompts(action);
         var waitStartedAtMS = 0L;
+        var fallbackTriggered = false;
 
         tasks.Enqueue(() =>
         {
-            if (Activation.IsStopping || !DalamudServices.ClientState.IsLoggedIn || IsProtectionSuppressed())
+            if (Activation.IsStopping || !DalamudServices.ClientState.IsLoggedIn)
             {
-                AbortPendingExit();
+                CompletePendingExit();
+                return true;
+            }
+
+            if (IsProtectionSuppressed())
+            {
+                AbortPendingExit(cancelExternalEffects: true);
                 return true;
             }
 
@@ -493,13 +521,13 @@ public sealed unsafe partial class TimeCardGuard
             {
                 if (Activation.IsStopping || !DalamudServices.ClientState.IsLoggedIn)
                 {
-                    pendingExitAction = null;
+                    CompletePendingExit();
                     return true;
                 }
 
                 if (IsProtectionSuppressed())
                 {
-                    AbortPendingExit();
+                    AbortPendingExit(cancelExternalEffects: true);
                     return true;
                 }
 
@@ -516,7 +544,7 @@ public sealed unsafe partial class TimeCardGuard
                 var maxWaitMS = sawExitDialog ? EXIT_COUNTDOWN_WAIT_TIMEOUT_MS : EXIT_FALLBACK_WAIT_TIMEOUT_MS;
                 if (Environment.TickCount64 - waitStartedAtMS >= maxWaitMS)
                 {
-                    ExecuteFallbackLogout(action);
+                    fallbackTriggered = ExecuteFallbackLogout(action);
                     return true;
                 }
 
@@ -525,12 +553,25 @@ public sealed unsafe partial class TimeCardGuard
             "Wait for logout completion",
             timeoutMS: EXIT_COUNTDOWN_WAIT_TIMEOUT_MS + 2_000,
             timeoutBehaviour: TaskAbortBehaviour.AbortCurrent,
-            timeoutAction: () => ExecuteFallbackLogout(action));
+            timeoutAction: () => fallbackTriggered = ExecuteFallbackLogout(action));
 
         tasks.Enqueue(() =>
         {
-            pendingExitAction = null;
-            ResetIdleTracking();
+            if (!DalamudServices.ClientState.IsLoggedIn)
+            {
+                CompletePendingExit();
+            }
+            else if (fallbackTriggered)
+            {
+                pendingExitAction = null;
+                sawExitDialog     = false;
+                ResetIdleTracking();
+            }
+            else
+            {
+                AbortPendingExit(cancelExternalEffects: true);
+            }
+
             return true;
         }, "Finish exit action");
     }
@@ -544,7 +585,7 @@ public sealed unsafe partial class TimeCardGuard
 
         if (IsProtectionSuppressed())
         {
-            AbortPendingExit();
+            AbortPendingExit(cancelExternalEffects: true);
             return true;
         }
 
@@ -586,29 +627,116 @@ public sealed unsafe partial class TimeCardGuard
         return true;
     }
 
-    private void ExecuteFallbackLogout(IdleExitAction action)
+    private bool ExecuteFallbackLogout(IdleExitAction action)
     {
-        if (Activation.IsStopping || !DalamudServices.ClientState.IsLoggedIn || IsProtectionSuppressed())
+        if (Activation.IsStopping || !DalamudServices.ClientState.IsLoggedIn)
         {
-            pendingExitAction = null;
-            return;
+            CompletePendingExit();
+            return false;
+        }
+
+        if (IsProtectionSuppressed())
+        {
+            AbortPendingExit(cancelExternalEffects: true);
+            return false;
         }
 
         var agent = AgentLobby.Instance();
         if (agent != null)
         {
-            agent->HandleLogout(action == IdleExitAction.ExitGame, 1);
+            agent->HandleLogout(ExitsGame(action), 1);
+            return true;
         }
 
-        pendingExitAction = null;
+        return false;
     }
 
-    private void AbortPendingExit()
+    private void CompletePendingExit()
     {
         pendingExitAction = null;
         sawExitDialog     = false;
         tasks?.Abort();
         ResetIdleTracking();
+    }
+
+    private void AbortPendingExit(bool cancelExternalEffects)
+    {
+        var abortedAction = pendingExitAction;
+        pendingExitAction = null;
+        sawExitDialog     = false;
+        tasks?.Abort();
+
+        if (cancelExternalEffects)
+        {
+            if (abortedAction == IdleExitAction.ReturnToTitle)
+            {
+                autoLogin?.ClearNextLogoutAutoLoginSuppression();
+            }
+
+            if (systemShutdownScheduled)
+            {
+                TryCancelSystemShutdown();
+            }
+        }
+
+        ResetIdleTracking();
+    }
+
+    private void TryScheduleSystemShutdown()
+    {
+        try
+        {
+            var shutdownEXE = Path.Combine(Environment.SystemDirectory, "shutdown.exe");
+            var startInfo = new ProcessStartInfo
+            {
+                FileName        = shutdownEXE,
+                UseShellExecute = false,
+                CreateNoWindow  = true,
+                WindowStyle     = ProcessWindowStyle.Hidden
+            };
+            startInfo.ArgumentList.Add("/s");
+            startInfo.ArgumentList.Add("/t");
+            startInfo.ArgumentList.Add(SYSTEM_SHUTDOWN_DELAY_SECONDS.ToString(CultureInfo.InvariantCulture));
+            startInfo.ArgumentList.Add("/c");
+            startInfo.ArgumentList.Add("OmniToolbox TimeCardGuard");
+
+            using var process = Process.Start(startInfo);
+            if (process is not null)
+            {
+                systemShutdownScheduled = true;
+            }
+            else
+            {
+                DalamudServices.PluginLog.Warning("[TimeCardGuard] Failed to start shutdown.exe.");
+            }
+        }
+        catch (Exception exception)
+        {
+            DalamudServices.PluginLog.Error(exception, "[TimeCardGuard] Failed to schedule Windows shutdown.");
+        }
+    }
+
+    private void TryCancelSystemShutdown()
+    {
+        systemShutdownScheduled = false;
+        try
+        {
+            var shutdownEXE = Path.Combine(Environment.SystemDirectory, "shutdown.exe");
+            var startInfo = new ProcessStartInfo
+            {
+                FileName        = shutdownEXE,
+                UseShellExecute = false,
+                CreateNoWindow  = true,
+                WindowStyle     = ProcessWindowStyle.Hidden
+            };
+            startInfo.ArgumentList.Add("/a");
+
+            using var process = Process.Start(startInfo);
+        }
+        catch (Exception exception)
+        {
+            DalamudServices.PluginLog.Warning(exception, "[TimeCardGuard] Failed to cancel scheduled Windows shutdown.");
+        }
     }
 
     private bool DetectUserActivity(out bool explicitInput)
@@ -985,10 +1113,14 @@ public sealed unsafe partial class TimeCardGuard
         return DalamudServices.PlayerState.IsLoaded ? DalamudServices.PlayerState.ContentId : 0;
     }
 
+    private static bool ExitsGame(IdleExitAction action) =>
+        action is IdleExitAction.ExitGame or IdleExitAction.ShutdownComputer;
+
     private static string[] GetExpectedExitPrompts(IdleExitAction action)
     {
-        var primaryRow = action == IdleExitAction.ExitGame ? ADDON_SHUTDOWN_PROMPT : ADDON_LOGOUT_PROMPT;
-        var queuedRow = action == IdleExitAction.ExitGame ? ADDON_QUEUED_SHUTDOWN_PROMPT : ADDON_QUEUED_LOGOUT_PROMPT;
+        var exitsGame = ExitsGame(action);
+        var primaryRow = exitsGame ? ADDON_SHUTDOWN_PROMPT : ADDON_LOGOUT_PROMPT;
+        var queuedRow = exitsGame ? ADDON_QUEUED_SHUTDOWN_PROMPT : ADDON_QUEUED_LOGOUT_PROMPT;
         return
         [
             NormalizePrompt(LuminaWrapper.GetAddonText(primaryRow)),
@@ -1084,7 +1216,8 @@ public sealed unsafe partial class TimeCardGuard
     public enum IdleExitAction
     {
         ReturnToTitle,
-        ExitGame
+        ExitGame,
+        ShutdownComputer
     }
 
     internal enum BillingState
@@ -1144,6 +1277,7 @@ public sealed unsafe partial class TimeCardGuard
     private const int EXIT_CONFIRM_TIMEOUT_MS = 3_000;
     private const int EXIT_FALLBACK_WAIT_TIMEOUT_MS = 6_000;
     private const int EXIT_COUNTDOWN_WAIT_TIMEOUT_MS = 25_000;
+    internal const int SYSTEM_SHUTDOWN_DELAY_SECONDS = 30;
 
     private const uint ADDON_LOGOUT_PROMPT = 115;
     private const uint ADDON_SHUTDOWN_PROMPT = 116;

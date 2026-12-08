@@ -59,6 +59,7 @@ public sealed unsafe partial class AutoLogin
     private AddonEventRegistry? addonEvents;
     private AutoLoginTarget?    manualTarget;
     private bool                suspendedUntilLogin;
+    private bool                suppressNextLogout;
     private long                nextLoginAttemptAt;
 
     protected override void OnStart(FeatureLifetime activation)
@@ -85,6 +86,7 @@ public sealed unsafe partial class AutoLogin
         activation.OnStopping(() => tasks.LeaveBusyState -= OnLoginTasksIdle);
 
         suspendedUntilLogin = false;
+        suppressNextLogout  = false;
         nextLoginAttemptAt  = 0;
 
         Activation.OnStopping(() => tasks.TaskTimeout -= OnTaskFailed);
@@ -294,6 +296,31 @@ public sealed unsafe partial class AutoLogin
         manualTarget = null;
     }
 
+    internal void SuppressNextLogoutAutoLogin()
+    {
+        if (characterSwitch is not null)
+        {
+            return;
+        }
+
+        suppressNextLogout  = true;
+        suspendedUntilLogin = true;
+        nextLoginAttemptAt  = 0;
+        tasks?.Abort();
+        manualTarget = null;
+    }
+
+    internal void ClearNextLogoutAutoLoginSuppression()
+    {
+        if (!suppressNextLogout)
+        {
+            return;
+        }
+
+        suppressNextLogout  = false;
+        suspendedUntilLogin = false;
+    }
+
     private void OnLogin()
     {
         if (characterSwitch is null)
@@ -301,6 +328,7 @@ public sealed unsafe partial class AutoLogin
             tasks.Abort();
             manualTarget = null;
         }
+        suppressNextLogout  = false;
         suspendedUntilLogin = false;
         nextLoginAttemptAt  = 0;
         GetCurrentAccountTargets();
@@ -316,8 +344,15 @@ public sealed unsafe partial class AutoLogin
             return;
 
         tasks.Abort();
+        nextLoginAttemptAt = 0;
+        if (suppressNextLogout)
+        {
+            suppressNextLogout  = false;
+            suspendedUntilLogin = true;
+            return;
+        }
+
         suspendedUntilLogin = false;
-        nextLoginAttemptAt  = 0;
     }
 
     public AutoLoginTarget[] GetCurrentAccountTargets()
