@@ -1,22 +1,17 @@
-using Dalamud.Game;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.Gui.Dtr;
-using Dalamud.Hooking;
 using Dalamud.Utility;
-using FFXIVClientStructs.FFXIV.Client.Enums;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
-using FFXIVClientStructs.FFXIV.Client.System.String;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using FFXIVClientStructs.Interop;
-using InteropGenerator.Runtime;
 using Lumina.Text.ReadOnly;
 using OmenTools;
 using OmenTools.Interop.Game.Lumina;
-using OmenTools.Interop.Game.Models;
 using OmenTools.OmenService;
+using OmenTools.OmenService.Contexts;
+using OmenTools.OmenService.Core;
 using LuminaAction = Lumina.Excel.Sheets.Action;
 using LuminaItem = Lumina.Excel.Sheets.Item;
 using LuminaStatus = Lumina.Excel.Sheets.Status;
@@ -28,88 +23,49 @@ public sealed partial class DisplayIDInformation
 {
     private sealed unsafe class DisplayIDInformationNativeUI : IDisposable
     {
-        private static readonly CompSig StatusTooltipSig = new(
-            "40 55 41 54 41 55 41 56 41 57 48 8D 6C 24 90 48 81 EC 70 01 00 00");
-        private delegate CStringPointer GetStatusTooltipTextDelegate
-        (
-            AgentHUD*   agent,
-            Utf8String* output,
-            uint        statusID,
-            uint        param
-        );
-        private Hook<GetStatusTooltipTextDelegate>? GetStatusTooltipTextHook;
-
-        private static readonly CompSig TooltipSig = new("E8 ?? ?? ?? ?? 49 63 47 ?? BB");
-        private delegate void ShowTooltipDelegate
-        (
-            AtkTooltipManager*                manager,
-            AtkTooltipType                    type,
-            ushort                            parentID,
-            AtkResNode*                       targetNode,
-            AtkTooltipManager.AtkTooltipArgs* tooltipArgs,
-            long                              unkDelegate,
-            byte                              unk7,
-            byte                              unk8
-        );
-        private Hook<ShowTooltipDelegate>? ShowTooltipHook;
-
-        private readonly DisplayIDInformationConfig                 config;
-        private readonly TooltipManager                             tooltipManager;
-        private readonly AddonEventRegistry                         addonEvents;
-        private readonly FeatureLifetime                            lifetime             = new();
-        private readonly TooltipManager.ItemTooltipUpdateDelegate   itemTooltipHandler;
-        private readonly TooltipManager.ActionTooltipUpdateDelegate actionTooltipHandler;
-        private readonly Dictionary<ReadOnlySeString, byte[]>        statusTooltipTexts    = [];
-        private IDtrBarEntry?                                       zoneInfoEntry;
-        private uint                                                lastMapID;
-        private uint                                                lastTerritoryID;
-        private uint                                                lastWeatherID;
-        private bool                                                lastShowZone;
-        private bool                                                lastShowWeather;
-        private nint                                                lastTargetAddress;
-        private uint                                                lastTargetID;
-        private bool                                                lastTargetShow;
-        private string?                                             lastTargetText;
-        private string?                                             lastTargetName;
+        private readonly DisplayIDInformationConfig     config;
+        private readonly TooltipManager                 tooltipManager;
+        private readonly AddonEventRegistry             addonEvents;
+        private readonly FeatureLifetime                lifetime = new();
+        private readonly Action<ItemTooltipContext>     itemTooltipHandler;
+        private readonly Action<ActionTooltipContext>   actionTooltipHandler;
+        private readonly Action<StatusTooltipContext>   statusTooltipHandler;
+        private readonly Action<TextTooltipContext>     textTooltipHandler;
+        private IDtrBarEntry?                           zoneInfoEntry;
+        private uint                                    lastMapID;
+        private uint                                    lastTerritoryID;
+        private uint                                    lastWeatherID;
+        private bool                                    lastShowZone;
+        private bool                                    lastShowWeather;
+        private nint                                    lastTargetAddress;
+        private uint                                    lastTargetID;
+        private bool                                    lastTargetShow;
+        private string?                                 lastTargetText;
+        private string?                                 lastTargetName;
 
         public DisplayIDInformationNativeUI(DisplayIDInformationConfig config)
         {
             this.config          = config;
             tooltipManager       = TooltipManager.Instance();
             addonEvents          = new(DalamudServices.AddonLifecycle);
-            itemTooltipHandler   = (_, itemID, ref modifications) => OnItemTooltip(itemID, ref modifications);
+            itemTooltipHandler   = OnItemTooltip;
             actionTooltipHandler = OnActionTooltip;
+            statusTooltipHandler = OnStatusTooltip;
+            textTooltipHandler   = OnTextTooltip;
 
             try
             {
                 zoneInfoEntry = DalamudServices.DTRBar.Get("OmniToolbox-DisplayIdInformation-ZoneInfo");
                 lifetime.Add(RemoveDtrEntry);
-                lifetime.Add(statusTooltipTexts.Clear);
-
-                GetStatusTooltipTextHook = StatusTooltipSig.GetHook<GetStatusTooltipTextDelegate>(OnStatusTooltip);
-                lifetime.Add(DisposeStatusHook);
-                GetStatusTooltipTextHook.Enable();
-
-                try
-                {
-                    ShowTooltipHook = TooltipSig.GetHook<ShowTooltipDelegate>(OnTooltip);
-                    ShowTooltipHook.Enable();
-                }
-                catch (Exception)
-                {
-                    ShowTooltipHook?.Dispose();
-                    ShowTooltipHook = null;
-                }
-
-                if (ShowTooltipHook is not null)
-                {
-                    lifetime.Add(DisposeTooltipHook);
-                }
 
                 tooltipManager.RegItem(itemTooltipHandler);
-                lifetime.Add(() => tooltipManager.Unreg(itemTooltipHandler));
+                lifetime.Add(() => tooltipManager.UnregItem(itemTooltipHandler));
                 tooltipManager.RegAction(actionTooltipHandler);
-                lifetime.Add(() => tooltipManager.Unreg(actionTooltipHandler));
+                lifetime.Add(() => tooltipManager.UnregAction(actionTooltipHandler));
+                tooltipManager.RegStatus(statusTooltipHandler);
+                lifetime.Add(() => tooltipManager.UnregStatus(statusTooltipHandler));
+                tooltipManager.RegText(textTooltipHandler);
+                lifetime.Add(() => tooltipManager.UnregText(textTooltipHandler));
 
                 lifetime.Add(RestoreTargetText);
                 lifetime.Add(addonEvents.Dispose);
@@ -164,67 +120,47 @@ public sealed partial class DisplayIDInformation
 
         public void Dispose() => lifetime.Dispose();
 
-        private void OnItemTooltip
-        (
-            uint                              itemID,
-            ref List<TooltipItemModification> modifications
-        )
+        private void OnItemTooltip(ItemTooltipContext context)
         {
-            if (!config.DisplayItemID || itemID == 0)
+            if (!config.DisplayItemID || context.ItemID == 0)
             {
                 return;
             }
 
-            var iconID = config.DisplayIconID && LuminaGetter.TryGetRow<LuminaItem>(itemID, out var item)
+            var iconID = config.DisplayIconID && LuminaGetter.TryGetRow<LuminaItem>(context.ItemID, out var item)
                 ? (uint)item.Icon
                 : 0;
             using var builder = new RentedSeStringBuilder();
             builder.Builder
-                .Append(tooltipManager.GetOriginalItemTooltipText(TooltipItemType.UICategory))
                 .PushColorType(3)
-                .Append(DisplayIDInformationFormatter.FormatIDSuffix(itemID, iconID, config.DisplayIconID))
+                .Append(DisplayIDInformationFormatter.FormatIDSuffix(context.ItemID, iconID, config.DisplayIconID))
                 .PopColorType();
-            modifications.Add(new()
-            {
-                Target = TooltipItemType.UICategory,
-                Type = TooltipModificationType.Contribute,
-                Text = builder.Builder.ToReadOnlySeString()
-            });
+            context.DisableEllipsis(TooltipItemField.UICategory);
+            context.Field(TooltipItemField.UICategory).Append(builder.Builder.ToReadOnlySeString(), TooltipSeparator.None);
         }
 
-        private void OnActionTooltip
-        (
-            DetailKind                          _,
-            uint                                actionID,
-            ref List<TooltipActionModification> modifications
-        )
+        private void OnActionTooltip(ActionTooltipContext context)
         {
-            if (!config.DisplayActionID || actionID == 0)
+            if (!config.DisplayActionID || context.ActionID == 0)
             {
                 return;
             }
 
-            var iconID = config.DisplayIconID && LuminaGetter.TryGetRow<LuminaAction>(actionID, out var action)
+            var iconID = config.DisplayIconID && LuminaGetter.TryGetRow<LuminaAction>(context.ActionID, out var action)
                 ? (uint)action.Icon
                 : 0;
             using var builder = new RentedSeStringBuilder();
             builder.Builder
-                .Append(tooltipManager.GetOriginalActionTooltipText(TooltipActionType.Category))
                 .PushColorType(3)
                 .Append(DisplayIDInformationFormatter.FormatActionSuffix(
-                    AgentActionDetail.Instance()->OriginalId,
-                    actionID,
+                    context.OriginalID,
+                    context.ActionID,
                     config.DisplayActionIDResolved,
                     config.DisplayActionIDOriginal,
                     iconID,
                     config.DisplayIconID))
                 .PopColorType();
-            modifications.Add(new()
-            {
-                Target = TooltipActionType.Category,
-                Type = TooltipModificationType.Contribute,
-                Text = builder.Builder.ToReadOnlySeString()
-            });
+            context.Field(TooltipActionField.Category).Append(builder.Builder.ToReadOnlySeString(), TooltipSeparator.None);
         }
 
         private void OnTargetAddon
@@ -276,103 +212,40 @@ public sealed partial class DisplayIDInformation
             }
         }
 
-        private void OnTooltip
-        (
-            AtkTooltipManager*                manager,
-            AtkTooltipType                    type,
-            ushort                            parentID,
-            AtkResNode*                       targetNode,
-            AtkTooltipManager.AtkTooltipArgs* tooltipArgs,
-            long                              unkDelegate,
-            byte                              unk7,
-            byte                              unk8
-        )
+        private void OnTextTooltip(TextTooltipContext context)
         {
-            if (!config.DisplayWeatherID ||
-                type != AtkTooltipType.Text ||
-                tooltipArgs == null ||
-                tooltipArgs->TextArgs.Text.Value == null)
+            if (!config.DisplayWeatherID)
             {
-                ShowTooltipHook!.Original(manager, type, parentID, targetNode, tooltipArgs, unkDelegate, unk7, unk8);
                 return;
             }
 
-            var text = new ReadOnlySeStringSpan(tooltipArgs->TextArgs.Text.Value);
             var weatherManager = WeatherManager.Instance();
             var weatherID = weatherManager == null ? 0u : weatherManager->WeatherId;
             if (weatherID == 0 || !LuminaGetter.TryGetRow<LuminaWeather>(weatherID, out var weather))
             {
-                ShowTooltipHook!.Original(manager, type, parentID, targetNode, tooltipArgs, unkDelegate, unk7, unk8);
                 return;
             }
 
-            if (!TryAppendWeatherID(text, weather.Name.ToString(), weatherID, out var modified))
+            if (TryAppendWeatherID(context.Text.Original.AsSpan(), weather.Name.ToString(), weatherID, out var modified))
             {
-                ShowTooltipHook!.Original(manager, type, parentID, targetNode, tooltipArgs, unkDelegate, unk7, unk8);
-                return;
-            }
-
-            var originalText = tooltipArgs->TextArgs.Text;
-            var bytes = new byte[modified.Length + 1];
-            modified.CopyTo(bytes, 0);
-            fixed (byte* pointer = bytes)
-            {
-                tooltipArgs->TextArgs.Text = pointer;
-                try
-                {
-                    ShowTooltipHook!.Original(manager, type, parentID, targetNode, tooltipArgs, unkDelegate, unk7, unk8);
-                }
-                finally
-                {
-                    tooltipArgs->TextArgs.Text = originalText;
-                }
+                context.Text.Set(new ReadOnlySeString(modified));
             }
         }
 
-        private CStringPointer OnStatusTooltip
-        (
-            AgentHUD*   agent,
-            Utf8String* output,
-            uint        statusID,
-            uint        param
-        )
+        private void OnStatusTooltip(StatusTooltipContext context)
         {
-            if (agent == null)
+            if (!config.DisplayStatusID || context.StatusID is 0 or uint.MaxValue)
             {
-                return default;
+                return;
             }
 
-            var original = GetStatusTooltipTextHook!.Original(agent, output, statusID, param);
-            if (!config.DisplayStatusID || statusID is 0 or uint.MaxValue || !original.HasValue)
-            {
-                return original;
-            }
-
-            var iconID = config.DisplayIconID && LuminaGetter.TryGetRow<LuminaStatus>(statusID, out var status)
+            var iconID = config.DisplayIconID && LuminaGetter.TryGetRow<LuminaStatus>(context.StatusID, out var status)
                 ? status.Icon
                 : 0;
-            if (!DisplayIDInformationFormatter.TryAppendTooltipID(
-                    original.AsSpan(), statusID, iconID, config.DisplayIconID, out var modified))
+            if (DisplayIDInformationFormatter.TryAppendTooltipID(
+                    context.Text.Original.AsSpan(), context.StatusID, iconID, config.DisplayIconID, out var modified))
             {
-                return original;
-            }
-
-            if (output != null)
-            {
-                output->SetString(modified);
-                return output->StringPtr;
-            }
-
-            var cacheKey = new ReadOnlySeString(modified);
-            if (!statusTooltipTexts.TryGetValue(cacheKey, out var buffer))
-            {
-                buffer = GC.AllocateArray<byte>(modified.Length + 1, pinned: true);
-                modified.CopyTo(buffer, 0);
-                statusTooltipTexts.Add(new ReadOnlySeString(buffer.AsMemory(0, modified.Length)), buffer);
-            }
-            fixed (byte* pointer = buffer)
-            {
-                return pointer;
+                context.Text.Set(new ReadOnlySeString(modified));
             }
         }
 
@@ -395,18 +268,6 @@ public sealed partial class DisplayIDInformation
             lastTargetShow    = false;
             lastTargetText    = null;
             lastTargetName    = null;
-        }
-
-        private void DisposeStatusHook()
-        {
-            GetStatusTooltipTextHook?.Dispose();
-            GetStatusTooltipTextHook = null;
-        }
-
-        private void DisposeTooltipHook()
-        {
-            ShowTooltipHook?.Dispose();
-            ShowTooltipHook = null;
         }
 
         private void RemoveDtrEntry()
