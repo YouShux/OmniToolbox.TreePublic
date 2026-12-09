@@ -99,8 +99,8 @@ public sealed unsafe class GlamourName : OmniModuleBase
             return;
         }
 
-        var originalName = ReadTooltipString(stringArrayData, (int)TooltipItemType.Name);
-        var glamourName = ReadTooltipString(stringArrayData, (int)TooltipItemType.GlamourName);
+        var originalName = ReadTooltipString(stringArrayData, (int)TooltipItemField.Name);
+        var glamourName = ReadTooltipString(stringArrayData, (int)TooltipItemField.GlamourName);
         if (originalName.IsEmpty || glamourName.IsEmpty)
         {
             RestoreVanillaName(addon);

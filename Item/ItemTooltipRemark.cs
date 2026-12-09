@@ -3,6 +3,7 @@ using Dalamud.Utility;
 using OmenTools;
 using OmenTools.Interop.Game.Lumina;
 using OmenTools.OmenService;
+using OmenTools.OmenService.Contexts;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
@@ -36,8 +37,8 @@ public sealed unsafe partial class ItemTooltipRemark : OmniModuleBase
             ["Feature.ItemTooltipRemark.Save"] = "Feature.ItemTooltipRemark.Save"
         });
 
-    private readonly Settings                                 config;
-    private readonly TooltipManager.ItemTooltipUpdateDelegate tooltipHandler;
+    private readonly Settings                   config;
+    private readonly Action<ItemTooltipContext> tooltipHandler;
     private RemarkMenuEntry?                                  menuEntry;
     private KeyValuePair<uint, string>[]                      orderedRemarks    = [];
     private int                                               editingItemID;
@@ -71,7 +72,7 @@ public sealed unsafe partial class ItemTooltipRemark : OmniModuleBase
         var manager = tooltipManager!;
         try
         {
-            manager.Unreg(tooltipHandler);
+            manager.UnregItem(tooltipHandler);
         }
         finally
         {
@@ -344,24 +345,18 @@ public sealed unsafe partial class ItemTooltipRemark : OmniModuleBase
         out string sanitized
     ) => SaveRemark(itemID, text, out sanitized);
 
-    private void OnItemTooltip
-    (
-        ItemKind                          _,
-        uint                              itemID,
-        ref List<TooltipItemModification> modifications
-    )
+    private void OnItemTooltip(ItemTooltipContext context)
     {
-        if (!TryGetRemark(itemID, out var remark))
+        if (!TryGetRemark(context.ItemID, out var remark))
         {
             return;
         }
 
-        var manager = tooltipManager!;
-        var target = !manager.GetOriginalItemTooltipText(TooltipItemType.Description).IsEmpty
-            ? TooltipItemType.Description
-            : !manager.GetOriginalItemTooltipText(TooltipItemType.ClassJobLevel).IsEmpty
-                ? TooltipItemType.ClassJobLevel
-                : TooltipItemType.Effect;
+        var target = !context.GetOriginalText(TooltipItemField.Description).IsEmpty
+            ? TooltipItemField.Description
+            : !context.GetOriginalText(TooltipItemField.ClassJobLevel).IsEmpty
+                ? TooltipItemField.ClassJobLevel
+                : TooltipItemField.Effect;
         var colorKey = (ushort)Math.Clamp(config.ColorKey, 0, ushort.MaxValue);
         var useCustomColor = config.UseCustomColor;
         using var builder = new RentedSeStringBuilder();
@@ -386,12 +381,7 @@ public sealed unsafe partial class ItemTooltipRemark : OmniModuleBase
             builder.Builder.PopColorType();
         }
 
-        modifications.Add(new()
-        {
-            Target = target,
-            Type = TooltipModificationType.Append,
-            Text = builder.Builder.ToReadOnlySeString()
-        });
+        context.Field(target).Append(builder.Builder.ToReadOnlySeString());
     }
 
     private bool SaveRemark
