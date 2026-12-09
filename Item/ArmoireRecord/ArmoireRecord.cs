@@ -3,7 +3,6 @@ using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
-using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
@@ -26,6 +25,8 @@ using OmniToolbox.Notifications;
 using OmniToolbox.TreeHouse.InterfaceOperation;
 using OmniToolbox.UI.Theme;
 using TreeToolKit;
+using TreeTools;
+using ExpandedCabinet = FFXIVClientStructs.Expansion.FFXIV.Client.Game.UI.Cabinet;
 
 namespace OmniToolbox.TreePublic;
 
@@ -451,8 +452,8 @@ public sealed unsafe partial class ArmoireRecord : OmniModuleBase
     {
         scanItems.Clear();
         aggregates.Clear();
-        var uiState = UIState.Instance();
-        if (uiState is null || !uiState->Cabinet.IsCabinetLoaded())
+        var cabinet = CabinetInterop.GetCabinet();
+        if (!CabinetInterop.IsRequestResolved(cabinet))
         {
             EnsureCabinetRequested();
             return false;
@@ -484,19 +485,19 @@ public sealed unsafe partial class ArmoireRecord : OmniModuleBase
 
             if (item.Location == ItemInventoryLocation.GlamourDresser &&
                 LuminaGetter.TryGetRow<MirageStoreSetItem>(item.ItemID, out var set) &&
-                AddSetItems(set, item, uiState))
+                AddSetItems(set, item, cabinet))
             {
                 continue;
             }
 
-            AddCandidate(item.ItemID, item, uiState);
+            AddCandidate(item.ItemID, item, cabinet);
         }
 
         if (config.ScanGearsets && !config.ExcludeGearsetItems)
         {
             for (var index = 0; index < gearsetItems.Count; index++)
             {
-                AddCandidate(gearsetItems[index].ItemID, gearsetItems[index], uiState);
+                AddCandidate(gearsetItems[index].ItemID, gearsetItems[index], cabinet);
             }
         }
 
@@ -529,21 +530,21 @@ public sealed unsafe partial class ArmoireRecord : OmniModuleBase
     (
         MirageStoreSetItem    set,
         InventorySnapshotItem item,
-        UIState*              uiState
+        ExpandedCabinet*      cabinet
     )
     {
         var added = false;
-        added |= AddCandidate(set.MainHand.RowId, item, uiState);
-        added |= AddCandidate(set.OffHand.RowId, item, uiState);
-        added |= AddCandidate(set.Head.RowId, item, uiState);
-        added |= AddCandidate(set.Body.RowId, item, uiState);
-        added |= AddCandidate(set.Hands.RowId, item, uiState);
-        added |= AddCandidate(set.Legs.RowId, item, uiState);
-        added |= AddCandidate(set.Feet.RowId, item, uiState);
-        added |= AddCandidate(set.Earrings.RowId, item, uiState);
-        added |= AddCandidate(set.Necklace.RowId, item, uiState);
-        added |= AddCandidate(set.Bracelets.RowId, item, uiState);
-        added |= AddCandidate(set.Ring.RowId, item, uiState);
+        added |= AddCandidate(set.MainHand.RowId, item, cabinet);
+        added |= AddCandidate(set.OffHand.RowId, item, cabinet);
+        added |= AddCandidate(set.Head.RowId, item, cabinet);
+        added |= AddCandidate(set.Body.RowId, item, cabinet);
+        added |= AddCandidate(set.Hands.RowId, item, cabinet);
+        added |= AddCandidate(set.Legs.RowId, item, cabinet);
+        added |= AddCandidate(set.Feet.RowId, item, cabinet);
+        added |= AddCandidate(set.Earrings.RowId, item, cabinet);
+        added |= AddCandidate(set.Necklace.RowId, item, cabinet);
+        added |= AddCandidate(set.Bracelets.RowId, item, cabinet);
+        added |= AddCandidate(set.Ring.RowId, item, cabinet);
         return added;
     }
 
@@ -551,12 +552,13 @@ public sealed unsafe partial class ArmoireRecord : OmniModuleBase
     (
         uint                  itemID,
         InventorySnapshotItem item,
-        UIState*              uiState
+        ExpandedCabinet*      cabinet
     )
     {
         if (itemID == 0 ||
             !inventoryService.ArmoireRows.TryGetValue(itemID, out var cabinetRowID) ||
-            uiState->Cabinet.IsItemInCabinet(cabinetRowID))
+            !CabinetInterop.IsRowLoaded(cabinet, cabinetRowID) ||
+            cabinet->IsItemInCabinet(cabinetRowID))
         {
             return false;
         }
@@ -732,22 +734,14 @@ public sealed unsafe partial class ArmoireRecord : OmniModuleBase
 
     private static bool IsDyed(InventorySnapshotItem item) => item.Stain0 != 0 || item.Stain1 != 0;
 
-    private static bool IsCabinetLoaded()
-    {
-        var uiState = UIState.Instance();
-        return uiState is not null && uiState->Cabinet.IsCabinetLoaded();
-    }
+    private static bool IsCabinetLoaded() =>
+        CabinetInterop.IsRequestResolved(CabinetInterop.GetCabinet());
 
     private static void EnsureCabinetRequested()
     {
-        if (IsCabinetLoaded())
-        {
-            return;
-        }
-
         try
         {
-            CabinetCommand.Request();
+            CabinetInterop.RequestAll(CabinetInterop.GetCabinet());
         }
         catch (Exception)
         {
