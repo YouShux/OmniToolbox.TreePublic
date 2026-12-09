@@ -7,16 +7,40 @@ public sealed partial class BackgroundPowerSaver
 {
     public override bool DrawSettings()
     {
+        RefreshNvidiaPowerStatus();
+
         var changed = false;
         var spacing = OmniTheme.Scale(12f);
         var helpSpacing = OmniTheme.Scale(4f);
         var helpSize = OmniControls.HelpIconSize();
+
+        if (DrawNvidiaPowerWarning())
+        {
+            DrawSectionDivider();
+        }
 
         changed |= DrawModeRow(spacing, helpSpacing, helpSize);
         DrawSectionDivider();
         changed |= DrawOptionsAndFrameRateRow(helpSpacing, helpSize);
 
         return changed;
+    }
+
+    private bool DrawNvidiaPowerWarning()
+    {
+        var key = nvidiaPowerWarning switch
+        {
+            NvidiaPowerWarningKind.PreferMaxPerformance => "NvidiaPreferMaxWarning",
+            NvidiaPowerWarningKind.RestartRequired      => "NvidiaPowerRestartNotice",
+            _                                           => null
+        };
+        if (key is null)
+        {
+            return false;
+        }
+
+        OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text(key));
+        return true;
     }
 
     private bool DrawModeRow

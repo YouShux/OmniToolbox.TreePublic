@@ -471,7 +471,12 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
         if (uiState == null || row == null)
             return false;
 
-        var unlockState = uiState->IsItemActionUnlocked(row);
+        long unlockState;
+        using (CollectibleUnlockHookScope.EnterNativeOnly())
+        {
+            unlockState = uiState->IsItemActionUnlocked(row);
+        }
+
         if (unlockState is not (1 or 2) && fieldNoteRequests.Throttle(DalamudServices.PlayerState.ContentId, 30_000))
             BozjaRequestCommand.RequestWarResultNotebook();
 

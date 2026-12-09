@@ -219,6 +219,41 @@ public sealed partial class FrameOptimization
             return (float)refreshHz;
         }
 
+        internal static (bool LowLatency, bool Boost, uint IntervalUS) ResolveDesiredReflexSleepMode
+        (
+            ReflexMode                                      reflexMode,
+            float                                           renderedCap,
+            int                                             intervalScale,
+            double                                          reflexShare,
+            bool                                            yieldingToBackground,
+            (bool LowLatency, bool Boost, uint IntervalUS)? applied
+        )
+        {
+            if (yieldingToBackground)
+            {
+                return (false, false, 0U);
+            }
+
+            var safeScale = Math.Max(1, intervalScale);
+            var intervalUS = renderedCap > 0f
+                ? (uint)Math.Round(1_000_000.0 / Math.Clamp(renderedCap, 20f, 1000f) * reflexShare / safeScale)
+                : 0U;
+            var lowLatency = reflexMode != ReflexMode.Off;
+            var boost = reflexMode == ReflexMode.Boost;
+
+            if (applied is { } current &&
+                current.LowLatency == lowLatency &&
+                current.Boost == boost &&
+                current.IntervalUS != 0U &&
+                intervalUS != 0U &&
+                Math.Abs((double)intervalUS - current.IntervalUS) <= current.IntervalUS * 0.003)
+            {
+                intervalUS = current.IntervalUS;
+            }
+
+            return (lowLatency, boost, intervalUS);
+        }
+
         public void FrameStart()
         {
             mainThreadID = Environment.CurrentManagedThreadId;
@@ -229,7 +264,7 @@ public sealed partial class FrameOptimization
             }
 
             // 游戏切到后台时主动让出 Reflex 节流与 VBlank 锁相，避免与 Omni 后台省电（BackgroundPowerSaver）叠加阻塞。
-            if (!GameState.IsForeground || BackgroundPowerSaver.IsControllingBackgroundFPS)
+            if (IsYieldingToBackground())
             {
                 lastLockStart = 0L;
                 lockThetaSet  = false;
@@ -300,43 +335,41 @@ public sealed partial class FrameOptimization
                 return;
             }
 
-            var intervalScale = DriverIntervalScale;
-            var lockRefreshes = ComputeRefreshLockFactor(profile, renderedCap);
-            var reflexShare = lockRefreshes > 0 ? LOCK_REFLEX_SHARE : 1.0;
-            var intervalUS = renderedCap > 0f
-                ? (uint)Math.Round(1_000_000.0 / Math.Clamp(renderedCap, 20f, 1000f) * reflexShare / intervalScale)
-                : 0U;
+            // 切到后台或由后台省电接管时主动释放 Reflex 低延迟与 Boost 锁频，避免 GPU 停在高频耗电；回到前台立即恢复。
+            var yieldingToBackground = IsYieldingToBackground();
+            var lockRefreshes = yieldingToBackground ? 0 : ComputeRefreshLockFactor(profile, renderedCap);
+            var activeShouldRun = shouldRun && !yieldingToBackground;
+            var desired = ResolveDesiredReflexSleepMode(
+                profile.Reflex,
+                renderedCap,
+                DriverIntervalScale,
+                lockRefreshes > 0 ? LOCK_REFLEX_SHARE : 1.0,
+                yieldingToBackground,
+                reflexApplied);
 
-            var lowLatency = profile.Reflex != ReflexMode.Off;
-            var boost = profile.Reflex == ReflexMode.Boost;
-
-            if (reflexApplied is { } applied &&
-                applied.LowLatency == lowLatency &&
-                applied.Boost == boost &&
-                applied.IntervalUS != 0U &&
-                intervalUS != 0U &&
-                Math.Abs((double)intervalUS - applied.IntervalUS) <= applied.IntervalUS * 0.003)
-            {
-                intervalUS = applied.IntervalUS;
-            }
-
-            var desired = (lowLatency, boost, intervalUS);
             if (!reflexApplied.HasValue || reflexApplied.Value != desired)
             {
-                var status = reflex.SetSleepMode(desired.lowLatency, desired.boost, desired.intervalUS);
+                var status = reflex.SetSleepMode(desired.LowLatency, desired.Boost, desired.IntervalUS);
                 reflexApplied      = desired;
                 reflexAppliedAtUTC = nowUTC;
-                reflexLive         = shouldRun;
+                reflexLive         = activeShouldRun;
                 if (status != 0)
                 {
                     DalamudServices.PluginLog.Debug(
-                        $"[FrameOptimization] Reflex SetSleepMode failed with status {status} (lowLatency={desired.lowLatency}, boost={desired.boost}, intervalUS={desired.intervalUS}).");
+                        $"[FrameOptimization] Reflex SetSleepMode failed with status {status} (lowLatency={desired.LowLatency}, boost={desired.Boost}, intervalUS={desired.IntervalUS}).");
                 }
+            }
+            else
+            {
+                reflexLive = activeShouldRun;
             }
 
             refreshLockRefreshes = lockRefreshes;
             RefreshLockActive    = lockRefreshes > 0 && reflexLive;
         }
+
+        private static bool IsYieldingToBackground() =>
+            !GameState.IsForeground || BackgroundPowerSaver.IsControllingBackgroundFPS;
 
         private void PollReflexSleepStatus(DateTime nowUTC)
         {

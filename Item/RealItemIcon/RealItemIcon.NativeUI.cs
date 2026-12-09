@@ -6,9 +6,7 @@ using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using FFXIVClientStructs.Interop;
-using KamiToolKit.Core.Enums;
 using KamiToolKit.Core.Extensions;
-using KamiToolKit.UI.Nodes.Simplified;
 using OmniToolbox.Items;
 using TreeToolKit;
 
@@ -18,36 +16,13 @@ public sealed partial class RealItemIcon
 {
     internal sealed unsafe class RealItemIconNativeUI : IDisposable
     {
-        private static readonly Vector2      CollectedCheckTextureCoordinates = new(60f, 28f);
-        private static readonly Vector2      CollectedCheckTextureSize        = new(28f, 24f);
-        private static readonly Vector2      CollectedCheckOffset             = new(8.5f, 6f);
-        private static readonly AddonEvent[] ObservedEvents                   =
+        private static readonly AddonEvent[] ObservedEvents =
         [
             AddonEvent.PostSetup,
             AddonEvent.PostRequestedUpdate,
             AddonEvent.PostRefresh,
             AddonEvent.PostDraw,
             AddonEvent.PreFinalize
-        ];
-        private static readonly string[]     InventoryAddonNames              =
-        [
-            "InventoryGrid",
-            "InventoryGrid0",
-            "InventoryGrid1",
-            "InventoryGrid0E",
-            "InventoryGrid1E",
-            "InventoryGrid2E",
-            "InventoryGrid3E",
-            "InventoryBuddy",
-            "InventoryBuddy2",
-            "InventoryRetainer",
-            "InventoryRetainerLarge",
-            "RetainerGrid",
-            "RetainerGrid0",
-            "RetainerGrid1",
-            "RetainerGrid2",
-            "RetainerGrid3",
-            "RetainerGrid4"
         ];
 
         private readonly RealItemIconConfig                                   config;
@@ -57,7 +32,6 @@ public sealed partial class RealItemIcon
         private readonly RealItemIconInventoryIndex                           inventoryIndex;
         private readonly AddonEventRegistry                                   addonEvents;
         private readonly Dictionary<nint, ReplacementEntry>                   replacements = [];
-        private readonly Dictionary<nint, OverlayEntry>                       overlays     = [];
         private readonly List<nint>                                           keysToRemove = [];
         private readonly Dictionary<nint, Dictionary<nint, CachedIconTarget>> targetCaches = [];
         private bool                                                          disposed;
@@ -78,15 +52,16 @@ public sealed partial class RealItemIcon
                 shopHandler.Register(addonEvents);
                 interfaceHandler.Register(addonEvents);
 
+                var inventoryAddons = InventoryGridAddonHelper.InventoryAddonNames;
                 for (var eventIndex = 0; eventIndex < ObservedEvents.Length; eventIndex++)
                 {
                     addonEvents.Register(ObservedEvents[eventIndex], GLASSES_ADDON_NAME, OnAddon);
                     addonEvents.Register(ObservedEvents[eventIndex], ITEM_DETAIL_ADDON_NAME, OnAddon);
-                    for (var addonIndex = 0; addonIndex < InventoryAddonNames.Length; addonIndex++)
+                    for (var addonIndex = 0; addonIndex < inventoryAddons.Length; addonIndex++)
                     {
                         addonEvents.Register(
                             ObservedEvents[eventIndex],
-                            InventoryAddonNames[addonIndex],
+                            inventoryAddons[addonIndex],
                             OnAddon);
                     }
                 }
@@ -102,12 +77,6 @@ public sealed partial class RealItemIcon
 
         public void OnConfigurationChanged()
         {
-            resolver.InvalidateUnlocks();
-            if (!config.FacewearGlasses)
-            {
-                ClearAllOverlays();
-            }
-
             if (!HasAnyGenericOverride)
             {
                 RestoreAll();
@@ -142,9 +111,10 @@ public sealed partial class RealItemIcon
         private bool IsInventoryScopeEnabled(string addonName) =>
             addonName switch
             {
-                _ when IsInventoryGridAddon(addonName) => config.Inventory,
+                _ when InventoryGridAddonHelper.IsInventoryGridAddon(addonName) => config.Inventory,
                 "InventoryBuddy" or "InventoryBuddy2" => config.Saddlebag,
-                _ when IsRetainerGridAddon(addonName) || IsRetainerInventoryParent(addonName) => config.Retainer,
+                _ when InventoryGridAddonHelper.IsRetainerGridAddon(addonName) ||
+                       InventoryGridAddonHelper.IsRetainerInventoryParent(addonName) => config.Retainer,
                 _ => false,
             };
 
@@ -162,7 +132,6 @@ public sealed partial class RealItemIcon
 
             if (eventType != AddonEvent.PostDraw)
             {
-                resolver.InvalidateUnlocks();
                 if (targetCaches.TryGetValue(addonAddress, out var targets))
                 {
                     targets.Clear();
@@ -184,7 +153,6 @@ public sealed partial class RealItemIcon
                         return;
                     }
 
-                    resolver.PrepareUnlocks();
                     ApplyToGlassesAddon((AtkUnitBase*)addonAddress);
                     return;
                 case ITEM_DETAIL_ADDON_NAME:
@@ -197,7 +165,6 @@ public sealed partial class RealItemIcon
                     ApplyToItemDetailAddon((AtkUnitBase*)addonAddress);
                     return;
                 default:
-                    resolver.PrepareUnlocks();
                     ApplyToInventoryAddon((AtkUnitBase*)addonAddress, args.AddonName);
                     return;
             }
@@ -214,32 +181,28 @@ public sealed partial class RealItemIcon
                 return;
             }
 
-            ClearOverlaysForAddon((nint)addon);
             var primaryTarget = CreateTarget(*(AtkComponentIcon**)((byte*)addon + ITEM_DETAIL_ICON_OFFSET));
             if (!primaryTarget.IsEmpty)
             {
                 if (ApplyReplacement((nint)addon, primaryTarget, replacement.IconID, replacement.VanillaIconID))
                 {
-                    RemoveOverlay(primaryTarget.Node);
                     return;
                 }
 
                 RestoreTarget((nint)addon, primaryTarget);
-                RemoveOverlay(primaryTarget.Node);
             }
 
             var fallbackTarget = ResolveIconTarget((nint)addon, &addon->UldManager);
             if (!fallbackTarget.IsEmpty &&
-                fallbackTarget.Address != primaryTarget.Address &&
-                ApplyReplacement((nint)addon, fallbackTarget, replacement.IconID, replacement.VanillaIconID))
+                fallbackTarget.Address != primaryTarget.Address)
             {
-                RemoveOverlay(fallbackTarget.Node);
+                ApplyReplacement((nint)addon, fallbackTarget, replacement.IconID, replacement.VanillaIconID);
             }
         }
 
         private void ApplyToGlassesAddon(AtkUnitBase* addon)
         {
-            var list = addon == null ? null : FindFirstListComponent(&addon->UldManager, 0);
+            var list = addon == null ? null : InventoryGridAddonHelper.FindFirstListComponent(&addon->UldManager, 0);
             if (list == null || list->ListLength <= 0 || list->ItemRendererList == null)
             {
                 RestoreAddon((nint)addon);
@@ -264,18 +227,13 @@ public sealed partial class RealItemIcon
                 if (glassesID == 0 || !resolver.TryGetByGlassesID(glassesID, out var replacement))
                 {
                     RestoreTarget((nint)addon, target);
-                    RemoveOverlay(target.Node);
                     continue;
                 }
 
-                if (ApplyReplacement((nint)addon, target, replacement.IconID, replacement.VanillaIconID))
+                if (!ApplyReplacement((nint)addon, target, replacement.IconID, replacement.VanillaIconID))
                 {
-                    ApplyOverlay(target.Node, resolver.IsGlassesUnlocked(glassesID), (nint)addon);
-                    continue;
+                    RestoreTarget((nint)addon, target);
                 }
-
-                RestoreTarget((nint)addon, target);
-                RemoveOverlay(target.Node);
             }
         }
 
@@ -386,19 +344,18 @@ public sealed partial class RealItemIcon
             }
 
             var itemOrderModule = ItemOrderModule.Instance();
-            var sorter = itemOrderModule == null ? null : GetInventorySorter(addon, addonName, itemOrderModule);
+            var sorter = itemOrderModule == null
+                ? null
+                : InventoryGridAddonHelper.GetInventorySorter(addon, addonName, itemOrderModule);
             if (sorter == null)
             {
                 RestoreAddon((nint)addon);
                 return;
             }
 
-            if (inventoryIndex.Refresh())
-            {
-                resolver.InvalidateUnlocks();
-            }
+            inventoryIndex.Refresh();
 
-            if (IsRetainerInventoryParent(addonName))
+            if (InventoryGridAddonHelper.IsRetainerInventoryParent(addonName))
             {
                 ApplyToRetainerInventoryParent(addon, addonName, sorter);
                 return;
@@ -414,7 +371,7 @@ public sealed partial class RealItemIcon
             ItemOrderModuleSorter* sorter
         )
         {
-            var parentTab = GetInventoryTab(addon);
+            var parentTab = InventoryGridAddonHelper.GetInventoryTab(addon);
             switch (addonName)
             {
                 case "InventoryRetainer":
@@ -442,7 +399,7 @@ public sealed partial class RealItemIcon
 
                 var childAddon = child.Value->AtkUnitBase;
                 var childName = childAddon->NameString;
-                if (IsRetainerGridAddon(childName))
+                if (InventoryGridAddonHelper.IsRetainerGridAddon(childName))
                 {
                     ApplyToInventorySlots(childAddon, childName, sorter, parentTab);
                 }
@@ -458,12 +415,14 @@ public sealed partial class RealItemIcon
         )
         {
             var slotCount = addonName is "InventoryBuddy" or "InventoryBuddy2" ? 70 : 35;
-            var parentTab = parentTabOverride == int.MinValue ? GetParentInventoryTab(addon) : parentTabOverride;
-            var holderID = GetInventoryHolderID(addonName);
+            var parentTab = parentTabOverride == int.MinValue
+                ? InventoryGridAddonHelper.GetParentInventoryTab(addon)
+                : parentTabOverride;
+            var holderID = InventoryGridAddonHelper.GetInventoryHolderID(addonName);
             var scopeEnabled = HasAnyGenericOverride && IsInventoryScopeEnabled(addonName);
             for (var index = 0; index < slotCount; index++)
             {
-                var dragDrop = GetInventorySlot(addon, addonName, index);
+                var dragDrop = InventoryGridAddonHelper.GetInventorySlot(addon, addonName, index);
                 if (dragDrop == null)
                 {
                     continue;
@@ -473,7 +432,6 @@ public sealed partial class RealItemIcon
                 if (!TryGetInventoryItemID(addonName, sorter, index, parentTab, holderID, out var itemID))
                 {
                     RestoreTarget((nint)addon, target);
-                    RemoveOverlay(target.Node);
                     continue;
                 }
 
@@ -487,29 +445,13 @@ public sealed partial class RealItemIcon
                         LoadIcon(target, disabledReplacement.VanillaIconID);
                     }
 
-                    RemoveOverlay(target.Node);
                     continue;
                 }
 
-                if (ApplyReplacement((nint)addon, target, replacement.IconID, replacement.VanillaIconID))
+                if (!ApplyReplacement((nint)addon, target, replacement.IconID, replacement.VanillaIconID))
                 {
-                    if (replacement.Kind == ReplacementKind.FacewearGlasses && replacement.GlassesID != 0)
-                    {
-                        ApplyOverlay(
-                            target.Node,
-                            resolver.IsGlassesUnlocked(replacement.GlassesID),
-                            (nint)addon);
-                    }
-                    else
-                    {
-                        RemoveOverlay(target.Node);
-                    }
-
-                    continue;
+                    RestoreTarget((nint)addon, target);
                 }
-
-                RestoreTarget((nint)addon, target);
-                RemoveOverlay(target.Node);
             }
         }
 
@@ -544,152 +486,6 @@ public sealed partial class RealItemIcon
                 (InventoryType)((uint)sorter->InventoryType + entry->Page),
                 (ushort)entry->Slot,
                 out itemID);
-        }
-
-        private static ulong GetInventoryHolderID(string addonName)
-        {
-            if (!IsRetainerGridAddon(addonName) && !IsRetainerInventoryParent(addonName))
-            {
-                return DalamudServices.PlayerState.ContentId;
-            }
-
-            var retainerManager = RetainerManager.Instance();
-            var retainer = retainerManager == null ? null : retainerManager->GetActiveRetainer();
-            return retainer == null ? 0 : retainer->RetainerId;
-        }
-
-        private static AtkComponentDragDrop* GetInventorySlot
-        (
-            AtkUnitBase* addon,
-            string       addonName,
-            int          index
-        )
-        {
-            var slotsOffset = addonName is "InventoryBuddy" or "InventoryBuddy2"
-                ? 0x248
-                : 0x238;
-            return ((Pointer<AtkComponentDragDrop>*)((byte*)addon + slotsOffset))[index].Value;
-        }
-
-        private static ItemOrderModuleSorter* GetInventorySorter
-        (
-            AtkUnitBase*     addon,
-            string           addonName,
-            ItemOrderModule* itemOrderModule
-        ) =>
-            addonName switch
-            {
-                _ when IsInventoryGridAddon(addonName) => itemOrderModule->InventorySorter,
-                "InventoryBuddy" or "InventoryBuddy2" => ((AddonInventoryBuddy*)addon)->TabIndex switch
-                {
-                    0 => itemOrderModule->SaddleBagSorter,
-                    1 => itemOrderModule->PremiumSaddleBagSorter,
-                    _ => null,
-                },
-                _ when IsRetainerGridAddon(addonName) || IsRetainerInventoryParent(addonName) =>
-                    GetActiveRetainerSorter(itemOrderModule),
-                _ => null,
-            };
-
-        private static ItemOrderModuleSorter* GetActiveRetainerSorter(ItemOrderModule* itemOrderModule)
-        {
-            var retainerID = itemOrderModule->ActiveRetainerId;
-            return retainerID != 0 &&
-                   itemOrderModule->RetainerSorter.TryGetValue(retainerID, out var sorter, false)
-                ? sorter.Value
-                : null;
-        }
-
-        private static int GetInventoryTab(AtkUnitBase* addon)
-        {
-            ReadOnlySpan<byte> addonName = addon->Name;
-            addonName = addonName[..addonName.IndexOf((byte)0)];
-            return addonName switch
-            {
-                _ when addonName.SequenceEqual("Inventory"u8) => ((AddonInventory*)addon)->TabIndex,
-                _ when addonName.SequenceEqual("InventoryLarge"u8) => ((AddonInventoryLarge*)addon)->TabIndex,
-                _ when addonName.SequenceEqual("InventoryExpansion"u8) => ((AddonInventoryExpansion*)addon)->TabIndex,
-                _ when addonName.SequenceEqual("InventoryRetainer"u8) => ((AddonInventoryRetainer*)addon)->TabIndex,
-                _ when addonName.SequenceEqual("InventoryRetainerLarge"u8) => ((AddonInventoryRetainerLarge*)addon)->TabIndex,
-                _ when addonName.SequenceEqual("InventoryBuddy"u8) || addonName.SequenceEqual("InventoryBuddy2"u8) =>
-                    ((AddonInventoryBuddy*)addon)->TabIndex,
-                _ => 0,
-            };
-        }
-
-        private static int GetParentInventoryTab(AtkUnitBase* addon)
-        {
-            if (addon->ParentId == 0)
-            {
-                return 0;
-            }
-
-            var unitManager = RaptureAtkUnitManager.Instance();
-            var parent = unitManager == null ? null : unitManager->GetAddonById(addon->ParentId);
-            return parent == null ? 0 : GetInventoryTab(parent);
-        }
-
-        private static bool IsInventoryGridAddon(string addonName) =>
-            addonName is
-                "InventoryGrid" or
-                "InventoryGrid0" or
-                "InventoryGrid1" or
-                "InventoryGrid0E" or
-                "InventoryGrid1E" or
-                "InventoryGrid2E" or
-                "InventoryGrid3E";
-
-        private static bool IsRetainerInventoryParent(string addonName) =>
-            addonName is "InventoryRetainer" or "InventoryRetainerLarge";
-
-        private static bool IsRetainerGridAddon(string addonName) =>
-            addonName is
-                "RetainerGrid" or
-                "RetainerGrid0" or
-                "RetainerGrid1" or
-                "RetainerGrid2" or
-                "RetainerGrid3" or
-                "RetainerGrid4";
-
-        private static AtkComponentList* FindFirstListComponent
-        (
-            AtkUldManager* uld,
-            int            depth
-        )
-        {
-            if (uld == null || depth > MAX_NODE_DEPTH || uld->NodeList == null)
-            {
-                return null;
-            }
-
-            for (var index = 0; index < uld->NodeListCount; index++)
-            {
-                var node = uld->NodeList[index];
-                if (node == null || node->Type != NodeType.Component)
-                {
-                    continue;
-                }
-
-                var component = node->GetAsAtkComponentNode()->Component;
-                if (component == null)
-                {
-                    continue;
-                }
-
-                var info = (AtkUldComponentInfo*)component->UldManager.Objects;
-                if (info != null && info->ComponentType == ComponentType.List)
-                {
-                    return (AtkComponentList*)component;
-                }
-
-                var nested = FindFirstListComponent(&component->UldManager, depth + 1);
-                if (nested != null)
-                {
-                    return nested;
-                }
-            }
-
-            return null;
         }
 
         private static IconTarget FindBestRendererIconTarget(AtkComponentListItemRenderer* renderer)
@@ -1155,7 +951,6 @@ public sealed partial class RealItemIcon
             }
 
             RemoveReplacementKeys();
-            ClearOverlaysForAddon(addonAddress);
         }
 
         private void ForgetAddon(nint addonAddress)
@@ -1171,7 +966,6 @@ public sealed partial class RealItemIcon
             }
 
             RemoveReplacementKeys();
-            ClearOverlaysForAddon(addonAddress);
         }
 
         private void RemoveReplacementKeys()
@@ -1193,17 +987,6 @@ public sealed partial class RealItemIcon
             }
 
             replacements.Clear();
-            ClearAllOverlays();
-        }
-
-        private void ClearAllOverlays()
-        {
-            foreach (var entry in overlays.Values)
-            {
-                NativeNodeDetach.DetachAndDispose(entry.Node);
-            }
-
-            overlays.Clear();
         }
 
         private static void RestoreEntry(ReplacementEntry entry)
@@ -1223,105 +1006,13 @@ public sealed partial class RealItemIcon
             }
         }
 
-        private void ApplyOverlay
-        (
-            AtkResNode* iconNode,
-            bool        unlocked,
-            nint        addonAddress
-        )
-        {
-            if (iconNode == null)
-            {
-                return;
-            }
-
-            if (!unlocked)
-            {
-                RemoveOverlay(iconNode);
-                return;
-            }
-
-            var key = (nint)iconNode;
-            if (overlays.TryGetValue(key, out var existing) && existing.AddonAddress != addonAddress)
-            {
-                NativeNodeDetach.DetachAndDispose(existing.Node);
-                overlays.Remove(key);
-            }
-
-            if (!overlays.TryGetValue(key, out var entry))
-            {
-                var node = new SimpleImageNode
-                {
-                    NodeFlags = NodeFlags.Visible | NodeFlags.Enabled,
-                    WrapMode  = WrapMode.Stretch,
-                };
-                node.AttachNode(iconNode, NodePosition.AfterTarget);
-                entry         = new(node, addonAddress);
-                overlays[key] = entry;
-            }
-
-            var overlay = entry.Node;
-            overlay.NodeFlags = NodeFlags.Visible | NodeFlags.Enabled;
-            var stage = AtkStage.Instance();
-            var textureTheme = stage->AtkUIColorHolder->ActiveColorThemeType;
-            var textureScale = stage->AtkTextureResourceManager->DefaultTextureScale;
-            if (entry.TextureTheme != textureTheme ||
-                entry.TextureScale != textureScale ||
-                !overlay.PartsList[0]->IsTextureReady)
-            {
-                overlay.TexturePath = COLLECTED_CHECK_TEXTURE_PATH;
-                overlays[key]       = entry with { TextureTheme = textureTheme, TextureScale = textureScale };
-            }
-
-            overlay.TextureCoordinates = CollectedCheckTextureCoordinates;
-            overlay.TextureSize        = CollectedCheckTextureSize;
-            var width = Math.Max(16f, iconNode->GetWidth() * iconNode->GetScaleX());
-            var height = Math.Max(16f, iconNode->GetHeight() * iconNode->GetScaleY());
-            var overlayWidth = Math.Clamp(Math.Min(width, height) * 0.70f, 20f, 36f);
-            var overlayHeight = overlayWidth * CollectedCheckTextureSize.Y / CollectedCheckTextureSize.X;
-            overlay.Size      = new(overlayWidth, overlayHeight);
-            overlay.Position  = new(
-                iconNode->GetXFloat() + width - overlayWidth + CollectedCheckOffset.X,
-                iconNode->GetYFloat() + height - overlayHeight + CollectedCheckOffset.Y);
-            overlay.IsVisible = true;
-            overlay.MarkDirty();
-        }
-
-        private void RemoveOverlay(AtkResNode* iconNode)
-        {
-            if (iconNode != null && overlays.Remove((nint)iconNode, out var entry))
-            {
-                NativeNodeDetach.DetachAndDispose(entry.Node);
-            }
-        }
-
-        private void ClearOverlaysForAddon(nint addonAddress)
-        {
-            keysToRemove.Clear();
-            foreach (var pair in overlays)
-            {
-                if (pair.Value.AddonAddress == addonAddress)
-                {
-                    NativeNodeDetach.DetachAndDispose(pair.Value.Node);
-                    keysToRemove.Add(pair.Key);
-                }
-            }
-
-            for (var index = 0; index < keysToRemove.Count; index++)
-            {
-                overlays.Remove(keysToRemove[index]);
-            }
-
-            keysToRemove.Clear();
-        }
-
         private static IconTarget CreateTarget(AtkComponentDragDrop* dragDrop) =>
             dragDrop == null
                 ? default
                 : new(
                     TargetKind.DragDrop,
                     (nint)dragDrop,
-                    GetDragDropOverlayTarget(dragDrop),
+                    InventoryGridAddonHelper.GetDragDropOverlayTarget(dragDrop),
                     dragDrop,
                     dragDrop->AtkComponentIcon,
                     null);
@@ -1332,7 +1023,7 @@ public sealed partial class RealItemIcon
                 : new(
                     TargetKind.Icon,
                     (nint)icon,
-                    GetIconOverlayTarget(icon),
+                    InventoryGridAddonHelper.GetIconOverlayTarget(icon),
                     null,
                     icon,
                     null);
@@ -1356,33 +1047,6 @@ public sealed partial class RealItemIcon
                 TargetKind.Image => CreateTarget((AtkImageNode*)entry.TargetAddress),
                 _ => default,
             };
-
-        private static AtkResNode* GetIconOverlayTarget(AtkComponentIcon* icon)
-        {
-            if (icon == null)
-            {
-                return null;
-            }
-
-            return icon->IconImage == null
-                ? icon->OuterResNode
-                : &icon->IconImage->AtkResNode;
-        }
-
-        private static AtkResNode* GetDragDropOverlayTarget(AtkComponentDragDrop* dragDrop)
-        {
-            if (dragDrop == null)
-            {
-                return null;
-            }
-
-            var iconTarget = GetIconOverlayTarget(dragDrop->AtkComponentIcon);
-            return iconTarget != null
-                ? iconTarget
-                : dragDrop->OwnerNode == null
-                    ? null
-                    : &dragDrop->OwnerNode->AtkResNode;
-        }
 
         private static uint GetCurrentIconID(IconTarget target)
         {
@@ -1594,14 +1258,6 @@ public sealed partial class RealItemIcon
             uint       ReplacementIconID
         );
 
-        private readonly record struct OverlayEntry
-        (
-            SimpleImageNode Node,
-            nint            AddonAddress,
-            byte            TextureTheme = 0,
-            int             TextureScale = 0
-        );
-
         private enum TargetKind
         {
             None,
@@ -1618,11 +1274,10 @@ public sealed partial class RealItemIcon
 
         #region 常量
 
-        private const string GLASSES_ADDON_NAME           = "TryonGlassesSelect";
-        private const string ITEM_DETAIL_ADDON_NAME       = "ItemDetail";
-        private const int    ITEM_DETAIL_ICON_OFFSET      = 0x3C8;
-        private const int    MAX_NODE_DEPTH               = 12;
-        private const string COLLECTED_CHECK_TEXTURE_PATH = "ui/uld/RecipeNoteBook.tex";
+        private const string GLASSES_ADDON_NAME      = "TryonGlassesSelect";
+        private const string ITEM_DETAIL_ADDON_NAME  = "ItemDetail";
+        private const int    ITEM_DETAIL_ICON_OFFSET = 0x3C8;
+        private const int    MAX_NODE_DEPTH          = 12;
 
         #endregion
     }

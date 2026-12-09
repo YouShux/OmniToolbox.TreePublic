@@ -32,9 +32,6 @@ public sealed partial class RealItemIcon
         private readonly Dictionary<uint, Glasses>                                glassesByID                   = [];
         private readonly Dictionary<(byte Tribe, byte Gender), Dictionary<uint, uint>> hairstyleIconsByTribeGender = [];
         private readonly Dictionary<uint, HashSet<uint>>                          hairstyleIconsByUnlockLink    = [];
-        private readonly Dictionary<uint, bool>                                   unlockedByGlassesID           = [];
-        private DateTime                                                          unlockFrame;
-        private ulong                                                             unlockContentID;
 
         public RealItemIconReplacementResolver()
         {
@@ -274,32 +271,6 @@ public sealed partial class RealItemIcon
 
             iconID = item.Icon + (kind == ItemKind.Hq ? HQ_ICON_OFFSET : 0u);
             return true;
-        }
-
-        public void InvalidateUnlocks() => unlockedByGlassesID.Clear();
-
-        public void PrepareUnlocks()
-        {
-            var frame = DalamudServices.Framework.LastUpdateUTC;
-            var contentID = DalamudServices.PlayerState.ContentId;
-            if (frame != unlockFrame || contentID != unlockContentID)
-            {
-                unlockedByGlassesID.Clear();
-                unlockFrame     = frame;
-                unlockContentID = contentID;
-            }
-        }
-
-        public bool IsGlassesUnlocked(uint glassesID)
-        {
-            if (!unlockedByGlassesID.TryGetValue(glassesID, out var unlocked))
-            {
-                unlocked = glassesByID.TryGetValue(glassesID, out var glasses) &&
-                           DalamudServices.UnlockState.IsGlassesUnlocked(glasses);
-                unlockedByGlassesID.Add(glassesID, unlocked);
-            }
-
-            return unlocked;
         }
 
         private uint ResolveHairstyleIconID
