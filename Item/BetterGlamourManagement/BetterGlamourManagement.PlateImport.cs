@@ -9,8 +9,9 @@ using OmenTools.Info.Game.Data;
 using OmenTools.Interop.Game.Lumina;
 using OmniToolbox.Items;
 using OmniToolbox.Notifications;
+using TreeTools;
 using TreeTools.Threading;
-using GameCabinet = FFXIVClientStructs.FFXIV.Client.Game.UI.Cabinet;
+using GameCabinet = FFXIVClientStructs.Expansion.FFXIV.Client.Game.UI.Cabinet;
 using Cabinet = Lumina.Excel.Sheets.Cabinet;
 using Item = Lumina.Excel.Sheets.Item;
 using Stain = Lumina.Excel.Sheets.Stain;
@@ -59,8 +60,7 @@ public sealed unsafe partial class BetterGlamourManagement
         var missingDyes = new Dictionary<byte, int>();
         Inventories.Player.TryGetItems(item => item.ItemId != 0 && item.Quantity > 0, out var inventory);
         var manager = MirageManager.Instance();
-        var uiState = UIState.Instance();
-        var cabinet = uiState != null && uiState->Cabinet.IsCabinetLoaded() ? &uiState->Cabinet : null;
+        var cabinet = CabinetInterop.GetCabinet();
         for (var index = 0; index < InspectSlots.Length; index++)
         {
             var item = preset.Items.Find(entry => entry.Slot == InspectSlots[index]);
@@ -281,7 +281,9 @@ public sealed unsafe partial class BetterGlamourManagement
         {
             foreach (var row in LuminaGetter.Get<Cabinet>())
             {
-                if (row.Item.RowId != itemID || !cabinet->IsItemInCabinet(row.RowId))
+                if (row.Item.RowId != itemID ||
+                    !CabinetInterop.IsRowLoaded(cabinet, row.RowId) ||
+                    !cabinet->IsItemInCabinet(row.RowId))
                     continue;
                 ConsiderSource(new(ItemSource.Cabinet, row.RowId, itemID, itemID, 0, 0));
                 break;
@@ -399,8 +401,8 @@ public sealed unsafe partial class BetterGlamourManagement
             return;
         if (source.Kind == ItemSource.Cabinet)
         {
-            var state = UIState.Instance();
-            if (state == null || !state->Cabinet.IsCabinetLoaded() || !state->Cabinet.IsItemInCabinet(source.SourceID))
+            var cabinet = CabinetInterop.GetCabinet();
+            if (!CabinetInterop.IsRowLoaded(cabinet, source.SourceID) || !cabinet->IsItemInCabinet(source.SourceID))
                 throw new InvalidOperationException();
             return;
         }
