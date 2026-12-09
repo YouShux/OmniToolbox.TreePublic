@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Render;
@@ -39,12 +41,24 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             ["Feature.BackgroundPowerSaver.PauseDuringLoading.Help"] = "Feature.BackgroundPowerSaver.PauseDuringLoading.Help",
             ["Feature.BackgroundPowerSaver.ShowBlackScreenNotice"] = "Feature.BackgroundPowerSaver.ShowBlackScreenNotice",
             ["Feature.BackgroundPowerSaver.ShowBlackScreenNotice.Help"] = "Feature.BackgroundPowerSaver.ShowBlackScreenNotice.Help",
-            ["Feature.BackgroundPowerSaver.BannerText"] = "Feature.BackgroundPowerSaver.BannerText"
+            ["Feature.BackgroundPowerSaver.BannerText"] = "Feature.BackgroundPowerSaver.BannerText",
+            ["Feature.BackgroundPowerSaver.NvidiaPreferMaxWarning"] = "Feature.BackgroundPowerSaver.NvidiaPreferMaxWarning",
+            ["Feature.BackgroundPowerSaver.NvidiaPowerRestartNotice"] = "Feature.BackgroundPowerSaver.NvidiaPowerRestartNotice"
         });
 
-    private static readonly uint CurrentProcessID = (uint)Environment.ProcessId;
+    internal enum NvidiaPowerWarningKind
+    {
+        None,
+        PreferMaxPerformance,
+        RestartRequired
+    }
+
+    private static readonly uint   CurrentProcessID = (uint)Environment.ProcessId;
+    private static readonly string CurrentEXEName   = Path.GetFileName(Process.GetCurrentProcess().MainModule?.FileName) ?? "ffxiv_dx11.exe";
 
     internal static volatile bool IsControllingBackgroundFPS;
+
+    private static volatile bool seenPreferMaxPowerInProcess;
 
     private readonly Stopwatch frameTimer = new();
     private SafeWaitHandle?    frameWaitHandle;
@@ -54,6 +68,10 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     private uint           renderDisableToken;
     private bool           hasRenderDisableRequest;
     private bool           sharedRenderDataAcquired;
+
+    private Task<FrameOptimization.NvDriverInspector.DriverProfile?>? nvidiaPowerTask;
+    private NvidiaPowerWarningKind                                    nvidiaPowerWarning;
+    private DateTime                                                  nextNvidiaPowerCheckUTC = DateTime.MinValue;
 
     private bool isLoadingPaused;
     private bool is3DRenderSuppressed;
@@ -86,6 +104,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
 
             DalamudServices.PluginInterface.UiBuilder.Draw += DrawBlackScreenNotice;
             frameTimer.Restart();
+            RefreshNvidiaPowerStatus();
         }
         catch
         {
@@ -261,6 +280,93 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             ? 0L
             : (long)((double)elapsedStopwatchTicks * TimeSpan.TicksPerSecond / stopwatchFrequency);
         return Math.Max(0L, targetTicks - elapsedTicks);
+    }
+
+    internal static NvidiaPowerWarningKind ResolveNvidiaPowerWarning
+    (
+        FrameOptimization.NvDriverInspector.DriverProfile? profile,
+        bool                                               seenPreferMaxInProcess
+    )
+    {
+        if (IsPreferMaxPerformance(profile))
+        {
+            return NvidiaPowerWarningKind.PreferMaxPerformance;
+        }
+
+        return seenPreferMaxInProcess
+            ? NvidiaPowerWarningKind.RestartRequired
+            : NvidiaPowerWarningKind.None;
+    }
+
+    internal static bool IsPreferMaxPerformance(FrameOptimization.NvDriverInspector.DriverProfile? profile)
+    {
+        if (profile is null)
+        {
+            return false;
+        }
+
+        // 优先采用 ffxiv_dx11.exe 程序级显式覆盖，其次回落全局设置，最后检查驱动预置基线。
+        var app = profile.AppPreferredPState;
+        if (profile.Status == 0 && app.InProfile)
+        {
+            return app.Value == FrameOptimization.NvDriverInspector.PREFERRED_PSTATE_PREFER_MAX;
+        }
+
+        var global = profile.GlobalPreferredPState;
+        if (global.Found)
+        {
+            return global.Value == FrameOptimization.NvDriverInspector.PREFERRED_PSTATE_PREFER_MAX;
+        }
+
+        return profile.Status == 0 &&
+               app.Found &&
+               app.Value == FrameOptimization.NvDriverInspector.PREFERRED_PSTATE_PREFER_MAX;
+    }
+
+    private void RefreshNvidiaPowerStatus()
+    {
+        if (nvidiaPowerTask is { IsCompleted: true } completed)
+        {
+            nvidiaPowerTask = null;
+            if (completed.IsCompletedSuccessfully)
+            {
+                var profile = completed.Result;
+                if (IsPreferMaxPerformance(profile))
+                {
+                    seenPreferMaxPowerInProcess = true;
+                }
+
+                nvidiaPowerWarning = ResolveNvidiaPowerWarning(profile, seenPreferMaxPowerInProcess);
+            }
+        }
+
+        var nowUTC = DateTime.UtcNow;
+        if (nvidiaPowerTask is not null || nowUTC < nextNvidiaPowerCheckUTC || IsDisposing)
+        {
+            return;
+        }
+
+        nextNvidiaPowerCheckUTC = nowUTC.AddSeconds(NVIDIA_POWER_CHECK_INTERVAL_SECONDS);
+        try
+        {
+            var task = Task.Run(() =>
+            {
+                try
+                {
+                    return FrameOptimization.NvDriverInspector.ReadProfile(CurrentEXEName);
+                }
+                catch
+                {
+                    return null;
+                }
+            });
+            nvidiaPowerTask = task;
+            InstanceLifetime.Track(task);
+        }
+        catch (ObjectDisposedException)
+        {
+            nvidiaPowerTask = null;
+        }
     }
 
     private static bool IsGameInBackground()
@@ -473,7 +579,8 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     private const uint TIMER_MODIFY_STATE                    = 0x00000002U;
     private const uint SYNCHRONIZE                           = 0x00100000U;
 
-    private const int LOADING_FALLBACK_FPS = 60;
+    private const int    LOADING_FALLBACK_FPS                = 60;
+    private const double NVIDIA_POWER_CHECK_INTERVAL_SECONDS = 10d;
 
     private const string SHARED_RENDER_DISABLE_REQUESTS   = "ECommons.RenderDisableRequests";
     private const string SHARED_RENDER_DISABLE_FRAMECOUNT = "ECommons.RenderDisableProcessingFramecount";

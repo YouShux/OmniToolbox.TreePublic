@@ -321,8 +321,12 @@ public sealed partial class FrameOptimization
             DRSSetting AppMode,
             DRSSetting AppRequested,
             DRSSetting GlobalMode,
-            DRSSetting GlobalRequested
+            DRSSetting GlobalRequested,
+            DRSSetting AppPreferredPState,
+            DRSSetting GlobalPreferredPState
         );
+
+        public const uint PREFERRED_PSTATE_PREFER_MAX = 0x00000001U;
 
         private const uint ID_INITIALIZE                  = 0x0150E828U;
         private const uint ID_GET_DISPLAY_ID_BY_NAME      = 0xAE457190U;
@@ -334,9 +338,10 @@ public sealed partial class FrameOptimization
         private const uint ID_DRS_GET_SETTING             = 0x73BF8338U;
         private const uint ID_DRS_GET_GLOBAL_PROFILE      = 0x617BFF9FU;
 
-        private const uint VRR_APP_OVERRIDE  = 0x10A879CFU;
-        private const uint VRR_MODE          = 0x1194F158U;
-        private const uint VRR_REQUEST_STATE = 0x1094F1F7U;
+        private const uint VRR_APP_OVERRIDE    = 0x10A879CFU;
+        private const uint VRR_MODE            = 0x1194F158U;
+        private const uint VRR_REQUEST_STATE   = 0x1094F1F7U;
+        private const uint PREFERRED_PSTATE_ID = 0x1057EB71U;
 
         private const int SETTING_SIZE     = 12320;
         private const int APPLICATION_SIZE = 20492;
@@ -455,7 +460,7 @@ public sealed partial class FrameOptimization
             var status = createSession(&session);
             if (status != 0 || session == nint.Zero)
             {
-                return new(status, NotSet, NotSet, NotSet, NotSet, NotSet);
+                return new(status, NotSet, NotSet, NotSet, NotSet, NotSet, NotSet, NotSet);
             }
 
             var buffer = (byte*)NativeMemory.AllocZeroed(SETTING_SIZE + APPLICATION_SIZE);
@@ -464,16 +469,18 @@ public sealed partial class FrameOptimization
                 status = loadSettings(session);
                 if (status != 0)
                 {
-                    return new(status, NotSet, NotSet, NotSet, NotSet, NotSet);
+                    return new(status, NotSet, NotSet, NotSet, NotSet, NotSet, NotSet, NotSet);
                 }
 
                 var globalMode = NotSet;
                 var globalRequested = NotSet;
+                var globalPreferredPState = NotSet;
                 nint globalProfile = nint.Zero;
                 if (getGlobal(session, &globalProfile) == 0 && globalProfile != nint.Zero)
                 {
-                    globalMode      = ReadSetting(session, globalProfile, VRR_MODE, buffer, getSetting);
-                    globalRequested = ReadSetting(session, globalProfile, VRR_REQUEST_STATE, buffer, getSetting);
+                    globalMode            = ReadSetting(session, globalProfile, VRR_MODE, buffer, getSetting);
+                    globalRequested       = ReadSetting(session, globalProfile, VRR_REQUEST_STATE, buffer, getSetting);
+                    globalPreferredPState = ReadSetting(session, globalProfile, PREFERRED_PSTATE_ID, buffer, getSetting);
                 }
 
                 var appBuffer = buffer + SETTING_SIZE;
@@ -486,7 +493,7 @@ public sealed partial class FrameOptimization
 
                 if (status != 0 || appProfile == nint.Zero)
                 {
-                    return new(status, NotSet, NotSet, NotSet, globalMode, globalRequested);
+                    return new(status, NotSet, NotSet, NotSet, globalMode, globalRequested, NotSet, globalPreferredPState);
                 }
 
                 return new(
@@ -495,7 +502,9 @@ public sealed partial class FrameOptimization
                     AppMode: ReadSetting(session, appProfile, VRR_MODE, buffer, getSetting),
                     AppRequested: ReadSetting(session, appProfile, VRR_REQUEST_STATE, buffer, getSetting),
                     GlobalMode: globalMode,
-                    GlobalRequested: globalRequested);
+                    GlobalRequested: globalRequested,
+                    AppPreferredPState: ReadSetting(session, appProfile, PREFERRED_PSTATE_ID, buffer, getSetting),
+                    GlobalPreferredPState: globalPreferredPState);
             }
             finally
             {
