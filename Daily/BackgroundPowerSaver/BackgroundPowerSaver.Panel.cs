@@ -81,15 +81,7 @@ public sealed partial class BackgroundPowerSaver
         {
             if (OmniControls.RadioButton($"{label}##bgPowerSaverMode_{mode}", config.Mode == mode))
             {
-                if (config.Mode != mode)
-                {
-                    config.Mode = mode;
-                    changed     = true;
-                    if (mode != PowerSaveMode.Disable3DRender)
-                    {
-                        Release3DRenderSuppression();
-                    }
-                }
+                changed |= ApplyMode(mode);
             }
 
             ImGui.SameLine(0f, helpSpacing);
@@ -107,22 +99,28 @@ public sealed partial class BackgroundPowerSaver
     {
         var loadingLabel = Text("PauseDuringLoading");
         var noticeLabel = Text("ShowBlackScreenNotice");
+        var dtrLabel = Text("ShowDtrBar");
+        var fgFPSLabel = Text("ForegroundTargetFPS");
         var fpsLabel = Text("TargetFPS");
         var sliderWidth = OmniTheme.Scale(140f);
         var controlHeight = ImGui.GetFrameHeight();
 
         var loadingSize = OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(loadingLabel), helpSize], helpSpacing);
         var noticeSize = OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(noticeLabel), helpSize], helpSpacing);
+        var dtrSize = OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(dtrLabel), helpSize], helpSpacing);
+        var fgFPSSize = OmniControls.MeasureGroup(
+            [OmniTextMeasurements.Measure(fgFPSLabel), new Vector2(sliderWidth, controlHeight), helpSize],
+            helpSpacing);
         var fpsSize = OmniControls.MeasureGroup(
             [OmniTextMeasurements.Measure(fpsLabel), new Vector2(sliderWidth, controlHeight), helpSize],
             helpSpacing);
 
         using var table = OmniControls.SettingsTable(
             "##bgPowerSaverOptions",
-            [loadingSize, noticeSize, fpsSize],
-            ["##loading", "##notice", "##targetFPS"],
+            [loadingSize, noticeSize, dtrSize, fgFPSSize, fpsSize],
+            ["##loading", "##notice", "##dtrBar", "##foregroundTargetFPS", "##targetFPS"],
             flags: ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX,
-            columnsPerRow: 4);
+            columnsPerRow: 3);
         if (!table)
         {
             return false;
@@ -150,7 +148,35 @@ public sealed partial class BackgroundPowerSaver
             OmniControls.HelpIcon(Text("ShowBlackScreenNotice.Help"), referenceText: noticeLabel);
         }
 
-        // 3. 后台帧率限制（15-40 FPS 滑块，默认 30 FPS；选择建议收纳在帮助图标中）
+        // 3. 显示 DTR 信息栏
+        ImGui.TableNextColumn();
+        using (ImRaii.Group())
+        {
+            if (OmniControls.Checkbox(dtrLabel, ref config.ShowDtrBar))
+            {
+                changed = true;
+                SyncDtrEntry(force: true);
+            }
+
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(Text("ShowDtrBar.Help"), referenceText: dtrLabel);
+        }
+
+        // 4. 前台帧率限制（0 到当前显示器刷新率，默认 0 = 不限制，最右 = 无限制）
+        ImGui.TableNextColumn();
+        using (ImRaii.Group())
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(fgFPSLabel);
+            ImGui.SameLine(0f, helpSpacing);
+
+            changed |= DrawForegroundTargetFPSSlider("##bgPowerSaverForegroundTargetFPS", sliderWidth);
+
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(string.Format(Text("ForegroundTargetFPS.Help"), GetMonitorRefreshHz()), referenceText: fgFPSLabel);
+        }
+
+        // 5. 后台帧率限制（15-40 FPS 滑块，默认 30 FPS；选择建议收纳在帮助图标中）
         ImGui.TableNextColumn();
         using (ImRaii.Group())
         {
@@ -161,7 +187,7 @@ public sealed partial class BackgroundPowerSaver
             var targetFPS = config.ResolveTargetFPS();
             if (OmniControls.SliderInt("##bgPowerSaverTargetFPS", ref targetFPS, MIN_TARGET_FPS, MAX_TARGET_FPS, "%d FPS", sliderWidth))
             {
-                config.TargetFPS = ClampTargetFPS(targetFPS);
+                ApplyTargetFPS(targetFPS);
             }
 
             changed |= ImGui.IsItemDeactivatedAfterEdit();
