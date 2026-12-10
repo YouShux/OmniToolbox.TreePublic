@@ -35,12 +35,19 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             ["Feature.BackgroundPowerSaver.Mode.Disable3DRender.Help"] = "Feature.BackgroundPowerSaver.Mode.Disable3DRender.Help",
             ["Feature.BackgroundPowerSaver.Mode.FrameLimitOnly"] = "Feature.BackgroundPowerSaver.Mode.FrameLimitOnly",
             ["Feature.BackgroundPowerSaver.Mode.FrameLimitOnly.Help"] = "Feature.BackgroundPowerSaver.Mode.FrameLimitOnly.Help",
+            ["Feature.BackgroundPowerSaver.ForegroundTargetFPS"] = "Feature.BackgroundPowerSaver.ForegroundTargetFPS",
+            ["Feature.BackgroundPowerSaver.ForegroundTargetFPS.Help"] = "Feature.BackgroundPowerSaver.ForegroundTargetFPS.Help",
+            ["Feature.BackgroundPowerSaver.ForegroundTargetFPS.UnlimitedLeft"] = "Feature.BackgroundPowerSaver.ForegroundTargetFPS.UnlimitedLeft",
+            ["Feature.BackgroundPowerSaver.ForegroundTargetFPS.UnlimitedRight"] = "Feature.BackgroundPowerSaver.ForegroundTargetFPS.UnlimitedRight",
             ["Feature.BackgroundPowerSaver.TargetFPS"] = "Feature.BackgroundPowerSaver.TargetFPS",
             ["Feature.BackgroundPowerSaver.TargetFPS.Help"] = "Feature.BackgroundPowerSaver.TargetFPS.Help",
             ["Feature.BackgroundPowerSaver.PauseDuringLoading"] = "Feature.BackgroundPowerSaver.PauseDuringLoading",
             ["Feature.BackgroundPowerSaver.PauseDuringLoading.Help"] = "Feature.BackgroundPowerSaver.PauseDuringLoading.Help",
             ["Feature.BackgroundPowerSaver.ShowBlackScreenNotice"] = "Feature.BackgroundPowerSaver.ShowBlackScreenNotice",
             ["Feature.BackgroundPowerSaver.ShowBlackScreenNotice.Help"] = "Feature.BackgroundPowerSaver.ShowBlackScreenNotice.Help",
+            ["Feature.BackgroundPowerSaver.ShowDtrBar"] = "Feature.BackgroundPowerSaver.ShowDtrBar",
+            ["Feature.BackgroundPowerSaver.ShowDtrBar.Help"] = "Feature.BackgroundPowerSaver.ShowDtrBar.Help",
+            ["Feature.BackgroundPowerSaver.DtrTooltip"] = "Feature.BackgroundPowerSaver.DtrTooltip",
             ["Feature.BackgroundPowerSaver.BannerText"] = "Feature.BackgroundPowerSaver.BannerText",
             ["Feature.BackgroundPowerSaver.NvidiaPreferMaxWarning"] = "Feature.BackgroundPowerSaver.NvidiaPreferMaxWarning",
             ["Feature.BackgroundPowerSaver.NvidiaPowerRestartNotice"] = "Feature.BackgroundPowerSaver.NvidiaPowerRestartNotice"
@@ -75,12 +82,16 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
 
     private bool isLoadingPaused;
     private bool is3DRenderSuppressed;
+    private int  cachedMonitorRefreshHz = DEFAULT_MONITOR_REFRESH_HZ;
+    private long nextRefreshRateCheckTick;
 
     protected override void OnStart(FeatureLifetime activation)
     {
         config.TargetFPS = ClampTargetFPS(config.TargetFPS);
+        nextRefreshRateCheckTick = 0L;
+        _ = GetMonitorRefreshHz();
 
-        activation.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= DrawBlackScreenNotice);
+        activation.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= OnDraw);
         activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnUpdate));
 
         try
@@ -96,18 +107,20 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             }
 
             AcquireSharedRenderData();
+            InitializeDtrEntry();
 
             if (!FrameworkManager.Instance().Reg(OnUpdate))
             {
                 throw new InvalidOperationException("Background power saver update registration failed.");
             }
 
-            DalamudServices.PluginInterface.UiBuilder.Draw += DrawBlackScreenNotice;
+            DalamudServices.PluginInterface.UiBuilder.Draw += OnDraw;
             frameTimer.Restart();
             RefreshNvidiaPowerStatus();
         }
         catch
         {
+            DisposeDtrEntry();
             Release3DRenderSuppression();
             ReleaseSharedRenderData();
             frameWaitHandle?.Dispose();
@@ -122,6 +135,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         IsControllingBackgroundFPS = false;
         isLoadingPaused            = false;
 
+        DisposeDtrEntry();
         Release3DRenderSuppression();
         ReleaseSharedRenderData();
 
@@ -140,7 +154,152 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             Release3DRenderSuppression();
         }
 
+        SyncDtrEntry(force: true);
         return true;
+    }
+
+    private void OnDraw()
+    {
+        DrawBlackScreenNotice();
+        DrawDtrPopup();
+    }
+
+    private bool ApplyMode(PowerSaveMode mode)
+    {
+        if (config.Mode == mode)
+        {
+            return false;
+        }
+
+        config.Mode = mode;
+        if (mode != PowerSaveMode.Disable3DRender)
+        {
+            Release3DRenderSuppression();
+        }
+
+        SyncDtrTooltip();
+        return true;
+    }
+
+    private void ApplyTargetFPS(int targetFPS)
+    {
+        var clamped = ClampTargetFPS(targetFPS);
+        if (config.TargetFPS == clamped)
+        {
+            return;
+        }
+
+        config.TargetFPS = clamped;
+        SyncDtrTooltip();
+    }
+
+    private void ApplyForegroundTargetFPS
+    (
+        int sliderValue,
+        int maxRefreshHz
+    )
+    {
+        var normalized = NormalizeForegroundSetting(sliderValue, maxRefreshHz);
+        if (config.ForegroundTargetFPS == normalized)
+        {
+            return;
+        }
+
+        config.ForegroundTargetFPS = normalized;
+    }
+
+    private string FormatForegroundFPSSliderText
+    (
+        int sliderValue,
+        int maxRefreshHz
+    )
+    {
+        if (sliderValue <= 0)
+        {
+            return Text("ForegroundTargetFPS.UnlimitedLeft");
+        }
+
+        return sliderValue >= maxRefreshHz
+            ? Text("ForegroundTargetFPS.UnlimitedRight")
+            : "%d FPS";
+    }
+
+    private bool DrawForegroundTargetFPSSlider
+    (
+        string sliderID,
+        float  sliderWidth
+    )
+    {
+        var maxRefreshHz = GetMonitorRefreshHz();
+        var sliderValue = config.ResolveForegroundSliderValue(maxRefreshHz);
+        var format = FormatForegroundFPSSliderText(sliderValue, maxRefreshHz);
+        if (OmniControls.SliderInt(sliderID, ref sliderValue, 0, maxRefreshHz, format, sliderWidth))
+        {
+            ApplyForegroundTargetFPS(sliderValue, maxRefreshHz);
+        }
+
+        return ImGui.IsItemDeactivatedAfterEdit();
+    }
+
+    private int GetMonitorRefreshHz()
+    {
+        var now = Environment.TickCount64;
+        if (now < nextRefreshRateCheckTick)
+        {
+            return cachedMonitorRefreshHz;
+        }
+
+        nextRefreshRateCheckTick = now + REFRESH_RATE_POLL_INTERVAL_MS;
+        var framework = ClientFramework.Instance();
+        var hwnd = framework != null && framework->GameWindow != null
+            ? framework->GameWindow->WindowHandle
+            : nint.Zero;
+        if (hwnd == nint.Zero)
+        {
+            return cachedMonitorRefreshHz;
+        }
+
+        var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULT_TO_NEAREST);
+        if (monitor == nint.Zero)
+        {
+            return cachedMonitorRefreshHz;
+        }
+
+        var info = new MonitorInfoEx
+        {
+            Size = sizeof(MonitorInfoEx)
+        };
+        if (!GetMonitorInfoW(monitor, &info))
+        {
+            return cachedMonitorRefreshHz;
+        }
+
+        var devMode = stackalloc byte[220];
+        new Span<byte>(devMode, 220).Clear();
+        ((short*)devMode)[34] = 220;
+        if (!EnumDisplaySettingsW(info.DeviceName, ENUM_CURRENT_SETTINGS, devMode))
+        {
+            return cachedMonitorRefreshHz;
+        }
+
+        var rawHz = ((uint*)devMode)[46];
+        if (rawHz > 0U)
+        {
+            cachedMonitorRefreshHz = NormalizeMonitorRefreshHz(rawHz);
+        }
+
+        return cachedMonitorRefreshHz;
+    }
+
+    internal static int NormalizeMonitorRefreshHz(uint rawHz)
+    {
+        // Windows 整数刷新率常把 59.94/119.88/143.86/239.76 Hz 截断为小 1 的值，规整到标称整数档位。
+        var normalized = rawHz switch
+        {
+            59U or 119U or 143U or 239U => (int)(rawHz + 1U),
+            _                           => (int)rawHz
+        };
+        return ClampMonitorRefreshHz(normalized);
     }
 
     private void OnUpdate(IFramework _)
@@ -150,11 +309,32 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             return;
         }
 
+        SyncDtrEntry(force: false);
+
         if (!IsGameInBackground())
         {
             isLoadingPaused            = false;
             IsControllingBackgroundFPS = false;
             Release3DRenderSuppression();
+
+            var foregroundFPS = config.ResolveEffectiveForegroundFPS(GetMonitorRefreshHz());
+            if (foregroundFPS > 0)
+            {
+                var delayTicks = GetFrameDelayTicks(foregroundFPS, frameTimer.ElapsedTicks, Stopwatch.Frequency);
+                if (delayTicks > 0L)
+                {
+                    try
+                    {
+                        WaitForForegroundFrame(frameWaitHandle!, delayTicks);
+                    }
+                    catch (Win32Exception)
+                    {
+                        RequestEnabled(false);
+                        throw;
+                    }
+                }
+            }
+
             frameTimer.Restart();
             return;
         }
@@ -529,7 +709,43 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         }
     }
 
+    private static void WaitForForegroundFrame
+    (
+        SafeWaitHandle timer,
+        long           delayTicks
+    )
+    {
+        var targetQPC = Stopwatch.GetTimestamp() +
+                        (long)((double)delayTicks * Stopwatch.Frequency / TimeSpan.TicksPerSecond);
+        var marginTicks = TimeSpan.TicksPerMillisecond / 2L;
+        if (delayTicks > marginTicks)
+        {
+            WaitForFrame(timer, delayTicks - marginTicks);
+        }
+
+        while (Stopwatch.GetTimestamp() < targetQPC)
+        {
+            System.Threading.Thread.SpinWait(20);
+        }
+    }
+
     private string Text(string suffix) => OmniLoc.Get(this, $"Feature.BackgroundPowerSaver.{suffix}");
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MonitorInfoEx
+    {
+        public int        Size;
+        public int        MonitorLeft;
+        public int        MonitorTop;
+        public int        MonitorRight;
+        public int        MonitorBottom;
+        public int        WorkLeft;
+        public int        WorkTop;
+        public int        WorkRight;
+        public int        WorkBottom;
+        public uint       Flags;
+        public fixed char DeviceName[32];
+    }
 
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
     private static extern SafeWaitHandle CreateWaitableTimerExW
@@ -573,14 +789,41 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         out uint processID
     );
 
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern nint MonitorFromWindow
+    (
+        nint hwnd,
+        uint flags
+    );
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfoW
+    (
+        nint           monitor,
+        MonitorInfoEx* info
+    );
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumDisplaySettingsW
+    (
+        char* deviceName,
+        int   modeNum,
+        byte* devMode
+    );
+
     #region 常量
 
     private const uint CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002U;
     private const uint TIMER_MODIFY_STATE                    = 0x00000002U;
     private const uint SYNCHRONIZE                           = 0x00100000U;
+    private const uint MONITOR_DEFAULT_TO_NEAREST            = 2U;
+    private const int  ENUM_CURRENT_SETTINGS                 = -1;
 
     private const int    LOADING_FALLBACK_FPS                = 60;
     private const double NVIDIA_POWER_CHECK_INTERVAL_SECONDS = 10d;
+    private const long   REFRESH_RATE_POLL_INTERVAL_MS       = 1000L;
 
     private const string SHARED_RENDER_DISABLE_REQUESTS   = "ECommons.RenderDisableRequests";
     private const string SHARED_RENDER_DISABLE_FRAMECOUNT = "ECommons.RenderDisableProcessingFramecount";
