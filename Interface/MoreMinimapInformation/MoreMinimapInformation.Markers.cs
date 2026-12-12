@@ -30,6 +30,7 @@ public sealed partial class MoreMinimapInformation
     private long nextObjectScanTick;
     private uint lastObjectScanMapID;
     private bool lastObjectScanCanShow;
+    private bool lastAetherMarkersVisible;
 
     private unsafe void UpdateMarkers(IFramework framework)
     {
@@ -40,8 +41,13 @@ public sealed partial class MoreMinimapInformation
         var currentMapID = canShow && agentMap is not null ? agentMap->CurrentMapId : 0;
         var selectedMapID = canShow && agentMap is not null ? agentMap->SelectedMapId : 0;
         UpdateAetherCurrentMarkers(currentMapID, selectedMapID);
-        foreach (var marker in aetherCurrentMarkers)
-            marker.IsVisible = canShow && config.AetherCurrents;
+        var showAether = canShow && config.AetherCurrents;
+        if (showAether != lastAetherMarkersVisible)
+        {
+            lastAetherMarkersVisible = showAether;
+            foreach (var marker in aetherCurrentMarkers)
+                marker.IsVisible = showAether;
+        }
 
         var now = Environment.TickCount64;
         var stateChanged = canShow != lastObjectScanCanShow || currentMapID != lastObjectScanMapID;
@@ -278,8 +284,9 @@ public sealed partial class MoreMinimapInformation
             aetherCurrentMarkers.Add(marker);
             mapController.AddMarker(marker);
         }
-        aetherCurrentMapID = currentMapID;
-        aetherSelectedMapID = selectedMapID;
+        aetherCurrentMapID       = currentMapID;
+        aetherSelectedMapID      = selectedMapID;
+        lastAetherMarkersVisible = false;
     }
 
     private static IDalamudTextureWrap CreatePlayerMarkerTexture()

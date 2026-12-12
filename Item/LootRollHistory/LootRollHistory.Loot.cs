@@ -647,7 +647,8 @@ public sealed partial class LootRollHistory
         var nativeLoot = Loot.Instance();
         if (nativeLoot == null)
             return;
-        var local = DalamudServices.ObjectTable.LocalPlayer;
+        IPlayerCharacter? local = null;
+        var localResolved = false;
         foreach (ref readonly var slot in nativeLoot->Items)
         {
             if (slot.ChestObjectId is 0 or 0xE0000000 || slot.ChestItemIndex > byte.MaxValue ||
@@ -681,7 +682,14 @@ public sealed partial class LootRollHistory
                 if (!loot.Record.IsPersonal && (flags & LootRollObserver.PERSONAL_LOOT_ITEM_FLAG) != 0)
                     UpgradeRecordToPersonal(loot);
             }
-            if (local is null || loot.Record.Status != LootStatus.Pending)
+            if (loot.Record.Status != LootStatus.Pending)
+                continue;
+            if (!localResolved)
+            {
+                local         = DalamudServices.ObjectTable.LocalPlayer;
+                localResolved = true;
+            }
+            if (local is null)
                 continue;
             if (loot.Record.IsPersonal &&
                 (loot.Flags & LootRollObserver.PERSONAL_LOOT_ITEM_FLAG) != 0 &&

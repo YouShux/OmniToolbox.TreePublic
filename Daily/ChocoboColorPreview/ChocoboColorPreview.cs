@@ -1,3 +1,5 @@
+using Dalamud.Game.Addon.Lifecycle;
+using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
@@ -70,6 +72,7 @@ public sealed unsafe partial class ChocoboColorPreview
     private readonly List<ChocoboColor>                   colors                  = [];
     private readonly Dictionary<string, ChocoboFruitInfo> fruitInfo               = new(StringComparer.Ordinal);
     private ChocoboColorPreviewNativeUI?                  nativeUI;
+    private bool                                          buddyAddonOpen;
     private bool                                          colorsLoaded;
     private Demihuman*                                    appliedDrawObject;
     private byte                                          appliedStainID;
@@ -78,6 +81,17 @@ public sealed unsafe partial class ChocoboColorPreview
 
     protected override void OnStart(FeatureLifetime activation)
     {
+        buddyAddonOpen = AddonHelper.TryGetByName(BUDDY_ADDON_NAME, out var initialAddon) &&
+                         initialAddon != null &&
+                         initialAddon->IsVisible;
+
+        var addonEvents = new AddonEventRegistry(DalamudServices.AddonLifecycle);
+        activation.OnStopping(addonEvents.Dispose);
+        addonEvents.Register(AddonEvent.PostSetup, BUDDY_ADDON_NAME, OnBuddyAddonOpened);
+        addonEvents.Register(AddonEvent.PostShow, BUDDY_ADDON_NAME, OnBuddyAddonOpened);
+        addonEvents.Register(AddonEvent.PostHide, BUDDY_ADDON_NAME, OnBuddyAddonClosed);
+        addonEvents.Register(AddonEvent.PreFinalize, BUDDY_ADDON_NAME, OnBuddyAddonClosed);
+
         nativeUI = new(OnTargetColorSelected, PreviewTargetColor, ClearPreview);
         activation.Add(nativeUI);
         Activation.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= DrawOverlay);
@@ -86,14 +100,36 @@ public sealed unsafe partial class ChocoboColorPreview
 
     protected override void OnStop()
     {
+        buddyAddonOpen = false;
         nativeUI?.Close();
         nativeUI                = null;
         displayedCurrentStainID = byte.MaxValue;
         displayedTargetStainID  = byte.MaxValue;
     }
 
+    private void OnBuddyAddonOpened(AddonEvent type, AddonArgs args) => buddyAddonOpen = true;
+
+    private void OnBuddyAddonClosed(AddonEvent type, AddonArgs args)
+    {
+        buddyAddonOpen = false;
+        if (nativeUI is { IsOpen: true })
+        {
+            nativeUI.Close();
+        }
+    }
+
     private void DrawOverlay()
     {
+        if (!buddyAddonOpen)
+        {
+            if (nativeUI is { IsOpen: true })
+            {
+                nativeUI.Close();
+            }
+
+            return;
+        }
+
         AtkUnitBase* addon = null;
         if (!DalamudServices.ClientState.IsLoggedIn ||
             !AddonHelper.TryGetByName(BUDDY_ADDON_NAME, out addon) ||
@@ -101,7 +137,11 @@ public sealed unsafe partial class ChocoboColorPreview
             !addon->IsVisible ||
             nativeUI is null)
         {
-            nativeUI?.Close();
+            if (nativeUI is { IsOpen: true })
+            {
+                nativeUI.Close();
+            }
+
             return;
         }
 

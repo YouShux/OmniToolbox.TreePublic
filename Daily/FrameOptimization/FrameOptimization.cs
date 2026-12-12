@@ -1,4 +1,6 @@
+using System.Threading;
 using System.Threading.Tasks;
+using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using OmenTools;
 using OmniToolbox.Common.Module.Abstractions;
@@ -109,6 +111,7 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
     private DLSSController?           dlssController;
     private FramePacingController?    pacingController;
     private string?                   conflictingPlugin;
+    private int                       pluginConflictDirty;
     private DateTime                  nextFPSRolloverUTC;
     private int                       frameCounter;
     private int                       renderedFPS;
@@ -128,12 +131,16 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
     protected override void OnStart(FeatureLifetime activation)
     {
         EnsureHardwareDetection();
-        frameCounter       = 0;
-        renderedFPS        = 0;
-        nextFPSRolloverUTC = DateTime.UtcNow.AddSeconds(1d);
+        frameCounter        = 0;
+        renderedFPS         = 0;
+        pluginConflictDirty = 0;
+        nextFPSRolloverUTC  = DateTime.UtcNow.AddSeconds(1d);
 
         try
         {
+            activation.OnStopping(() => DalamudServices.PluginInterface.ActivePluginsChanged -= OnActivePluginsChanged);
+            DalamudServices.PluginInterface.ActivePluginsChanged += OnActivePluginsChanged;
+
             // 直接挂载 Dalamud IFramework.Update，避免经过 FrameworkManager 无序字典导致帧起点 Reflex Sleep 抖动。
             activation.OnStopping(() => DalamudServices.Framework.Update -= OnUpdate);
             DalamudServices.Framework.Update += OnUpdate;
@@ -160,9 +167,10 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
             gameSettings.RestoreAll();
         }
 
-        frameCounter      = 0;
-        renderedFPS       = 0;
-        conflictingPlugin = null;
+        frameCounter        = 0;
+        renderedFPS         = 0;
+        pluginConflictDirty = 0;
+        conflictingPlugin   = null;
     }
 
     public override bool HasSettings => true;
@@ -182,15 +190,8 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
         }
 
         CollectHardwareDetection();
-        var nowUTC = DateTime.UtcNow;
-
-        if (nowUTC >= nextFPSRolloverUTC)
+        if (Interlocked.Exchange(ref pluginConflictDirty, 0) != 0)
         {
-            nextFPSRolloverUTC = nowUTC.AddSeconds(1d);
-            renderedFPS        = frameCounter;
-            frameCounter       = 0;
-            pacingController?.RefreshPresentMetrics();
-
             var detectedConflict = FindConflictingPlugin();
             if (detectedConflict != conflictingPlugin)
             {
@@ -206,6 +207,16 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
                     InitializeControllers(Activation);
                 }
             }
+        }
+
+        var nowUTC = DateTime.UtcNow;
+
+        if (nowUTC >= nextFPSRolloverUTC)
+        {
+            nextFPSRolloverUTC = nowUTC.AddSeconds(1d);
+            renderedFPS        = frameCounter;
+            frameCounter       = 0;
+            pacingController?.RefreshPresentMetrics();
         }
 
         var pacing = pacingController;
@@ -272,6 +283,9 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
             ? completed.Result
             : new(string.Empty, false, string.Empty);
     }
+
+    private void OnActivePluginsChanged(IActivePluginsChangedEventArgs _) =>
+        Interlocked.Exchange(ref pluginConflictDirty, 1);
 
     private static string? FindConflictingPlugin()
     {

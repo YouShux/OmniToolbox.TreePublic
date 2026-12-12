@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Threading;
+using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
@@ -35,6 +37,7 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
     private ResolvedEngineLayout?   nativeLayout;
     private NativeEngineController? nativeController;
     private string?                 nativeConflictPlugin;
+    private int                     pluginConflictDirty;
     private long                    lastFrameTimestamp;
     private int                     frameSampleIndex;
     private int                     frameSampleCount;
@@ -70,6 +73,7 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
         frameTimeP50MS        = 0f;
         onePercentLowFPS      = 0f;
         mainThreadIDSynced    = false;
+        pluginConflictDirty   = 0;
         nextMetricRolloverUTC = DateTime.UtcNow.AddSeconds(1d);
 #if DEBUG
         nextDebugLogUTC       = DateTime.UtcNow.AddSeconds(10d);
@@ -85,6 +89,8 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
 
             LogStartupState();
 
+            activation.OnStopping(() => DalamudServices.PluginInterface.ActivePluginsChanged -= OnActivePluginsChanged);
+            DalamudServices.PluginInterface.ActivePluginsChanged += OnActivePluginsChanged;
             activation.OnStopping(() => DalamudServices.Framework.Update -= OnUpdate);
             DalamudServices.Framework.Update += OnUpdate;
         }
@@ -104,6 +110,7 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
         onePercentLowFPS     = 0f;
         frameSampleCount     = 0;
         mainThreadIDSynced   = false;
+        pluginConflictDirty  = 0;
         nativeConflictPlugin = null;
     }
 
@@ -147,14 +154,8 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
         lastFrameTimestamp = nowTicks;
         framesThisSecond++;
 
-        var nowUTC = DateTime.UtcNow;
-        if (nowUTC >= nextMetricRolloverUTC)
+        if (Interlocked.Exchange(ref pluginConflictDirty, 0) != 0)
         {
-            nextMetricRolloverUTC = nowUTC.AddSeconds(1d);
-            currentFPS            = framesThisSecond;
-            framesThisSecond      = 0;
-            RecomputeFrameMetrics();
-
             var detectedConflict = FindNativeConflictingPlugin();
             if (detectedConflict != nativeConflictPlugin)
             {
@@ -171,10 +172,21 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
                     LogStartupState();
                 }
             }
+        }
 
+        var nowUTC = DateTime.UtcNow;
+        if (nowUTC >= nextMetricRolloverUTC)
+        {
+            nextMetricRolloverUTC = nowUTC.AddSeconds(1d);
+            currentFPS            = framesThisSecond;
+            framesThisSecond      = 0;
+            RecomputeFrameMetrics();
             LogPeriodicTelemetry(nowUTC);
         }
     }
+
+    private void OnActivePluginsChanged(IActivePluginsChangedEventArgs _) =>
+        Interlocked.Exchange(ref pluginConflictDirty, 1);
 
     private void StartNativeController()
     {
@@ -238,7 +250,12 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
             $"Start: conflict={nativeConflictPlugin ?? "none"} wake={nativeStats.WakeActive}/{nativeStats.WakeAvailable} " +
             $"spin={nativeStats.SpinActive}/{nativeStats.SpinAvailable}(barrier={nativeStats.BarrierActive}) " +
             $"render={nativeStats.RenderActive}/{nativeStats.RenderAvailable} " +
-            $"font={nativeStats.FontActive}(mode={nativeStats.FontActiveMode},flat={nativeStats.FontFlatAvailable},direct={nativeStats.FontDirectAvailable})");
+            $"font={nativeStats.FontActive}(mode={nativeStats.FontActiveMode},flat={nativeStats.FontFlatAvailable},direct={nativeStats.FontDirectAvailable},glyph={nativeStats.FontGlyphDirectActive}) " +
+            $"kerning={nativeStats.KerningActive}/{nativeStats.KerningAvailable}(cache={nativeStats.KerningCacheActive}) " +
+            $"addonID={nativeStats.AddonByIDActive}/{nativeStats.AddonByIDAvailable} " +
+            $"addonName={nativeStats.AddonByNameActive}/{nativeStats.AddonByNameAvailable} " +
+            $"nodeID={nativeStats.NodeByIDActiveCount}/{nativeStats.NodeByIDAvailable} " +
+            $"textResize={nativeStats.TextResizeActive}/{nativeStats.TextResizeAvailable}");
 #endif
     }
 
@@ -251,17 +268,26 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
             return;
         }
 
-        nextDebugLogUTC = nowUTC.AddSeconds(10d);
-        var nativeStats = nativeController?.GetTelemetry() ?? default;
-        var avgWake     = nativeStats.WakeCalls > 0 ? (double)nativeStats.WakeSetEvents / nativeStats.WakeCalls : 0.0;
-        var spinRate    = nativeStats.SpinTotal > 0 ? 100.0 * nativeStats.SpinHits / nativeStats.SpinTotal : 0.0;
-        var fontRate    = nativeStats.FontTotal > 0 ? 100.0 * nativeStats.FontHits / nativeStats.FontTotal : 0.0;
+        nextDebugLogUTC    = nowUTC.AddSeconds(10d);
+        var nativeStats    = nativeController?.GetTelemetry() ?? default;
+        var avgWake        = nativeStats.WakeCalls > 0 ? (double)nativeStats.WakeSetEvents / nativeStats.WakeCalls : 0.0;
+        var spinRate       = nativeStats.SpinTotal > 0 ? 100.0 * nativeStats.SpinHits / nativeStats.SpinTotal : 0.0;
+        var fontRate       = nativeStats.FontTotal > 0 ? 100.0 * nativeStats.FontHits / nativeStats.FontTotal : 0.0;
+        var kerningRate    = nativeStats.KerningTotal > 0 ? 100.0 * nativeStats.KerningHits / nativeStats.KerningTotal : 0.0;
+        var addonIDRate    = nativeStats.AddonByIDTotal > 0 ? 100.0 * nativeStats.AddonByIDHits / nativeStats.AddonByIDTotal : 0.0;
+        var nodeIDRate     = nativeStats.NodeByIDTotal > 0 ? 100.0 * nativeStats.NodeByIDHits / nativeStats.NodeByIDTotal : 0.0;
+        var textResizeRate = nativeStats.TextResizeTotal > 0 ? 100.0 * nativeStats.TextResizeHits / nativeStats.TextResizeTotal : 0.0;
         LogDebug(
             $"Telemetry: fps={currentFPS} p50={frameTimeP50MS:0.0}ms low1%={onePercentLowFPS:0} " +
             $"wake={nativeStats.WakeCalls}({avgWake:0.00}/call) " +
             $"spin={nativeStats.SpinHits}/{nativeStats.SpinTotal}({spinRate:0.0}%,barrier={nativeStats.BarrierCalls}) " +
             $"render={nativeStats.RenderLoop1Active}/{nativeStats.RenderLoop2Active}/{nativeStats.RenderTotalNodes}(rebuilds={nativeStats.RenderRebuilds}) " +
-            $"font=mode{nativeStats.FontActiveMode} {nativeStats.FontHits}/{nativeStats.FontTotal}({fontRate:0.00}%,gen={nativeStats.FontGeneration})");
+            $"font=mode{nativeStats.FontActiveMode} {nativeStats.FontHits}/{nativeStats.FontTotal}({fontRate:0.00}%,glyph={nativeStats.FontGlyphDirectHits},gen={nativeStats.FontGeneration}) " +
+            $"kerning={nativeStats.KerningHits}/{nativeStats.KerningTotal}({kerningRate:0.00}%,range={nativeStats.KerningRangeSkips}) " +
+            $"addonID={nativeStats.AddonByIDHits}/{nativeStats.AddonByIDTotal}({addonIDRate:0.0}%) " +
+            $"addonName={nativeStats.AddonByNameHits}/{nativeStats.AddonByNameTotal} " +
+            $"nodeID={nativeStats.NodeByIDHits}/{nativeStats.NodeByIDTotal}({nodeIDRate:0.0}%) " +
+            $"textResize={nativeStats.TextResizeHits}/{nativeStats.TextResizeTotal}({textResizeRate:0.0}%)");
 #endif
     }
 

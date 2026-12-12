@@ -30,10 +30,43 @@ public sealed partial class PerformanceOptimization
         long FontTotal,
         long FontHits,
         long FontChainHits,
-        long FontGeneration
+        long FontGlyphDirectHits,
+        long FontGeneration,
+        bool FontGlyphDirectActive,
+        bool KerningAvailable,
+        bool KerningActive,
+        bool KerningCacheActive,
+        long KerningTotal,
+        long KerningHits,
+        long KerningRangeSkips,
+        bool AddonByIDAvailable,
+        bool AddonByIDActive,
+        long AddonByIDTotal,
+        long AddonByIDHits,
+        bool AddonByNameAvailable,
+        bool AddonByNameActive,
+        long AddonByNameTotal,
+        long AddonByNameHits,
+        bool NodeByIDAvailable,
+        int  NodeByIDActiveCount,
+        long NodeByIDTotal,
+        long NodeByIDHits,
+        bool TextResizeAvailable,
+        bool TextResizeActive,
+        long TextResizeTotal,
+        long TextResizeHits
     );
 
-    [StructLayout(LayoutKind.Explicit, Size = 0x240)]
+    internal enum NodeFilterKind : byte
+    {
+        Any                  = 0,
+        Text                 = 1,
+        Image                = 2,
+        ComponentObject      = 3,
+        InteractiveComponent = 4
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 0x380)]
     internal struct NativeEngineState
     {
         // Cache line 0 (0x000): Read-mostly runtime configuration.
@@ -45,6 +78,11 @@ public sealed partial class PerformanceOptimization
         [FieldOffset(0x014)] public int  RenderFilterFlags;
         [FieldOffset(0x018)] public int  FontMode;             // 0=Off, 1=DirectBucket, 2=FlatCache
         [FieldOffset(0x01C)] public uint MainThreadID;
+        [FieldOffset(0x020)] public int  KerningEnabled;
+        [FieldOffset(0x024)] public int  KerningCacheEnabled;
+        [FieldOffset(0x028)] public int  AddonEnabled;
+        [FieldOffset(0x02C)] public int  NodeByIDEnabled;
+        [FieldOffset(0x030)] public int  TextResizeEnabled;
 
         // Cache line 1 (0x040): 1A ThreadPool wake throttling.
         [FieldOffset(0x040)] public long WakeInFlight;
@@ -100,6 +138,45 @@ public sealed partial class PerformanceOptimization
         [FieldOffset(0x1B0)] public long FontDestroyInFlight;
         [FieldOffset(0x1B8)] public nint FontPrefixTablePtr;
         [FieldOffset(0x1C0)] public long FontChainHitCount;
+        [FieldOffset(0x1C8)] public nint FontGlyphTargetFn;
+        [FieldOffset(0x1D0)] public long FontGlyphHitCount;
+
+        // Cache line 8 (0x200): 4 Font kerning range-reject & flat cache.
+        [FieldOffset(0x200)] public long KerningInFlight;
+        [FieldOffset(0x208)] public long KerningTotalCount;
+        [FieldOffset(0x210)] public long KerningHitCount;
+        [FieldOffset(0x218)] public long KerningRangeSkipCount;
+        [FieldOffset(0x220)] public nint KerningTablePtr;
+        [FieldOffset(0x228)] public nint KerningOrigTrampoline;
+
+        // Cache line 9 (0x240): 5 UI addon lookup fast paths (GetAddonById & GetAddonByName).
+        [FieldOffset(0x240)] public long AddonByIDTotalCount;
+        [FieldOffset(0x248)] public long AddonByIDHitCount;
+        [FieldOffset(0x250)] public nint AddonIDHintPtr;
+        [FieldOffset(0x258)] public nint AddonByIDOrigTrampoline;
+        [FieldOffset(0x260)] public long AddonByNameInFlight;
+        [FieldOffset(0x268)] public long AddonByNameTotalCount;
+        [FieldOffset(0x270)] public long AddonByNameHitCount;
+        [FieldOffset(0x278)] public nint AddonByNameAOrigTrampoline;
+        [FieldOffset(0x280)] public nint AddonByNameBOrigTrampoline;
+
+        // Cache line 11 (0x2C0): 6 UI node lookup fast paths (Get*NodeById & GetComponent*ById).
+        [FieldOffset(0x2C0)] public long NodeByIDTotalCount;
+        [FieldOffset(0x2C8)] public long NodeByIDHitCount;
+        [FieldOffset(0x2D0)] public nint NodeHintTablePtr;
+        [FieldOffset(0x2D8)] public nint NodeByIDOrigTrampoline;
+        [FieldOffset(0x2E0)] public nint TextNodeByIDOrigTrampoline;
+        [FieldOffset(0x2E8)] public nint ImageNodeByIDOrigTrampoline;
+        [FieldOffset(0x2F0)] public nint CompObjByIDOrigTrampoline;
+        [FieldOffset(0x2F8)] public nint CompByNodeIDAOrigTrampoline;
+        [FieldOffset(0x300)] public nint CompByNodeIDBOrigTrampoline;
+
+        // Cache line 13 (0x340): 7 AtkTextNode::SetText redundant ResizeNodeToText skip.
+        [FieldOffset(0x340)] public long TextResizeTotalCount;
+        [FieldOffset(0x348)] public long TextResizeHitCount;
+        [FieldOffset(0x350)] public nint TextResizeTablePtr;
+        [FieldOffset(0x358)] public nint TextResizeTargetFn;
+        [FieldOffset(0x360)] public nint TextResizeGlobalScalePtr;
     }
 
     internal sealed unsafe class NativeEngineController : IDisposable
@@ -118,7 +195,15 @@ public sealed partial class PerformanceOptimization
         private const int   RENDER_ARRAY_CAPACITY = 65536;
         private const int   FONT_TABLE_SLOTS      = 65536;
         private const int   FONT_SLOT_SIZE        = 32;
-        private const nuint CODE_PAGE_SIZE        = 65536;
+        private const int   KERNING_TABLE_SLOTS    = 32768;
+        private const int   KERNING_SLOT_SIZE      = 32;
+        private const int   ADDON_ID_HINT_SLOTS    = 65536;
+        private const int   NODE_HINT_TABLE_SLOTS  = 32768;
+        private const int   NODE_HINT_SLOT_SIZE    = 16;
+        private const int   TEXT_RESIZE_SLOTS      = 16384;
+        private const int   TEXT_RESIZE_SLOT_SIZE  = 16;
+        private const int   TEXT_RESIZE_MAX_STRING = 256;
+        private const nuint CODE_PAGE_SIZE         = 65536;
         private const nuint STATE_PAGE_SIZE       = 4096;
         private const int   DRAIN_TIMEOUT_MS      = 500;
         private const int   GRACE_WAIT_MS         = 50;
@@ -131,6 +216,11 @@ public sealed partial class PerformanceOptimization
         private const int OFF_RENDER_FILTER_FLAGS   = 0x014;
         private const int OFF_FONT_MODE             = 0x018;
         private const int OFF_MAIN_THREAD_ID        = 0x01C;
+        private const int OFF_KERNING_ENABLED       = 0x020;
+        private const int OFF_KERNING_CACHE_ENABLED = 0x024;
+        private const int OFF_ADDON_ENABLED         = 0x028;
+        private const int OFF_NODE_BY_ID_ENABLED    = 0x02C;
+        private const int OFF_TEXT_RESIZE_ENABLED   = 0x030;
 
         private const int OFF_WAKE_IN_FLIGHT        = 0x040;
         private const int OFF_WAKE_CALL_COUNT       = 0x048;
@@ -181,6 +271,41 @@ public sealed partial class PerformanceOptimization
         private const int OFF_FONT_DESTROY_INFLIGHT = 0x1B0;
         private const int OFF_FONT_PREFIX_TABLE_PTR = 0x1B8;
         private const int OFF_FONT_CHAIN_HIT_COUNT  = 0x1C0;
+        private const int OFF_FONT_GLYPH_TARGET_FN  = 0x1C8;
+        private const int OFF_FONT_GLYPH_HIT_COUNT  = 0x1D0;
+
+        private const int OFF_KERNING_IN_FLIGHT         = 0x200;
+        private const int OFF_KERNING_TOTAL_COUNT       = 0x208;
+        private const int OFF_KERNING_HIT_COUNT         = 0x210;
+        private const int OFF_KERNING_RANGE_SKIP_COUNT  = 0x218;
+        private const int OFF_KERNING_TABLE_PTR         = 0x220;
+        private const int OFF_KERNING_ORIG_TRAMPOLINE   = 0x228;
+
+        private const int OFF_ADDON_BY_ID_TOTAL_COUNT      = 0x240;
+        private const int OFF_ADDON_BY_ID_HIT_COUNT        = 0x248;
+        private const int OFF_ADDON_ID_HINT_PTR            = 0x250;
+        private const int OFF_ADDON_BY_ID_ORIG_TRAMPOLINE  = 0x258;
+        private const int OFF_ADDON_BY_NAME_IN_FLIGHT      = 0x260;
+        private const int OFF_ADDON_BY_NAME_TOTAL_COUNT    = 0x268;
+        private const int OFF_ADDON_BY_NAME_HIT_COUNT      = 0x270;
+        private const int OFF_ADDON_BY_NAME_A_TRAMPOLINE   = 0x278;
+        private const int OFF_ADDON_BY_NAME_B_TRAMPOLINE   = 0x280;
+
+        private const int OFF_NODE_BY_ID_TOTAL_COUNT          = 0x2C0;
+        private const int OFF_NODE_BY_ID_HIT_COUNT            = 0x2C8;
+        private const int OFF_NODE_HINT_TABLE_PTR             = 0x2D0;
+        private const int OFF_NODE_BY_ID_ORIG_TRAMPOLINE      = 0x2D8;
+        private const int OFF_TEXT_NODE_BY_ID_ORIG_TRAMPOLINE = 0x2E0;
+        private const int OFF_IMAGE_NODE_BY_ID_TRAMPOLINE     = 0x2E8;
+        private const int OFF_COMP_OBJ_BY_ID_ORIG_TRAMPOLINE  = 0x2F0;
+        private const int OFF_COMP_BY_NODE_ID_A_TRAMPOLINE    = 0x2F8;
+        private const int OFF_COMP_BY_NODE_ID_B_TRAMPOLINE    = 0x300;
+
+        private const int OFF_TEXT_RESIZE_TOTAL_COUNT      = 0x340;
+        private const int OFF_TEXT_RESIZE_HIT_COUNT        = 0x348;
+        private const int OFF_TEXT_RESIZE_TABLE_PTR        = 0x350;
+        private const int OFF_TEXT_RESIZE_TARGET_FN        = 0x358;
+        private const int OFF_TEXT_RESIZE_GLOBAL_SCALE_PTR = 0x360;
 
         private readonly ResolvedEngineLayout layout;
         private nint                          stateMem;
@@ -188,15 +313,27 @@ public sealed partial class PerformanceOptimization
         private nint                          codeMem;
         private NativeEngineState*            state;
 
-        private AtomicCodePatch? wakePatch;
-        private AtomicCodePatch? spinPatch;
-        private AtomicCodePatch? barrierPatch;
-        private AtomicCodePatch? renderLoop1APatch;
-        private AtomicCodePatch? renderLoop1BPatch;
-        private AtomicCodePatch? renderLoop2Patch;
-        private AtomicCodePatch? renderUnregPatch;
-        private AtomicCodePatch? fontEmplacePatch;
-        private AtomicCodePatch? fontDestroyPatch;
+        private AtomicCodePatch?   wakePatch;
+        private AtomicCodePatch?   spinPatch;
+        private AtomicCodePatch?   barrierPatch;
+        private AtomicCodePatch?   renderLoop1APatch;
+        private AtomicCodePatch?   renderLoop1BPatch;
+        private AtomicCodePatch?   renderLoop2Patch;
+        private AtomicCodePatch?   renderUnregPatch;
+        private AtomicCodePatch?   fontEmplacePatch;
+        private AtomicCodePatch?   fontDestroyPatch;
+        private AtomicCodePatch?   fontGlyphPatch;
+        private AtomicCodePatch?   kerningPatch;
+        private HotpatchJumpPatch? addonByIDPatch;
+        private AtomicCodePatch?   addonByNameAPatch;
+        private AtomicCodePatch?   addonByNameBPatch;
+        private AtomicCodePatch?   nodeByIDPatch;
+        private AtomicCodePatch?   textNodeByIDPatch;
+        private AtomicCodePatch?   imageNodeByIDPatch;
+        private HotpatchJumpPatch? compObjByIDPatch;
+        private AtomicCodePatch?   compByNodeIDAPatch;
+        private AtomicCodePatch?   compByNodeIDBPatch;
+        private AtomicCodePatch?   textResizePatch;
 
         private bool wakeReady;
         private bool spinReady;
@@ -204,6 +341,12 @@ public sealed partial class PerformanceOptimization
         private bool renderReady;
         private bool fontDirectReady;
         private bool fontFlatReady;
+        private bool fontGlyphReady;
+        private bool kerningReady;
+        private bool addonByIDReady;
+        private bool addonByNameReady;
+        private bool nodeByIDReady;
+        private bool textResizeReady;
         private bool disposed;
 
         public NativeEngineController
@@ -249,6 +392,10 @@ public sealed partial class PerformanceOptimization
             EnableSpinAndBarrier();
             EnableRenderPatches();
             EnableFontPatches();
+            EnableKerningPatches();
+            EnableAddonPatches();
+            EnableNodeByIDPatches();
+            EnableAtomicPatch(ref state->TextResizeEnabled, textResizeReady, textResizePatch);
         }
 
         public NativeTelemetrySnapshot GetTelemetry()
@@ -256,6 +403,16 @@ public sealed partial class PerformanceOptimization
             if (disposed || state == null)
             {
                 return default;
+            }
+
+            var nodeActiveCount = 0;
+            if (Volatile.Read(ref state->NodeByIDEnabled) != 0)
+            {
+                if (nodeByIDPatch is { IsEnabled: true })      nodeActiveCount++;
+                if (textNodeByIDPatch is { IsEnabled: true })  nodeActiveCount++;
+                if (imageNodeByIDPatch is { IsEnabled: true }) nodeActiveCount++;
+                if (compObjByIDPatch is { IsEnabled: true })   nodeActiveCount++;
+                if (compByNodeIDAPatch is { IsEnabled: true }) nodeActiveCount++;
             }
 
             return new(
@@ -282,7 +439,31 @@ public sealed partial class PerformanceOptimization
                 FontTotal: Volatile.Read(ref state->FontTotalCount),
                 FontHits: Volatile.Read(ref state->FontHitCount),
                 FontChainHits: Volatile.Read(ref state->FontChainHitCount),
-                FontGeneration: Volatile.Read(ref state->FontGeneration));
+                FontGlyphDirectHits: Volatile.Read(ref state->FontGlyphHitCount),
+                FontGeneration: Volatile.Read(ref state->FontGeneration),
+                FontGlyphDirectActive: fontGlyphPatch is { IsEnabled: true } && Volatile.Read(ref state->FontMode) == FONT_MODE_FLAT_CACHE,
+                KerningAvailable: kerningReady,
+                KerningActive: kerningPatch is { IsEnabled: true } && Volatile.Read(ref state->KerningEnabled) != 0,
+                KerningCacheActive: kerningPatch is { IsEnabled: true } && Volatile.Read(ref state->KerningCacheEnabled) != 0,
+                KerningTotal: Volatile.Read(ref state->KerningTotalCount),
+                KerningHits: Volatile.Read(ref state->KerningHitCount),
+                KerningRangeSkips: Volatile.Read(ref state->KerningRangeSkipCount),
+                AddonByIDAvailable: addonByIDReady,
+                AddonByIDActive: addonByIDPatch is { IsEnabled: true } && Volatile.Read(ref state->AddonEnabled) != 0,
+                AddonByIDTotal: Volatile.Read(ref state->AddonByIDTotalCount),
+                AddonByIDHits: Volatile.Read(ref state->AddonByIDHitCount),
+                AddonByNameAvailable: addonByNameReady,
+                AddonByNameActive: addonByNameAPatch is { IsEnabled: true } && Volatile.Read(ref state->AddonEnabled) != 0,
+                AddonByNameTotal: Volatile.Read(ref state->AddonByNameTotalCount),
+                AddonByNameHits: Volatile.Read(ref state->AddonByNameHitCount),
+                NodeByIDAvailable: nodeByIDReady,
+                NodeByIDActiveCount: nodeActiveCount,
+                NodeByIDTotal: Volatile.Read(ref state->NodeByIDTotalCount),
+                NodeByIDHits: Volatile.Read(ref state->NodeByIDHitCount),
+                TextResizeAvailable: textResizeReady,
+                TextResizeActive: textResizePatch is { IsEnabled: true } && Volatile.Read(ref state->TextResizeEnabled) != 0,
+                TextResizeTotal: Volatile.Read(ref state->TextResizeTotalCount),
+                TextResizeHits: Volatile.Read(ref state->TextResizeHitCount));
         }
 
         public void Dispose()
@@ -301,6 +482,11 @@ public sealed partial class PerformanceOptimization
                 Volatile.Write(ref state->ForceExitSpin, 1);
                 Volatile.Write(ref state->RenderEnabled, 0);
                 Volatile.Write(ref state->FontMode, FONT_MODE_OFF);
+                Volatile.Write(ref state->KerningCacheEnabled, 0);
+                Volatile.Write(ref state->KerningEnabled, 0);
+                Volatile.Write(ref state->AddonEnabled, 0);
+                Volatile.Write(ref state->NodeByIDEnabled, 0);
+                Volatile.Write(ref state->TextResizeEnabled, 0);
             }
 
             var allRestored = true;
@@ -326,11 +512,43 @@ public sealed partial class PerformanceOptimization
                 }
             }
 
+            allRestored &= DisableAndDisposePatch(ref fontGlyphPatch);
             allRestored &= DisableAndDisposePatch(ref fontEmplacePatch);
             allRestored &= DisableAndDisposePatch(ref fontDestroyPatch);
+            allRestored &= DisableAndDisposePatch(ref kerningPatch);
+            if (addonByIDPatch is not null)
+            {
+                allRestored &= addonByIDPatch.DisableEntry();
+            }
+
+            allRestored &= DisableAndDisposePatch(ref addonByNameAPatch);
+            allRestored &= DisableAndDisposePatch(ref addonByNameBPatch);
+            allRestored &= DisableAndDisposePatch(ref nodeByIDPatch);
+            allRestored &= DisableAndDisposePatch(ref textNodeByIDPatch);
+            allRestored &= DisableAndDisposePatch(ref imageNodeByIDPatch);
+            if (compObjByIDPatch is not null)
+            {
+                allRestored &= compObjByIDPatch.DisableEntry();
+            }
+
+            allRestored &= DisableAndDisposePatch(ref compByNodeIDAPatch);
+            allRestored &= DisableAndDisposePatch(ref compByNodeIDBPatch);
+            allRestored &= DisableAndDisposePatch(ref textResizePatch);
 
             var drained = allRestored && WaitForInFlightDrain();
             Thread.Sleep(GRACE_WAIT_MS);
+
+            if (addonByIDPatch is not null)
+            {
+                drained &= addonByIDPatch.RestorePadding();
+                addonByIDPatch = null;
+            }
+
+            if (compObjByIDPatch is not null)
+            {
+                drained &= compObjByIDPatch.RestorePadding();
+                compObjByIDPatch = null;
+            }
 
             if (drained)
             {
@@ -354,15 +572,21 @@ public sealed partial class PerformanceOptimization
         private void Initialize(uint mainThreadID)
         {
             if (!layout.IsWakeReady && !layout.IsSpinReady && !layout.IsRenderReady &&
-                !layout.IsFontDirectReady && !layout.IsFontFlatCacheReady)
+                !layout.IsFontDirectReady && !layout.IsFontFlatCacheReady &&
+                !layout.IsFontKerningReady && !layout.IsAddonByIDReady && !layout.IsAddonByNameReady &&
+                !layout.IsNodeByIDReady && !layout.IsSetTextResizeReady)
             {
                 return;
             }
 
             stateMem = NativeMemoryHelper.AllocateReadWrite(STATE_PAGE_SIZE);
-            var loopArrayBytes = (nuint)(RENDER_ARRAY_CAPACITY * sizeof(nint));
-            var fontTableBytes = (nuint)((FONT_TABLE_SLOTS + 1) * FONT_SLOT_SIZE);
-            var totalDataBytes = loopArrayBytes * 2 + fontTableBytes + FNV_PREFIX_BYTES;
+            var loopArrayBytes    = (nuint)(RENDER_ARRAY_CAPACITY * sizeof(nint));
+            var fontTableBytes    = (nuint)((FONT_TABLE_SLOTS + 2) * FONT_SLOT_SIZE);
+            var kerningTableBytes = (nuint)((KERNING_TABLE_SLOTS + 2) * KERNING_SLOT_SIZE);
+            var addonIDHintBytes  = (nuint)(ADDON_ID_HINT_SLOTS * sizeof(ushort));
+            var nodeHintBytes     = (nuint)(NODE_HINT_TABLE_SLOTS * NODE_HINT_SLOT_SIZE);
+            var textResizeBytes   = (nuint)(TEXT_RESIZE_SLOTS * TEXT_RESIZE_SLOT_SIZE);
+            var totalDataBytes    = loopArrayBytes * 2 + fontTableBytes + FNV_PREFIX_BYTES + kerningTableBytes + addonIDHintBytes + nodeHintBytes + textResizeBytes;
             dataMem = NativeMemoryHelper.AllocateReadWrite(totalDataBytes);
             codeMem = NativeMemoryHelper.AllocateNearReadWrite(
                 layout.ModuleBase,
@@ -385,8 +609,12 @@ public sealed partial class PerformanceOptimization
                 return;
             }
 
-            var fontTablePtr  = dataMem + (nint)(loopArrayBytes * 2);
-            var fontPrefixPtr = fontTablePtr + (nint)fontTableBytes;
+            var fontTablePtr    = dataMem + (nint)(loopArrayBytes * 2);
+            var fontPrefixPtr   = fontTablePtr + (nint)fontTableBytes;
+            var kerningTablePtr = fontPrefixPtr + FNV_PREFIX_BYTES;
+            var addonIDHintPtr  = kerningTablePtr + (nint)kerningTableBytes;
+            var nodeHintPtr     = addonIDHintPtr + (nint)addonIDHintBytes;
+            var textResizePtr   = nodeHintPtr + (nint)nodeHintBytes;
             FillFontHashPrefixTable(fontPrefixPtr);
 
             state = (NativeEngineState*)stateMem;
@@ -419,19 +647,38 @@ public sealed partial class PerformanceOptimization
             state->FontGeneration     = 1;
             state->FontTablePtr       = fontTablePtr;
             state->FontPrefixTablePtr = layout.IsFontDirectReady ? fontPrefixPtr : nint.Zero;
+            state->FontGlyphTargetFn  = layout.FontGlyphTargetAddress;
+            state->KerningTablePtr          = kerningTablePtr;
+            state->AddonIDHintPtr           = addonIDHintPtr;
+            state->NodeHintTablePtr         = nodeHintPtr;
+            state->TextResizeTablePtr       = textResizePtr;
+            state->TextResizeTargetFn       = layout.SetTextResizeTargetAddress;
+            state->TextResizeGlobalScalePtr = layout.SetTextGlobalScaleAddress;
 
             var emitter = new X64Emitter();
 
-            var wakeStubOff      = -1;
-            var spinStubOff      = -1;
-            var barrierStubOff   = -1;
-            var renderRebuildOff = -1;
-            var renderLoop1AOff  = -1;
-            var renderLoop1BOff  = -1;
-            var renderLoop2Off   = -1;
-            var renderUnregOff   = -1;
-            var fontEmplaceOff   = -1;
-            var fontDestroyOff   = -1;
+            var wakeStubOff        = -1;
+            var spinStubOff        = -1;
+            var barrierStubOff     = -1;
+            var renderRebuildOff   = -1;
+            var renderLoop1AOff    = -1;
+            var renderLoop1BOff    = -1;
+            var renderLoop2Off     = -1;
+            var renderUnregOff     = -1;
+            var fontEmplaceOff     = -1;
+            var fontDestroyOff     = -1;
+            var fontGlyphOff       = -1;
+            var kerningStubOff     = -1;
+            var addonByIDStubOff   = -1;
+            var addonByNameAOff    = -1;
+            var addonByNameBOff    = -1;
+            var nodeByIDOff        = -1;
+            var textNodeByIDOff    = -1;
+            var imageNodeByIDOff   = -1;
+            var compObjByIDOff     = -1;
+            var compByNodeIDAOff   = -1;
+            var compByNodeIDBOff   = -1;
+            var textResizeStubOff  = -1;
 
             if (layout.IsWakeReady)
             {
@@ -509,6 +756,155 @@ public sealed partial class PerformanceOptimization
                     fontDestroyOff = emitter.Position;
                     EmitFontDestroyStub(emitter, stateMem, layout.FontMapDestroyAddress);
                 }
+
+                if (layout.IsFontGlyphDirectReady)
+                {
+                    emitter.Align16();
+                    fontGlyphOff = emitter.Position;
+                    EmitFontGlyphLookupStub(emitter, stateMem);
+                }
+            }
+
+            if (layout.IsFontKerningReady)
+            {
+                emitter.Align16();
+                var kerningOrigOff = emitter.Position;
+                // First instruction at 0x64F150 is 5 bytes (mov [rsp+8], rbx), position-independent.
+                emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.FontKerningAddress, 5));
+                emitter.JmpAbs(layout.FontKerningAddress + 5);
+                state->KerningOrigTrampoline = codeMem + kerningOrigOff;
+
+                emitter.Align16();
+                kerningStubOff = emitter.Position;
+                EmitFontKerningStub(emitter, stateMem);
+            }
+
+            if (layout.IsAddonByIDReady)
+            {
+                emitter.Align16();
+                var addonByIDOrigOff = emitter.Position;
+                // First instruction at 0x67D860 is 4 bytes (movzx r9d, dx), position-independent; hotpatched via EB F9 -> [entry - 5].
+                emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.AddonByIDAddress, 4));
+                emitter.JmpAbs(layout.AddonByIDAddress + 4);
+                state->AddonByIDOrigTrampoline = codeMem + addonByIDOrigOff;
+
+                emitter.Align16();
+                addonByIDStubOff = emitter.Position;
+                EmitAddonByIDStub(emitter, stateMem);
+            }
+
+            if (layout.IsAddonByNameReady)
+            {
+                emitter.Align16();
+                var addonByNameAOrigOff = emitter.Position;
+                // First instruction at 0x67D8C0 is 5 bytes (mov [rsp+8], rbx), position-independent.
+                emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.AddonByNameAAddress, 5));
+                emitter.JmpAbs(layout.AddonByNameAAddress + 5);
+                state->AddonByNameAOrigTrampoline = codeMem + addonByNameAOrigOff;
+
+                emitter.Align16();
+                addonByNameAOff = emitter.Position;
+                EmitAddonByNameStub(emitter, stateMem, OFF_ADDON_BY_NAME_A_TRAMPOLINE);
+
+                if (layout.AddonByNameBAddress != nint.Zero)
+                {
+                    emitter.Align16();
+                    var addonByNameBOrigOff = emitter.Position;
+                    emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.AddonByNameBAddress, 5));
+                    emitter.JmpAbs(layout.AddonByNameBAddress + 5);
+                    state->AddonByNameBOrigTrampoline = codeMem + addonByNameBOrigOff;
+
+                    emitter.Align16();
+                    addonByNameBOff = emitter.Position;
+                    EmitAddonByNameStub(emitter, stateMem, OFF_ADDON_BY_NAME_B_TRAMPOLINE);
+                }
+            }
+
+            if (layout.NodeByIDAddress != nint.Zero)
+            {
+                emitter.Align16();
+                var origOff = emitter.Position;
+                // First instruction at 0x673940 is 7 bytes (test byte ptr [rcx+0AEh], 1) at qword offset 0.
+                emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.NodeByIDAddress, 7));
+                emitter.JmpAbs(layout.NodeByIDAddress + 7);
+                state->NodeByIDOrigTrampoline = codeMem + origOff;
+
+                emitter.Align16();
+                nodeByIDOff = emitter.Position;
+                EmitNodeByIDStub(emitter, stateMem, NodeFilterKind.Any, OFF_NODE_BY_ID_ORIG_TRAMPOLINE);
+            }
+
+            if (layout.TextNodeByIDAddress != nint.Zero)
+            {
+                emitter.Align16();
+                var origOff = emitter.Position;
+                emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.TextNodeByIDAddress, 7));
+                emitter.JmpAbs(layout.TextNodeByIDAddress + 7);
+                state->TextNodeByIDOrigTrampoline = codeMem + origOff;
+
+                emitter.Align16();
+                textNodeByIDOff = emitter.Position;
+                EmitNodeByIDStub(emitter, stateMem, NodeFilterKind.Text, OFF_TEXT_NODE_BY_ID_ORIG_TRAMPOLINE);
+            }
+
+            if (layout.ImageNodeByIDAddress != nint.Zero)
+            {
+                emitter.Align16();
+                var origOff = emitter.Position;
+                emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.ImageNodeByIDAddress, 7));
+                emitter.JmpAbs(layout.ImageNodeByIDAddress + 7);
+                state->ImageNodeByIDOrigTrampoline = codeMem + origOff;
+
+                emitter.Align16();
+                imageNodeByIDOff = emitter.Position;
+                EmitNodeByIDStub(emitter, stateMem, NodeFilterKind.Image, OFF_IMAGE_NODE_BY_ID_TRAMPOLINE);
+            }
+
+            if (layout.CompObjByIDAddress != nint.Zero)
+            {
+                emitter.Align16();
+                var origOff = emitter.Position;
+                // First instruction at 0x673A60 is 4 bytes (sub rsp, 8), hotpatched via EB F9 -> [entry - 5].
+                emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.CompObjByIDAddress, 4));
+                emitter.JmpAbs(layout.CompObjByIDAddress + 4);
+                state->CompObjByIDOrigTrampoline = codeMem + origOff;
+
+                emitter.Align16();
+                compObjByIDOff = emitter.Position;
+                EmitNodeByIDStub(emitter, stateMem, NodeFilterKind.ComponentObject, OFF_COMP_OBJ_BY_ID_ORIG_TRAMPOLINE);
+            }
+
+            if (layout.CompByNodeIDAAddress != nint.Zero)
+            {
+                emitter.Align16();
+                var origOff = emitter.Position;
+                emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.CompByNodeIDAAddress, 7));
+                emitter.JmpAbs(layout.CompByNodeIDAAddress + 7);
+                state->CompByNodeIDAOrigTrampoline = codeMem + origOff;
+
+                emitter.Align16();
+                compByNodeIDAOff = emitter.Position;
+                EmitNodeByIDStub(emitter, stateMem, NodeFilterKind.InteractiveComponent, OFF_COMP_BY_NODE_ID_A_TRAMPOLINE);
+
+                if (layout.CompByNodeIDBAddress != nint.Zero)
+                {
+                    emitter.Align16();
+                    var origBOff = emitter.Position;
+                    emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.CompByNodeIDBAddress, 7));
+                    emitter.JmpAbs(layout.CompByNodeIDBAddress + 7);
+                    state->CompByNodeIDBOrigTrampoline = codeMem + origBOff;
+
+                    emitter.Align16();
+                    compByNodeIDBOff = emitter.Position;
+                    EmitNodeByIDStub(emitter, stateMem, NodeFilterKind.InteractiveComponent, OFF_COMP_BY_NODE_ID_B_TRAMPOLINE);
+                }
+            }
+
+            if (layout.IsSetTextResizeReady)
+            {
+                emitter.Align16();
+                textResizeStubOff = emitter.Position;
+                EmitSetTextResizeStub(emitter, stateMem);
             }
 
             var codeBytes = emitter.Build();
@@ -576,9 +972,102 @@ public sealed partial class PerformanceOptimization
 
                 fontDirectReady = layout.IsFontDirectReady && fontEmplacePatch is { IsValid: true };
                 fontFlatReady   = layout.IsFontFlatCacheReady && fontEmplacePatch is { IsValid: true } && fontDestroyPatch is { IsValid: true };
+
+                if (fontFlatReady && fontGlyphOff >= 0 &&
+                    NativeMemoryHelper.TryBuildRel32Disp(layout.FontGlyphCallAddress, codeMem + fontGlyphOff, out var glyphDispBytes))
+                {
+                    var origGlyphDisp = new ReadOnlySpan<byte>((void*)(layout.FontGlyphCallAddress + 1), 4).ToArray();
+                    fontGlyphPatch = new AtomicCodePatch(layout.FontGlyphCallAddress + 1, origGlyphDisp, glyphDispBytes, requireAtomicQword: true);
+                    fontGlyphReady = fontGlyphPatch.IsValid;
+                }
+            }
+
+            if (kerningStubOff >= 0)
+            {
+                kerningPatch = CreateRel32JumpPatch(layout.FontKerningAddress, codeMem + kerningStubOff, requireAtomicQword: true);
+                kerningReady = kerningPatch is { IsValid: true };
+            }
+
+            if (addonByIDStubOff >= 0)
+            {
+                addonByIDPatch = new HotpatchJumpPatch(layout.AddonByIDAddress, codeMem + addonByIDStubOff);
+                addonByIDReady = addonByIDPatch.IsValid;
+            }
+
+            if (addonByNameAOff >= 0)
+            {
+                addonByNameAPatch = CreateRel32JumpPatch(layout.AddonByNameAAddress, codeMem + addonByNameAOff, requireAtomicQword: true);
+                if (addonByNameBOff >= 0 && layout.AddonByNameBAddress != nint.Zero)
+                {
+                    addonByNameBPatch = CreateRel32JumpPatch(layout.AddonByNameBAddress, codeMem + addonByNameBOff, requireAtomicQword: true);
+                }
+
+                addonByNameReady =
+                    addonByNameAPatch is { IsValid: true } &&
+                    (layout.AddonByNameBAddress == nint.Zero || addonByNameBPatch is { IsValid: true });
+            }
+
+            if (nodeByIDOff >= 0)
+            {
+                nodeByIDPatch = CreateRel32Jump7Patch(layout.NodeByIDAddress, codeMem + nodeByIDOff);
+            }
+
+            if (textNodeByIDOff >= 0)
+            {
+                textNodeByIDPatch = CreateRel32Jump7Patch(layout.TextNodeByIDAddress, codeMem + textNodeByIDOff);
+            }
+
+            if (imageNodeByIDOff >= 0)
+            {
+                imageNodeByIDPatch = CreateRel32Jump7Patch(layout.ImageNodeByIDAddress, codeMem + imageNodeByIDOff);
+            }
+
+            if (compObjByIDOff >= 0)
+            {
+                compObjByIDPatch = new HotpatchJumpPatch(layout.CompObjByIDAddress, codeMem + compObjByIDOff);
+            }
+
+            if (compByNodeIDAOff >= 0)
+            {
+                compByNodeIDAPatch = CreateRel32Jump7Patch(layout.CompByNodeIDAAddress, codeMem + compByNodeIDAOff);
+                if (compByNodeIDBOff >= 0 && layout.CompByNodeIDBAddress != nint.Zero)
+                {
+                    compByNodeIDBPatch = CreateRel32Jump7Patch(layout.CompByNodeIDBAddress, codeMem + compByNodeIDBOff);
+                }
+            }
+
+            nodeByIDReady =
+                nodeByIDPatch is { IsValid: true } ||
+                textNodeByIDPatch is { IsValid: true } ||
+                imageNodeByIDPatch is { IsValid: true } ||
+                compObjByIDPatch is { IsValid: true } ||
+                compByNodeIDAPatch is { IsValid: true };
+
+            if (textResizeStubOff >= 0 &&
+                NativeMemoryHelper.TryBuildRel32Disp(layout.SetTextResizeCallAddress, codeMem + textResizeStubOff, out var resizeDispBytes))
+            {
+                // 0x6610B2 is E8 rel32 (qword offset 2); its 4-byte disp32 at +1 sits at qword offset 3..6 -> single-qword atomic CAS.
+                var origResizeDisp = new ReadOnlySpan<byte>((void*)(layout.SetTextResizeCallAddress + 1), 4).ToArray();
+                textResizePatch = new AtomicCodePatch(layout.SetTextResizeCallAddress + 1, origResizeDisp, resizeDispBytes, requireAtomicQword: true);
+                textResizeReady = textResizePatch.IsValid;
             }
 
             EnableAll();
+        }
+
+        private static AtomicCodePatch? CreateRel32Jump7Patch(nint site, nint stub)
+        {
+            if (((long)site & 7L) != 0L || !NativeMemoryHelper.TryBuildRel32Jump(site, stub, out var jmp5))
+            {
+                return null;
+            }
+
+            var patched7 = new byte[7];
+            jmp5.CopyTo(patched7, 0);
+            patched7[5] = 0x90;
+            patched7[6] = 0x90;
+            var orig7 = new ReadOnlySpan<byte>((void*)site, 7).ToArray();
+            return new AtomicCodePatch(site, orig7, patched7, requireAtomicQword: true);
         }
 
         private static AtomicCodePatch? CreateRel32JumpPatch(nint site, nint stub, bool requireAtomicQword)
@@ -710,6 +1199,130 @@ public sealed partial class PerformanceOptimization
             {
                 Volatile.Write(ref state->FontMode, FONT_MODE_OFF);
                 fontDestroyPatch?.Disable();
+                fontGlyphPatch?.Disable();
+                return;
+            }
+
+            if (targetMode == FONT_MODE_FLAT_CACHE && fontGlyphReady && fontGlyphPatch is not null)
+            {
+                fontGlyphPatch.Enable();
+            }
+            else
+            {
+                fontGlyphPatch?.Disable();
+            }
+        }
+
+        private void EnableKerningPatches()
+        {
+            if (state == null || !kerningReady || kerningPatch is null)
+            {
+                if (state != null)
+                {
+                    Volatile.Write(ref state->KerningCacheEnabled, 0);
+                    Volatile.Write(ref state->KerningEnabled, 0);
+                }
+
+                return;
+            }
+
+            // Tier-2 flat cache shares FontGeneration invalidation from fontDestroyPatch; Tier-1 sorted bounds check needs no invalidation.
+            var cacheOk = fontDestroyPatch is { IsEnabled: true } ? 1 : 0;
+            Volatile.Write(ref state->KerningCacheEnabled, cacheOk);
+            Volatile.Write(ref state->KerningEnabled, 1);
+            if (!kerningPatch.Enable())
+            {
+                Volatile.Write(ref state->KerningCacheEnabled, 0);
+                Volatile.Write(ref state->KerningEnabled, 0);
+            }
+        }
+
+        private void EnableAddonPatches()
+        {
+            if (state == null || (!addonByIDReady && !addonByNameReady))
+            {
+                if (state != null)
+                {
+                    Volatile.Write(ref state->AddonEnabled, 0);
+                }
+
+                return;
+            }
+
+            Volatile.Write(ref state->AddonEnabled, 1);
+            var anyActive = false;
+
+            if (addonByIDReady && addonByIDPatch is not null)
+            {
+                anyActive |= addonByIDPatch.Enable();
+            }
+
+            if (addonByNameReady && addonByNameAPatch is not null && addonByNameAPatch.Enable())
+            {
+                anyActive = true;
+                if (addonByNameBPatch is not null && !addonByNameBPatch.Enable())
+                {
+                    addonByNameAPatch.Disable();
+                    anyActive = addonByIDPatch is { IsEnabled: true };
+                }
+            }
+
+            if (!anyActive)
+            {
+                Volatile.Write(ref state->AddonEnabled, 0);
+            }
+        }
+
+        private void EnableNodeByIDPatches()
+        {
+            if (state == null || !nodeByIDReady)
+            {
+                if (state != null)
+                {
+                    Volatile.Write(ref state->NodeByIDEnabled, 0);
+                }
+
+                return;
+            }
+
+            Volatile.Write(ref state->NodeByIDEnabled, 1);
+            var anyActive = false;
+
+            if (nodeByIDPatch is { IsValid: true })
+            {
+                anyActive |= nodeByIDPatch.Enable();
+            }
+
+            if (textNodeByIDPatch is { IsValid: true })
+            {
+                anyActive |= textNodeByIDPatch.Enable();
+            }
+
+            if (imageNodeByIDPatch is { IsValid: true })
+            {
+                anyActive |= imageNodeByIDPatch.Enable();
+            }
+
+            if (compObjByIDPatch is { IsValid: true })
+            {
+                anyActive |= compObjByIDPatch.Enable();
+            }
+
+            if (compByNodeIDAPatch is { IsValid: true } && compByNodeIDAPatch.Enable())
+            {
+                if (compByNodeIDBPatch is { IsValid: true } && !compByNodeIDBPatch.Enable())
+                {
+                    compByNodeIDAPatch.Disable();
+                }
+                else
+                {
+                    anyActive = true;
+                }
+            }
+
+            if (!anyActive)
+            {
+                Volatile.Write(ref state->NodeByIDEnabled, 0);
             }
         }
 
@@ -742,7 +1355,9 @@ public sealed partial class PerformanceOptimization
                     Volatile.Read(ref state->BarrierInFlight) +
                     Volatile.Read(ref state->RenderInFlight) +
                     Volatile.Read(ref state->FontInFlight) +
-                    Volatile.Read(ref state->FontDestroyInFlight);
+                    Volatile.Read(ref state->FontDestroyInFlight) +
+                    Volatile.Read(ref state->KerningInFlight) +
+                    Volatile.Read(ref state->AddonByNameInFlight);
 
                 if (active <= 0)
                 {
@@ -1797,12 +2412,15 @@ public sealed partial class PerformanceOptimization
             e.Cmp32Mem(Reg64.R15, Reg64.R12, OFF_FONT_GENERATION);
             e.Jcc(CondCode.Ne, lblFlatMissDone);
 
+            e.Load64(Reg64.Rdi, Reg64.Rsi, 0x18);
+
             e.Cmp32Mem(Reg64.R15, Reg64.Rbx, 12);
             e.Jcc(CondCode.E, lblFlatWrite1);
 
             e.Store64(Reg64.Rbx, 0, Reg64.R13);
             e.Store32(Reg64.Rbx, 8, Reg64.R14);
             e.Store64(Reg64.Rbx, 16, Reg64.Rsi);
+            e.Store64(Reg64.Rbx, 24, Reg64.Rdi);
             e.Store32(Reg64.Rbx, 12, Reg64.R15);
             e.Jmp(lblFlatMissDone);
 
@@ -1810,6 +2428,7 @@ public sealed partial class PerformanceOptimization
             e.Store64(Reg64.Rbx, 32, Reg64.R13);
             e.Store32(Reg64.Rbx, 40, Reg64.R14);
             e.Store64(Reg64.Rbx, 48, Reg64.Rsi);
+            e.Store64(Reg64.Rbx, 56, Reg64.Rdi);
             e.Store32(Reg64.Rbx, 44, Reg64.R15);
 
             e.Bind(lblFlatMissDone);
@@ -1840,6 +2459,879 @@ public sealed partial class PerformanceOptimization
             // Replay original 6 bytes at 0x6E9F70..0x6E9F76 (push rdi; sub rsp, 20h).
             e.EmitRaw(new ReadOnlySpan<byte>((void*)fontDestroyAddr, 6));
             e.JmpAbs(fontDestroyAddr + 6);
+        }
+
+        // 3B: Direct glyph pointer cache for sub_14064F090(FontMgr* rcx, uint32 charCode edx, FontEntry* r8).
+        // Bypasses sub_14064F090 stack frame, Pair spill, sub_1406E8A60 call, and scattered *(nodePtr + 0x18) heap chase
+        // by reading glyphPtr directly from [slot + 24] of the 64K FontTable on MainThreadID.
+        internal static void EmitFontGlyphLookupStub(X64Emitter e, nint statePtr)
+        {
+            var lblFallback   = e.DefineLabel();
+            var lblProbeCache = e.DefineLabel();
+            var lblSlot1      = e.DefineLabel();
+            var lblSlotHit    = e.DefineLabel();
+            var lblReturnRcx  = e.DefineLabel();
+
+            e.MovImm64(Reg64.R10, statePtr);
+            e.Cmp32MemImm(Reg64.R10, OFF_FONT_MODE, FONT_MODE_FLAT_CACHE);
+            e.Jcc(CondCode.Ne, lblFallback);
+
+            e.LoadGs32(Reg64.Rax, 0x48);
+            e.Cmp32Mem(Reg64.Rax, Reg64.R10, OFF_MAIN_THREAD_ID);
+            e.Jcc(CondCode.Ne, lblFallback);
+
+            // Require loaded font bit (Flags & 2 != 0); let ASCII direct-array fonts (Flags & 4 != 0 && edx <= 0xFF) use original O(1) indexing.
+            e.Load8ZeroExtend(Reg64.Rax, Reg64.R8, 0x1A2);
+            e.Test32Imm(Reg64.Rax, 0x02);
+            e.Jcc(CondCode.E, lblFallback);
+            e.Test32Imm(Reg64.Rax, 0x04);
+            e.Jcc(CondCode.E, lblProbeCache);
+            e.Cmp32Imm(Reg64.Rdx, 0xFF);
+            e.Jcc(CondCode.Be, lblFallback);
+
+            e.Bind(lblProbeCache);
+            e.Load64(Reg64.R9, Reg64.R8, 0x180); // r9 = mapPtr
+            e.Test64(Reg64.R9, Reg64.R9);
+            e.Jcc(CondCode.E, lblFallback);
+
+            e.Mov32(Reg64.Rax, Reg64.Rdx);
+            e.Shl64(Reg64.Rax, 32);
+            e.Xor64(Reg64.Rax, Reg64.R9);
+            e.MovImm64(Reg64.R11, unchecked((long)0x9E3779B97F4A7C15UL));
+            e.Imul64(Reg64.Rax, Reg64.R11);
+            e.Shr64(Reg64.Rax, 48);
+            e.Shl64(Reg64.Rax, 5);
+            e.Load64(Reg64.R11, Reg64.R10, OFF_FONT_TABLE_PTR);
+            e.Add64(Reg64.Rax, Reg64.R11);
+            e.Load32(Reg64.R11, Reg64.R10, OFF_FONT_GENERATION);
+
+            e.Cmp64Mem(Reg64.R9, Reg64.Rax, 0);
+            e.Jcc(CondCode.Ne, lblSlot1);
+            e.Cmp32Mem(Reg64.Rdx, Reg64.Rax, 8);
+            e.Jcc(CondCode.Ne, lblSlot1);
+            e.Cmp32Mem(Reg64.R11, Reg64.Rax, 12);
+            e.Jcc(CondCode.Ne, lblSlot1);
+            e.Jmp(lblSlotHit);
+
+            e.Bind(lblSlot1);
+            e.Cmp64Mem(Reg64.R9, Reg64.Rax, 32);
+            e.Jcc(CondCode.Ne, lblFallback);
+            e.Cmp32Mem(Reg64.Rdx, Reg64.Rax, 40);
+            e.Jcc(CondCode.Ne, lblFallback);
+            e.Cmp32Mem(Reg64.R11, Reg64.Rax, 44);
+            e.Jcc(CondCode.Ne, lblFallback);
+            e.AddImm64(Reg64.Rax, 32);
+
+            e.Bind(lblSlotHit);
+            e.Inc64Mem(Reg64.R10, OFF_FONT_TOTAL_COUNT);
+            e.Inc64Mem(Reg64.R10, OFF_FONT_HIT_COUNT);
+            e.Inc64Mem(Reg64.R10, OFF_FONT_GLYPH_HIT_COUNT);
+            e.Load64(Reg64.Rcx, Reg64.Rax, 24);
+            e.Test64(Reg64.Rcx, Reg64.Rcx);
+            e.Jcc(CondCode.Ne, lblReturnRcx);
+
+            e.Load64(Reg64.R9, Reg64.Rax, 16);
+            e.Load64(Reg64.Rcx, Reg64.R9, 0x18);
+            e.Store64(Reg64.Rax, 24, Reg64.Rcx);
+
+            e.Bind(lblReturnRcx);
+            e.Mov64(Reg64.Rax, Reg64.Rcx);
+            e.Ret();
+
+            e.Bind(lblFallback);
+            e.JmpMem64(Reg64.R10, OFF_FONT_GLYPH_TARGET_FN);
+        }
+
+        // 4: Font kerning lookup fast path for sub_14064F150(FontMgr* rcx, uint32 prev edx, uint32 cur r8d, FontEntry* r9, KerningEntry* [rsp+0x28]).
+        // Tier 1 (all threads): dynamic O(1) sorted-table first/last char1 bounds reject (eliminates 100% of CJK/Kana/Fullwidth 15-step binary searches).
+        // Tier 2 (main thread): 32K 2-probe self-validating flat cache for ASCII/Latin/digit/mixed pairs (caches both hits and misses).
+        internal static void EmitFontKerningStub(X64Emitter e, nint statePtr)
+        {
+            var lblJumpOrig         = e.DefineLabel();
+            var lblMainThread       = e.DefineLabel();
+            var lblWorkerZero       = e.DefineLabel();
+            var lblMainRangeZero    = e.DefineLabel();
+            var lblSlot1ReloadCount = e.DefineLabel();
+            var lblSlot1            = e.DefineLabel();
+            var lblValidateHit      = e.DefineLabel();
+            var lblCachedMissRet    = e.DefineLabel();
+            var lblCacheMissCall    = e.DefineLabel();
+            var lblOffsetReady      = e.DefineLabel();
+            var lblWriteSlot1       = e.DefineLabel();
+            var lblMissDone         = e.DefineLabel();
+
+            e.MovImm64(Reg64.R10, statePtr);
+            e.Cmp32MemImm(Reg64.R10, OFF_KERNING_ENABLED, 0);
+            e.Jcc(CondCode.E, lblJumpOrig);
+
+            e.LoadGs32(Reg64.Rax, 0x48);
+            e.Cmp32Mem(Reg64.Rax, Reg64.R10, OFF_MAIN_THREAD_ID);
+            e.Jcc(CondCode.E, lblMainThread);
+
+            // Off-main-thread path: Tier-1 dynamic sorted-table bounds check only (zero shared mutable cache).
+            e.LockInc64Mem(Reg64.R10, OFF_KERNING_IN_FLIGHT);
+            e.Inc64Mem(Reg64.R10, OFF_KERNING_TOTAL_COUNT);
+            e.Load32(Reg64.Rax, Reg64.R9, 0x15C);
+            e.Cmp32Imm(Reg64.Rax, 0);
+            e.Jcc(CondCode.Le, lblWorkerZero);
+            e.Load64(Reg64.R11, Reg64.Rsp, 0x28);
+            e.Test64(Reg64.R11, Reg64.R11);
+            e.Jcc(CondCode.E, lblWorkerZero);
+            e.Cmp32Mem(Reg64.Rdx, Reg64.R11, 0);
+            e.Jcc(CondCode.B, lblWorkerZero);
+            e.Dec32(Reg64.Rax);
+            e.Imul32Imm(Reg64.Rax, Reg64.Rax, 12);
+            e.Add64(Reg64.R11, Reg64.Rax);
+            e.Cmp32Mem(Reg64.Rdx, Reg64.R11, 0);
+            e.Jcc(CondCode.A, lblWorkerZero);
+            e.LockDec64Mem(Reg64.R10, OFF_KERNING_IN_FLIGHT);
+            e.JmpMem64(Reg64.R10, OFF_KERNING_ORIG_TRAMPOLINE);
+
+            e.Bind(lblWorkerZero);
+            e.Inc64Mem(Reg64.R10, OFF_KERNING_HIT_COUNT);
+            e.Inc64Mem(Reg64.R10, OFF_KERNING_RANGE_SKIP_COUNT);
+            e.LockDec64Mem(Reg64.R10, OFF_KERNING_IN_FLIGHT);
+            e.Xor32(Reg64.Rax, Reg64.Rax);
+            e.Ret();
+
+            // Main-thread path: Tier-1 bounds check -> Tier-2 32K 2-probe flat cache.
+            e.Bind(lblMainThread);
+            e.Inc64Mem(Reg64.R10, OFF_KERNING_TOTAL_COUNT);
+            e.Load32(Reg64.Rax, Reg64.R9, 0x15C);
+            e.Cmp32Imm(Reg64.Rax, 0);
+            e.Jcc(CondCode.Le, lblMainRangeZero);
+            e.Load64(Reg64.R11, Reg64.Rsp, 0x28);
+            e.Test64(Reg64.R11, Reg64.R11);
+            e.Jcc(CondCode.E, lblMainRangeZero);
+
+            e.Cmp32Mem(Reg64.Rdx, Reg64.R11, 0);
+            e.Jcc(CondCode.B, lblMainRangeZero);
+            e.Dec32(Reg64.Rax);
+            e.Imul32Imm(Reg64.Rax, Reg64.Rax, 12);
+            e.Add64(Reg64.Rax, Reg64.R11);
+            e.Cmp32Mem(Reg64.Rdx, Reg64.Rax, 0);
+            e.Jcc(CondCode.A, lblMainRangeZero);
+
+            e.Cmp32MemImm(Reg64.R10, OFF_KERNING_CACHE_ENABLED, 0);
+            e.Jcc(CondCode.E, lblJumpOrig);
+
+            // Spill original rcx into caller home slot [rsp+0x08]; pack rawPairLE = ((ulong)r8d << 32) | edx into rcx.
+            e.Store64(Reg64.Rsp, 0x08, Reg64.Rcx);
+            e.Mov32(Reg64.Rcx, Reg64.R8);
+            e.Shl64(Reg64.Rcx, 32);
+            e.Mov32(Reg64.Rax, Reg64.Rdx);
+            e.Or64(Reg64.Rcx, Reg64.Rax);
+
+            // Hash (r11 = kerningTable, rcx = rawPairLE) into 32,768 32-byte slots (>> 49 << 5).
+            e.Mov64(Reg64.Rax, Reg64.Rcx);
+            e.Xor64(Reg64.Rax, Reg64.R11);
+            e.MovImm64(Reg64.Rdx, unchecked((long)0x9E3779B97F4A7C15UL));
+            e.Imul64(Reg64.Rax, Reg64.Rdx);
+            e.Shr64(Reg64.Rax, 49);
+            e.Shl64(Reg64.Rax, 5);
+            e.Load64(Reg64.Rdx, Reg64.R10, OFF_KERNING_TABLE_PTR);
+            e.Add64(Reg64.Rax, Reg64.Rdx); // rax = slot0Ptr
+
+            e.Load32(Reg64.Rdx, Reg64.R9, 0x15C); // edx = tableCount
+            e.Cmp64Mem(Reg64.R11, Reg64.Rax, 0);
+            e.Jcc(CondCode.Ne, lblSlot1);
+            e.Cmp64Mem(Reg64.Rcx, Reg64.Rax, 8);
+            e.Jcc(CondCode.Ne, lblSlot1);
+            e.Cmp32Mem(Reg64.Rdx, Reg64.Rax, 16);
+            e.Jcc(CondCode.Ne, lblSlot1);
+            e.Load32(Reg64.Rdx, Reg64.R10, OFF_FONT_GENERATION);
+            e.Cmp32Mem(Reg64.Rdx, Reg64.Rax, 20);
+            e.Jcc(CondCode.Ne, lblSlot1ReloadCount);
+            e.Load32(Reg64.Rdx, Reg64.Rax, 24);
+            e.Jmp(lblValidateHit);
+
+            e.Bind(lblSlot1ReloadCount);
+            e.Load32(Reg64.Rdx, Reg64.R9, 0x15C);
+
+            e.Bind(lblSlot1);
+            e.Cmp64Mem(Reg64.R11, Reg64.Rax, 32);
+            e.Jcc(CondCode.Ne, lblCacheMissCall);
+            e.Cmp64Mem(Reg64.Rcx, Reg64.Rax, 40);
+            e.Jcc(CondCode.Ne, lblCacheMissCall);
+            e.Cmp32Mem(Reg64.Rdx, Reg64.Rax, 48);
+            e.Jcc(CondCode.Ne, lblCacheMissCall);
+            e.Load32(Reg64.Rdx, Reg64.R10, OFF_FONT_GENERATION);
+            e.Cmp32Mem(Reg64.Rdx, Reg64.Rax, 52);
+            e.Jcc(CondCode.Ne, lblCacheMissCall);
+            e.Load32(Reg64.Rdx, Reg64.Rax, 56);
+
+            e.Bind(lblValidateHit);
+            e.Cmp32Imm(Reg64.Rdx, -1);
+            e.Jcc(CondCode.E, lblCachedMissRet);
+            e.Cmp32Imm(Reg64.Rdx, 0);
+            e.Jcc(CondCode.L, lblCacheMissCall);
+            e.Add64(Reg64.Rdx, Reg64.R11);
+            e.Cmp64Mem(Reg64.Rcx, Reg64.Rdx, 0);
+            e.Jcc(CondCode.Ne, lblCacheMissCall);
+            e.Inc64Mem(Reg64.R10, OFF_KERNING_HIT_COUNT);
+            e.Mov64(Reg64.Rax, Reg64.Rdx);
+            e.Ret();
+
+            e.Bind(lblCachedMissRet);
+            e.Inc64Mem(Reg64.R10, OFF_KERNING_HIT_COUNT);
+            e.Xor32(Reg64.Rax, Reg64.Rax);
+            e.Ret();
+
+            e.Bind(lblMainRangeZero);
+            e.Inc64Mem(Reg64.R10, OFF_KERNING_HIT_COUNT);
+            e.Inc64Mem(Reg64.R10, OFF_KERNING_RANGE_SKIP_COUNT);
+            e.Xor32(Reg64.Rax, Reg64.Rax);
+            e.Ret();
+
+            // Cold pair miss: 7 pushes (56B) + sub rsp, 0x30 (48B) = 104B => 16B aligned before call, [rsp+0x20] = 5th arg.
+            e.Bind(lblCacheMissCall);
+            e.Push(Reg64.Rbx);
+            e.Push(Reg64.Rsi);
+            e.Push(Reg64.Rdi);
+            e.Push(Reg64.R12);
+            e.Push(Reg64.R13);
+            e.Push(Reg64.R14);
+            e.Push(Reg64.R15);
+            e.SubImm64(Reg64.Rsp, 0x30);
+
+            e.Mov64(Reg64.Rbx, Reg64.Rax);                     // rbx = slot0Ptr
+            e.Mov64(Reg64.R12, Reg64.R10);                     // r12 = statePtr
+            e.Mov64(Reg64.R13, Reg64.R11);                     // r13 = kerningTable
+            e.Mov64(Reg64.R14, Reg64.Rcx);                     // r14 = rawPairLE
+            e.Load32(Reg64.R15, Reg64.R9, 0x15C);              // r15d = tableCount
+            e.Load32(Reg64.Rdi, Reg64.R10, OFF_FONT_GENERATION); // edi = generation
+
+            e.Load64(Reg64.Rcx, Reg64.Rsp, 0x70);              // restore original rcx from [orig_rsp + 0x08]
+            e.Mov32(Reg64.Rdx, Reg64.R14);                     // edx = prevChar (low 32 bits of rawPairLE)
+            e.Store64(Reg64.Rsp, 0x20, Reg64.R13);             // 5th arg [callee_rsp + 0x28] = kerningTable
+            e.CallMem64(Reg64.R12, OFF_KERNING_ORIG_TRAMPOLINE);
+
+            e.Cmp32Mem(Reg64.Rdi, Reg64.R12, OFF_FONT_GENERATION);
+            e.Jcc(CondCode.Ne, lblMissDone);
+
+            e.MovImm32(Reg64.Rsi, -1);
+            e.Test64(Reg64.Rax, Reg64.Rax);
+            e.Jcc(CondCode.E, lblOffsetReady);
+            e.Mov64(Reg64.Rsi, Reg64.Rax);
+            e.Sub64(Reg64.Rsi, Reg64.R13);
+
+            e.Bind(lblOffsetReady);
+            e.Cmp32Mem(Reg64.Rdi, Reg64.Rbx, 20);
+            e.Jcc(CondCode.E, lblWriteSlot1);
+
+            e.Store64(Reg64.Rbx, 0, Reg64.R13);
+            e.Store64(Reg64.Rbx, 8, Reg64.R14);
+            e.Store32(Reg64.Rbx, 16, Reg64.R15);
+            e.Store32(Reg64.Rbx, 24, Reg64.Rsi);
+            e.Store32(Reg64.Rbx, 20, Reg64.Rdi);
+            e.Jmp(lblMissDone);
+
+            e.Bind(lblWriteSlot1);
+            e.Store64(Reg64.Rbx, 32, Reg64.R13);
+            e.Store64(Reg64.Rbx, 40, Reg64.R14);
+            e.Store32(Reg64.Rbx, 48, Reg64.R15);
+            e.Store32(Reg64.Rbx, 56, Reg64.Rsi);
+            e.Store32(Reg64.Rbx, 52, Reg64.Rdi);
+
+            e.Bind(lblMissDone);
+            e.AddImm64(Reg64.Rsp, 0x30);
+            e.Pop(Reg64.R15);
+            e.Pop(Reg64.R14);
+            e.Pop(Reg64.R13);
+            e.Pop(Reg64.R12);
+            e.Pop(Reg64.Rdi);
+            e.Pop(Reg64.Rsi);
+            e.Pop(Reg64.Rbx);
+            e.Ret();
+
+            e.Bind(lblJumpOrig);
+            e.JmpMem64(Reg64.R10, OFF_KERNING_ORIG_TRAMPOLINE);
+        }
+
+        // 5A: O(1) live-validated slot hint fast path for AtkUnitManager::GetAddonById(AtkUnitManager* rcx, uint16 id dx).
+        // Addon IDs (+0x1E4) are strictly unique in AllLoadedUnitsList (+0x6908, count at +0x7108); hint slot is verified live against list[idx]->Id.
+        internal static void EmitAddonByIDStub(X64Emitter e, nint statePtr)
+        {
+            var lblFallback     = e.DefineLabel();
+            var lblCountClamped = e.DefineLabel();
+            var lblLinearScan   = e.DefineLabel();
+            var lblScanLoop     = e.DefineLabel();
+            var lblScanNext     = e.DefineLabel();
+            var lblScanFound    = e.DefineLabel();
+            var lblRetZero      = e.DefineLabel();
+
+            e.MovImm64(Reg64.R10, statePtr);
+            e.Cmp32MemImm(Reg64.R10, OFF_ADDON_ENABLED, 0);
+            e.Jcc(CondCode.E, lblFallback);
+
+            e.LoadGs32(Reg64.Rax, 0x48);
+            e.Cmp32Mem(Reg64.Rax, Reg64.R10, OFF_MAIN_THREAD_ID);
+            e.Jcc(CondCode.Ne, lblFallback);
+
+            e.Inc64Mem(Reg64.R10, OFF_ADDON_BY_ID_TOTAL_COUNT);
+
+            e.Mov32(Reg64.R9, Reg64.Rdx);
+            e.And32Imm(Reg64.R9, 0xFFFF);
+            e.Test32(Reg64.R9, Reg64.R9);
+            e.Jcc(CondCode.E, lblRetZero);
+
+            e.Load16SignExtend(Reg64.R8, Reg64.Rcx, 0x7108);
+            e.Cmp32Imm(Reg64.R8, 0);
+            e.Jcc(CondCode.Le, lblRetZero);
+            e.Cmp32Imm(Reg64.R8, 0x100);
+            e.Jcc(CondCode.Le, lblCountClamped);
+            e.MovImm32(Reg64.R8, 0x100);
+
+            e.Bind(lblCountClamped);
+            e.AddImm64(Reg64.Rcx, 0x6908);
+            e.Load64(Reg64.R11, Reg64.R10, OFF_ADDON_ID_HINT_PTR);
+            e.Load16ZeroExtendIndexed2(Reg64.Rax, Reg64.R11, Reg64.R9);
+            e.Cmp32(Reg64.Rax, Reg64.R8);
+            e.Jcc(CondCode.Ae, lblLinearScan);
+
+            e.Load64Indexed8(Reg64.Rdx, Reg64.Rcx, Reg64.Rax);
+            e.Test64(Reg64.Rdx, Reg64.Rdx);
+            e.Jcc(CondCode.E, lblLinearScan);
+            e.Load16ZeroExtend(Reg64.Rax, Reg64.Rdx, 0x1E4);
+            e.Cmp32(Reg64.Rax, Reg64.R9);
+            e.Jcc(CondCode.Ne, lblLinearScan);
+
+            e.Inc64Mem(Reg64.R10, OFF_ADDON_BY_ID_HIT_COUNT);
+            e.Mov64(Reg64.Rax, Reg64.Rdx);
+            e.Ret();
+
+            e.Bind(lblLinearScan);
+            e.Xor32(Reg64.Rax, Reg64.Rax);
+
+            e.Bind(lblScanLoop);
+            e.Load64Indexed8(Reg64.Rdx, Reg64.Rcx, Reg64.Rax);
+            e.Test64(Reg64.Rdx, Reg64.Rdx);
+            e.Jcc(CondCode.E, lblScanNext);
+            e.Load16ZeroExtend(Reg64.R10, Reg64.Rdx, 0x1E4);
+            e.Cmp32(Reg64.R10, Reg64.R9);
+            e.Jcc(CondCode.E, lblScanFound);
+
+            e.Bind(lblScanNext);
+            e.Inc32(Reg64.Rax);
+            e.Cmp32(Reg64.Rax, Reg64.R8);
+            e.Jcc(CondCode.B, lblScanLoop);
+
+            e.Bind(lblRetZero);
+            e.Xor32(Reg64.Rax, Reg64.Rax);
+            e.Ret();
+
+            e.Bind(lblScanFound);
+            e.Store16Indexed2(Reg64.R11, Reg64.R9, Reg64.Rax);
+            e.Mov64(Reg64.Rax, Reg64.Rdx);
+            e.Ret();
+
+            e.Bind(lblFallback);
+            e.JmpMem64(Reg64.R10, OFF_ADDON_BY_ID_ORIG_TRAMPOLINE);
+        }
+
+        // 5B: QWORD-packed prefix scan for AtkUnitManager::GetAddonByName(AtkUnitManager* rcx, const char* rdx, int index r8d).
+        // Safely packs up to 8 query bytes stopping at '\0' (zero page-boundary overread), then rejects non-matching addons in one 64-bit masked compare.
+        internal static void EmitAddonByNameStub(X64Emitter e, nint statePtr, int origTrampolineOffset)
+        {
+            var lblFallback       = e.DefineLabel();
+            var lblEntered        = e.DefineLabel();
+            var lblCountOk        = e.DefineLabel();
+            var lblPackLoop       = e.DefineLabel();
+            var lblPackShort      = e.DefineLabel();
+            var lblPackDone       = e.DefineLabel();
+            var lblScanLoop       = e.DefineLabel();
+            var lblTailLoop       = e.DefineLabel();
+            var lblNameMatched    = e.DefineLabel();
+            var lblScanNext       = e.DefineLabel();
+            var lblFound          = e.DefineLabel();
+            var lblPopAndExit     = e.DefineLabel();
+            var lblRetZeroNoPush  = e.DefineLabel();
+            var lblBalanceAndRet  = e.DefineLabel();
+            var lblRet            = e.DefineLabel();
+
+            e.MovImm64(Reg64.R10, statePtr);
+            e.Cmp32MemImm(Reg64.R10, OFF_ADDON_ENABLED, 0);
+            e.Jcc(CondCode.E, lblFallback);
+            e.Test64(Reg64.Rdx, Reg64.Rdx);
+            e.Jcc(CondCode.E, lblFallback);
+
+            e.LoadGs32(Reg64.Rax, 0x48);
+            e.Cmp32Mem(Reg64.Rax, Reg64.R10, OFF_MAIN_THREAD_ID);
+            e.Jcc(CondCode.E, lblEntered);
+            e.LockInc64Mem(Reg64.R10, OFF_ADDON_BY_NAME_IN_FLIGHT);
+
+            e.Bind(lblEntered);
+            e.Inc64Mem(Reg64.R10, OFF_ADDON_BY_NAME_TOTAL_COUNT);
+
+            e.Cmp32Imm(Reg64.R8, 0);
+            e.Jcc(CondCode.Le, lblRetZeroNoPush);
+            e.Load16SignExtend(Reg64.Rax, Reg64.Rcx, 0x7108);
+            e.Cmp32Imm(Reg64.Rax, 0);
+            e.Jcc(CondCode.Le, lblRetZeroNoPush);
+            e.Cmp32Imm(Reg64.Rax, 0x100);
+            e.Jcc(CondCode.Le, lblCountOk);
+            e.MovImm32(Reg64.Rax, 0x100);
+
+            e.Bind(lblCountOk);
+            e.Push(Reg64.Rbx);
+            e.Push(Reg64.Rsi);
+            e.Push(Reg64.Rdi);
+            e.Push(Reg64.R12);
+            e.Push(Reg64.R13);
+            e.Push(Reg64.R14);
+
+            e.Mov32(Reg64.Rbx, Reg64.Rax);     // ebx = clamped count (1..256)
+            e.Mov64(Reg64.Rdi, Reg64.Rcx);
+            e.AddImm64(Reg64.Rdi, 0x6908);     // rdi = &AllLoadedUnitsList.Entries[0]
+            e.Mov64(Reg64.Rsi, Reg64.Rdx);     // rsi = namePtr
+
+            // Pack up to 8 bytes of namePtr stopping at '\0' -> r10 = queryPrefix64, r11 = queryMask64, edx = lenGe8.
+            e.Xor32(Reg64.R10, Reg64.R10);
+            e.Xor32(Reg64.R11, Reg64.R11);
+            e.Xor32(Reg64.Rcx, Reg64.Rcx);
+
+            e.Bind(lblPackLoop);
+            e.Load8ZeroExtend(Reg64.Rax, Reg64.Rsi, 0);
+            e.MovImm32(Reg64.R9, 0xFF);
+            e.Shl64ByCl(Reg64.R9);
+            e.Or64(Reg64.R11, Reg64.R9);
+            e.Test32(Reg64.Rax, Reg64.Rax);
+            e.Jcc(CondCode.E, lblPackShort);
+            e.Shl64ByCl(Reg64.Rax);
+            e.Or64(Reg64.R10, Reg64.Rax);
+            e.AddImm64(Reg64.Rsi, 1);
+            e.AddImm64(Reg64.Rcx, 8);
+            e.Cmp32Imm(Reg64.Rcx, 64);
+            e.Jcc(CondCode.B, lblPackLoop);
+
+            e.MovImm32(Reg64.Rdx, 1);
+            e.Jmp(lblPackDone);
+
+            e.Bind(lblPackShort);
+            e.Xor32(Reg64.Rdx, Reg64.Rdx);
+
+            e.Bind(lblPackDone);
+            e.Xor32(Reg64.Rcx, Reg64.Rcx); // ecx = slot index i
+
+            e.Bind(lblScanLoop);
+            e.Load64Indexed8(Reg64.R9, Reg64.Rdi, Reg64.Rcx);
+            e.Test64(Reg64.R9, Reg64.R9);
+            e.Jcc(CondCode.E, lblScanNext);
+
+            e.Load64(Reg64.Rax, Reg64.R9, 8);
+            e.And64(Reg64.Rax, Reg64.R11);
+            e.Cmp64(Reg64.Rax, Reg64.R10);
+            e.Jcc(CondCode.Ne, lblScanNext);
+
+            e.Test32(Reg64.Rdx, Reg64.Rdx);
+            e.Jcc(CondCode.E, lblNameMatched);
+
+            e.Mov64(Reg64.R12, Reg64.Rsi);
+            e.Mov64(Reg64.R13, Reg64.R9);
+            e.AddImm64(Reg64.R13, 16);
+
+            e.Bind(lblTailLoop);
+            e.Load8ZeroExtend(Reg64.Rax, Reg64.R12, 0);
+            e.Load8ZeroExtend(Reg64.R14, Reg64.R13, 0);
+            e.Cmp32(Reg64.Rax, Reg64.R14);
+            e.Jcc(CondCode.Ne, lblScanNext);
+            e.Test32(Reg64.Rax, Reg64.Rax);
+            e.Jcc(CondCode.E, lblNameMatched);
+            e.AddImm64(Reg64.R12, 1);
+            e.AddImm64(Reg64.R13, 1);
+            e.Jmp(lblTailLoop);
+
+            e.Bind(lblNameMatched);
+            e.Dec32(Reg64.R8);
+            e.Jcc(CondCode.E, lblFound);
+
+            e.Bind(lblScanNext);
+            e.Inc32(Reg64.Rcx);
+            e.Cmp32(Reg64.Rcx, Reg64.Rbx);
+            e.Jcc(CondCode.B, lblScanLoop);
+
+            e.Xor32(Reg64.Rax, Reg64.Rax);
+            e.Jmp(lblPopAndExit);
+
+            e.Bind(lblFound);
+            e.MovImm64(Reg64.R10, statePtr);
+            e.Inc64Mem(Reg64.R10, OFF_ADDON_BY_NAME_HIT_COUNT);
+            e.Mov64(Reg64.Rax, Reg64.R9);
+
+            e.Bind(lblPopAndExit);
+            e.Pop(Reg64.R14);
+            e.Pop(Reg64.R13);
+            e.Pop(Reg64.R12);
+            e.Pop(Reg64.Rdi);
+            e.Pop(Reg64.Rsi);
+            e.Pop(Reg64.Rbx);
+            e.Jmp(lblBalanceAndRet);
+
+            e.Bind(lblRetZeroNoPush);
+            e.Xor32(Reg64.Rax, Reg64.Rax);
+
+            e.Bind(lblBalanceAndRet);
+            e.MovImm64(Reg64.R10, statePtr);
+            e.LoadGs32(Reg64.Rcx, 0x48);
+            e.Cmp32Mem(Reg64.Rcx, Reg64.R10, OFF_MAIN_THREAD_ID);
+            e.Jcc(CondCode.E, lblRet);
+            e.LockDec64Mem(Reg64.R10, OFF_ADDON_BY_NAME_IN_FLIGHT);
+
+            e.Bind(lblRet);
+            e.Ret();
+
+            e.Bind(lblFallback);
+            e.JmpMem64(Reg64.R10, origTrampolineOffset);
+        }
+
+        // 6: O(1) self-validating slot-hint fast path for AtkUnitBase/AtkComponentBase Get*NodeById family
+        // (0x673940, 0x6740B0, 0x674110, 0x673A60, 0x673AF0/0x6E61C0; 13,166+ static call sites).
+        // Each 16-byte hint slot stores { UldObjectsPtr, NodeID, SlotIndex, CachedCount } and is verified live against
+        // uldObjects->NodeCount and uldObjects->NodeList[SlotIndex]->NodeId before applying the function's exact type filter.
+        internal static void EmitNodeByIDStub
+        (
+            X64Emitter     e,
+            nint           statePtr,
+            NodeFilterKind filterKind,
+            int            origTrampolineOffset
+        )
+        {
+            var lblFallback   = e.DefineLabel();
+            var lblLinearScan = e.DefineLabel();
+            var lblScanLoop   = e.DefineLabel();
+            var lblScanNext   = e.DefineLabel();
+            var lblScanFound  = e.DefineLabel();
+            var lblPostFilter = e.DefineLabel();
+            var lblRetZero    = e.DefineLabel();
+
+            e.MovImm64(Reg64.R10, statePtr);
+            e.Cmp32MemImm(Reg64.R10, OFF_NODE_BY_ID_ENABLED, 0);
+            e.Jcc(CondCode.E, lblFallback);
+
+            e.LoadGs32(Reg64.Rax, 0x48);
+            e.Cmp32Mem(Reg64.Rax, Reg64.R10, OFF_MAIN_THREAD_ID);
+            e.Jcc(CondCode.Ne, lblFallback);
+
+            e.Inc64Mem(Reg64.R10, OFF_NODE_BY_ID_TOTAL_COUNT);
+
+            e.Load8ZeroExtend(Reg64.Rax, Reg64.Rcx, 0xAE);
+            e.Test32Imm(Reg64.Rax, 1);
+            e.Jcc(CondCode.E, lblRetZero);
+            e.Test32(Reg64.Rdx, Reg64.Rdx);
+            e.Jcc(CondCode.E, lblRetZero);
+
+            e.Load64(Reg64.R8, Reg64.Rcx, 0x38); // r8 = uldObjects
+            e.Test64(Reg64.R8, Reg64.R8);
+            e.Jcc(CondCode.E, lblRetZero);
+            e.Load32(Reg64.R9, Reg64.R8, 4);     // r9d = nodeCount
+            e.Test32(Reg64.R9, Reg64.R9);
+            e.Jcc(CondCode.E, lblRetZero);
+            e.Load64(Reg64.R11, Reg64.R8, 8);    // r11 = nodeList
+            e.Test64(Reg64.R11, Reg64.R11);
+            e.Jcc(CondCode.E, lblRetZero);
+
+            // Compute 32K direct-mapped 16-byte hint slot in rcx: (((ulong)(uint)edx << 32) ^ (ulong)r8) * Fib64 >> 49 << 4.
+            e.Mov32(Reg64.Rax, Reg64.Rdx);
+            e.Shl64(Reg64.Rax, 32);
+            e.Xor64(Reg64.Rax, Reg64.R8);
+            e.MovImm64(Reg64.Rcx, unchecked((long)0x9E3779B97F4A7C15UL));
+            e.Imul64(Reg64.Rax, Reg64.Rcx);
+            e.Shr64(Reg64.Rax, 49);
+            e.Shl64(Reg64.Rax, 4);
+            e.Load64(Reg64.Rcx, Reg64.R10, OFF_NODE_HINT_TABLE_PTR);
+            e.Add64(Reg64.Rcx, Reg64.Rax); // rcx = slotPtr
+
+            e.Cmp32Imm(Reg64.R9, 0xFFFF);
+            e.Jcc(CondCode.A, lblLinearScan);
+
+            e.Cmp64Mem(Reg64.R8, Reg64.Rcx, 0);
+            e.Jcc(CondCode.Ne, lblLinearScan);
+            e.Cmp32Mem(Reg64.Rdx, Reg64.Rcx, 8);
+            e.Jcc(CondCode.Ne, lblLinearScan);
+            e.Load16ZeroExtend(Reg64.Rax, Reg64.Rcx, 14);
+            e.Cmp32(Reg64.Rax, Reg64.R9);
+            e.Jcc(CondCode.Ne, lblLinearScan);
+            e.Load16ZeroExtend(Reg64.Rax, Reg64.Rcx, 12);
+            e.Cmp32(Reg64.Rax, Reg64.R9);
+            e.Jcc(CondCode.Ae, lblLinearScan);
+
+            e.Load64Indexed8(Reg64.Rax, Reg64.R11, Reg64.Rax);
+            e.Test64(Reg64.Rax, Reg64.Rax);
+            e.Jcc(CondCode.E, lblLinearScan);
+            e.Cmp32Mem(Reg64.Rdx, Reg64.Rax, 8);
+            e.Jcc(CondCode.Ne, lblLinearScan);
+
+            e.Inc64Mem(Reg64.R10, OFF_NODE_BY_ID_HIT_COUNT);
+            e.Jmp(lblPostFilter);
+
+            e.Bind(lblLinearScan);
+            e.Xor32(Reg64.Rax, Reg64.Rax);
+
+            e.Bind(lblScanLoop);
+            e.Load64Indexed8(Reg64.R10, Reg64.R11, Reg64.Rax);
+            e.Test64(Reg64.R10, Reg64.R10);
+            e.Jcc(CondCode.E, lblScanNext);
+            e.Cmp32Mem(Reg64.Rdx, Reg64.R10, 8);
+            e.Jcc(CondCode.E, lblScanFound);
+
+            e.Bind(lblScanNext);
+            e.Inc32(Reg64.Rax);
+            e.Cmp32(Reg64.Rax, Reg64.R9);
+            e.Jcc(CondCode.B, lblScanLoop);
+            e.Jmp(lblRetZero);
+
+            e.Bind(lblScanFound);
+            var lblSkipStore = e.DefineLabel();
+            e.Cmp32Imm(Reg64.R9, 0xFFFF);
+            e.Jcc(CondCode.A, lblSkipStore);
+            e.Store64(Reg64.Rcx, 0, Reg64.R8);
+            e.Store32(Reg64.Rcx, 8, Reg64.Rdx);
+            e.Shl64(Reg64.R9, 16);
+            e.Or64(Reg64.Rax, Reg64.R9);
+            e.Store32(Reg64.Rcx, 12, Reg64.Rax);
+
+            e.Bind(lblSkipStore);
+            e.Mov64(Reg64.Rax, Reg64.R10);
+
+            e.Bind(lblPostFilter);
+            switch (filterKind)
+            {
+                case NodeFilterKind.Any:
+                    e.Ret();
+                    break;
+
+                case NodeFilterKind.Text:
+                    e.Load16ZeroExtend(Reg64.Rcx, Reg64.Rax, 0x40);
+                    e.Cmp32Imm(Reg64.Rcx, 3);
+                    e.Jcc(CondCode.Ne, lblRetZero);
+                    e.Ret();
+                    break;
+
+                case NodeFilterKind.Image:
+                    e.Load16ZeroExtend(Reg64.Rcx, Reg64.Rax, 0x40);
+                    e.Cmp32Imm(Reg64.Rcx, 2);
+                    e.Jcc(CondCode.Ne, lblRetZero);
+                    e.Ret();
+                    break;
+
+                case NodeFilterKind.ComponentObject:
+                    e.Load16ZeroExtend(Reg64.Rcx, Reg64.Rax, 0x40);
+                    e.Cmp32Imm(Reg64.Rcx, 0x3E8);
+                    e.Jcc(CondCode.B, lblRetZero);
+                    e.Load64(Reg64.Rax, Reg64.Rax, 0xC0);
+                    e.Ret();
+                    break;
+
+                case NodeFilterKind.InteractiveComponent:
+                    var lblRetComp = e.DefineLabel();
+                    e.Load16ZeroExtend(Reg64.Rcx, Reg64.Rax, 0x40);
+                    e.Cmp32Imm(Reg64.Rcx, 0x3E8);
+                    e.Jcc(CondCode.B, lblRetZero);
+                    e.Load64(Reg64.Rdx, Reg64.Rax, 0xC0);
+                    e.Test64(Reg64.Rdx, Reg64.Rdx);
+                    e.Jcc(CondCode.E, lblRetZero);
+                    e.Load8ZeroExtend(Reg64.Rcx, Reg64.Rdx, 0x8E);
+                    e.And32Imm(Reg64.Rcx, 5);
+                    e.Cmp32Imm(Reg64.Rcx, 5);
+                    e.Jcc(CondCode.Ne, lblRetZero);
+                    e.Cmp8MemImm(Reg64.Rdx, 0x90, 1);
+                    e.Jcc(CondCode.Ne, lblRetZero);
+                    e.Load64(Reg64.Rcx, Reg64.Rdx, 0x18);
+                    e.Test64(Reg64.Rcx, Reg64.Rcx);
+                    e.Jcc(CondCode.E, lblRetZero);
+                    e.Load8ZeroExtend(Reg64.Rcx, Reg64.Rcx, 0x10);
+                    e.Cmp32Imm(Reg64.Rcx, 1);
+                    e.Jcc(CondCode.E, lblRetComp);
+                    e.Cmp32Imm(Reg64.Rcx, 3);
+                    e.Jcc(CondCode.E, lblRetComp);
+                    e.Cmp32Imm(Reg64.Rcx, 4);
+                    e.Jcc(CondCode.E, lblRetComp);
+                    e.Cmp32Imm(Reg64.Rcx, 0x0E);
+                    e.Jcc(CondCode.E, lblRetComp);
+                    e.Cmp32Imm(Reg64.Rcx, 0x0B);
+                    e.Jcc(CondCode.Ne, lblRetZero);
+                    e.Bind(lblRetComp);
+                    e.Mov64(Reg64.Rax, Reg64.Rdx);
+                    e.Ret();
+                    break;
+            }
+
+            e.Bind(lblRetZero);
+            e.Xor32(Reg64.Rax, Reg64.Rax);
+            e.Ret();
+
+            e.Bind(lblFallback);
+            e.JmpMem64(Reg64.R10, origTrampolineOffset);
+        }
+
+        // 7: AtkTextNode::SetText call-site fast path at 0x6610B2 -> sub_140664750 (ResizeNodeToText).
+        // ABI contract at 0x6610B2: RCX = AtkTextNode*, R14B = v6 (0 iff sub_140089670 just proved string unchanged;
+        // callee-saved R14 is tested again by SetText at 0x6610C0 and MUST remain untouched).
+        // Hashes every input read by sub_140664750/sub_1406649A0 (2x2 transform +0x60..0x6F, Width|Height +0xA0..0xA3,
+        // Utf8String pointer & null-terminated C-string bytes up to 256B, spacing/font +0x162..0x165, +0x16C,
+        // TextFlags +0x170..0x171, dword_142AA82E0 global scale, and FontGeneration) to skip redundant full glyph/kerning layout.
+        internal static void EmitSetTextResizeStub(X64Emitter e, nint statePtr)
+        {
+            var lblTailOriginal    = e.DefineLabel();
+            var lblMeasureAndStore = e.DefineLabel();
+            var lblSkipCacheStore  = e.DefineLabel();
+            var lblRet             = e.DefineLabel();
+            var lblHashRoutine     = e.DefineLabel();
+
+            e.MovImm64(Reg64.R10, statePtr);
+            e.Cmp32MemImm(Reg64.R10, OFF_TEXT_RESIZE_ENABLED, 0);
+            e.Jcc(CondCode.E, lblTailOriginal);
+
+            e.LoadGs32(Reg64.Rax, 0x48);
+            e.Cmp32Mem(Reg64.Rax, Reg64.R10, OFF_MAIN_THREAD_ID);
+            e.Jcc(CondCode.Ne, lblTailOriginal);
+
+            e.Test64(Reg64.Rcx, Reg64.Rcx);
+            e.Jcc(CondCode.E, lblRet);
+
+            e.Inc64Mem(Reg64.R10, OFF_TEXT_RESIZE_TOTAL_COUNT);
+
+            // Only eligible to skip when SetText proved v6 (r14b) == 0 and both current dimensions are > 1px (loaded font).
+            e.Mov32(Reg64.Rax, Reg64.R14);
+            e.Test32Imm(Reg64.Rax, 0xFF);
+            e.Jcc(CondCode.Ne, lblMeasureAndStore);
+
+            e.Load16ZeroExtend(Reg64.Rax, Reg64.Rcx, 0xA0);
+            e.Cmp32Imm(Reg64.Rax, 1);
+            e.Jcc(CondCode.Be, lblMeasureAndStore);
+            e.Load16ZeroExtend(Reg64.Rax, Reg64.Rcx, 0xA2);
+            e.Cmp32Imm(Reg64.Rax, 1);
+            e.Jcc(CondCode.Be, lblMeasureAndStore);
+
+            e.CallLabel(lblHashRoutine);
+            e.Test64(Reg64.Rax, Reg64.Rax);
+            e.Jcc(CondCode.E, lblMeasureAndStore);
+
+            e.Cmp64Mem(Reg64.Rcx, Reg64.R9, 0);
+            e.Jcc(CondCode.Ne, lblMeasureAndStore);
+            e.Cmp64Mem(Reg64.Rax, Reg64.R9, 8);
+            e.Jcc(CondCode.Ne, lblMeasureAndStore);
+
+            e.Inc64Mem(Reg64.R10, OFF_TEXT_RESIZE_HIT_COUNT);
+            e.Bind(lblRet);
+            e.Ret();
+
+            // Miss or changed text: 1 push (8B) + 8B return addr = 16B aligned; sub rsp, 0x20 provides x64 shadow space.
+            e.Bind(lblMeasureAndStore);
+            e.Push(Reg64.Rbx);
+            e.SubImm64(Reg64.Rsp, 0x20);
+            e.Mov64(Reg64.Rbx, Reg64.Rcx);
+            e.CallMem64(Reg64.R10, OFF_TEXT_RESIZE_TARGET_FN);
+
+            e.Mov64(Reg64.Rcx, Reg64.Rbx);
+            e.MovImm64(Reg64.R10, statePtr);
+
+            e.Load16ZeroExtend(Reg64.Rax, Reg64.Rcx, 0xA0);
+            e.Cmp32Imm(Reg64.Rax, 1);
+            e.Jcc(CondCode.Be, lblSkipCacheStore);
+            e.Load16ZeroExtend(Reg64.Rax, Reg64.Rcx, 0xA2);
+            e.Cmp32Imm(Reg64.Rax, 1);
+            e.Jcc(CondCode.Be, lblSkipCacheStore);
+
+            e.CallLabel(lblHashRoutine);
+            e.Test64(Reg64.Rax, Reg64.Rax);
+            e.Jcc(CondCode.E, lblSkipCacheStore);
+            e.Store64(Reg64.R9, 0, Reg64.Rcx);
+            e.Store64(Reg64.R9, 8, Reg64.Rax);
+
+            e.Bind(lblSkipCacheStore);
+            e.AddImm64(Reg64.Rsp, 0x20);
+            e.Pop(Reg64.Rbx);
+            e.Ret();
+
+            e.Bind(lblTailOriginal);
+            e.JmpMem64(Reg64.R10, OFF_TEXT_RESIZE_TARGET_FN);
+
+            // Leaf hash helper: inputs RCX = AtkTextNode*, R10 = statePtr (both preserved).
+            // Returns RAX = non-zero StateHash (or 0 if uncacheable/empty/>256B), R9 = 16-byte slotPtr in TextResizeTable.
+            e.Bind(lblHashRoutine);
+            var lblStrLoop     = e.DefineLabel();
+            var lblStrDone     = e.DefineLabel();
+            var lblUncacheable = e.DefineLabel();
+            var lblHashNonZero = e.DefineLabel();
+
+            e.Load64(Reg64.R8, Reg64.Rcx, 0xD0);
+            e.Test64(Reg64.R8, Reg64.R8);
+            e.Jcc(CondCode.E, lblUncacheable);
+            e.Load8ZeroExtend(Reg64.Rdx, Reg64.R8, 0);
+            e.Test32(Reg64.Rdx, Reg64.Rdx);
+            e.Jcc(CondCode.E, lblUncacheable);
+
+            e.MovImm64(Reg64.R11, unchecked((long)0x9E3779B97F4A7C15UL));
+
+            e.Load64(Reg64.Rax, Reg64.Rcx, 0x60);
+            e.Xor64(Reg64.Rax, Reg64.R11);
+            e.Imul64(Reg64.Rax, Reg64.R11);
+
+            e.Load64(Reg64.Rdx, Reg64.Rcx, 0x68);
+            e.Xor64(Reg64.Rax, Reg64.Rdx);
+            e.Imul64(Reg64.Rax, Reg64.R11);
+
+            e.Load32(Reg64.Rdx, Reg64.Rcx, 0xA0);
+            e.Xor64(Reg64.Rax, Reg64.Rdx);
+            e.Imul64(Reg64.Rax, Reg64.R11);
+
+            e.Xor64(Reg64.Rax, Reg64.R8);
+            e.Imul64(Reg64.Rax, Reg64.R11);
+
+            e.Load32(Reg64.Rdx, Reg64.Rcx, 0x162);
+            e.Xor64(Reg64.Rax, Reg64.Rdx);
+            e.Imul64(Reg64.Rax, Reg64.R11);
+
+            e.Load32(Reg64.Rdx, Reg64.Rcx, 0x16C);
+            e.Xor64(Reg64.Rax, Reg64.Rdx);
+            e.Imul64(Reg64.Rax, Reg64.R11);
+
+            e.Load16ZeroExtend(Reg64.Rdx, Reg64.Rcx, 0x170);
+            e.Xor64(Reg64.Rax, Reg64.Rdx);
+            e.Imul64(Reg64.Rax, Reg64.R11);
+
+            e.Load64(Reg64.R9, Reg64.R10, OFF_TEXT_RESIZE_GLOBAL_SCALE_PTR);
+            e.Load32(Reg64.Rdx, Reg64.R9, 0);
+            e.Xor64(Reg64.Rax, Reg64.Rdx);
+            e.Imul64(Reg64.Rax, Reg64.R11);
+
+            e.Load32(Reg64.Rdx, Reg64.R10, OFF_FONT_GENERATION);
+            e.Xor64(Reg64.Rax, Reg64.Rdx);
+            e.Imul64(Reg64.Rax, Reg64.R11);
+
+            e.MovImm32(Reg64.R9, TEXT_RESIZE_MAX_STRING);
+            e.Bind(lblStrLoop);
+            e.Load8ZeroExtend(Reg64.Rdx, Reg64.R8, 0);
+            e.Test32(Reg64.Rdx, Reg64.Rdx);
+            e.Jcc(CondCode.E, lblStrDone);
+            e.Xor64(Reg64.Rax, Reg64.Rdx);
+            e.Imul64(Reg64.Rax, Reg64.R11);
+            e.AddImm64(Reg64.R8, 1);
+            e.Dec32(Reg64.R9);
+            e.Jcc(CondCode.Ne, lblStrLoop);
+
+            e.Bind(lblUncacheable);
+            e.Xor32(Reg64.Rax, Reg64.Rax);
+            e.Ret();
+
+            e.Bind(lblStrDone);
+            e.Mov64(Reg64.Rdx, Reg64.Rax);
+            e.Shr64(Reg64.Rdx, 32);
+            e.Xor64(Reg64.Rax, Reg64.Rdx);
+            e.Test64(Reg64.Rax, Reg64.Rax);
+            e.Jcc(CondCode.Ne, lblHashNonZero);
+            e.MovImm32(Reg64.Rax, 1);
+
+            e.Bind(lblHashNonZero);
+            // Compute 16K direct-mapped 16-byte slot in r9: (rcx * Fib64 >> 50) << 4 + TextResizeTablePtr.
+            e.Mov64(Reg64.R9, Reg64.Rcx);
+            e.Imul64(Reg64.R9, Reg64.R11);
+            e.Shr64(Reg64.R9, 50);
+            e.Shl64(Reg64.R9, 4);
+            e.Load64(Reg64.Rdx, Reg64.R10, OFF_TEXT_RESIZE_TABLE_PTR);
+            e.Add64(Reg64.R9, Reg64.Rdx);
+            e.Ret();
         }
     }
 }

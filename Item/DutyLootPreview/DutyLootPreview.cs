@@ -1,3 +1,5 @@
+using System.Text;
+using System.Threading;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI;
@@ -64,6 +66,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
     private uint                        activeDutyID;
     private bool                        exchangeDataPending;
     private long                        nextExchangeRetryAt;
+    private static ulong                cachedDutyConditionPair;
 
     public DutyLootPreview
     (
@@ -195,14 +198,24 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
 
     private static uint ToContentFinderConditionID(uint dutyID)
     {
-        if (dutyID == 0 || LuminaGetter.TryGetRow<ContentFinderConditionSheet>(dutyID, out _))
+        if (dutyID == 0)
         {
-            return dutyID;
+            return 0;
         }
 
-        return LuminaGetter.TryGetRow<InstanceContentSheet>(dutyID, out var instanceContent)
-            ? instanceContent.ContentFinderCondition.RowId
-            : dutyID;
+        var cached = Volatile.Read(ref cachedDutyConditionPair);
+        if ((uint)(cached >> 32) == dutyID)
+        {
+            return (uint)cached;
+        }
+
+        var resolved = LuminaGetter.TryGetRow<ContentFinderConditionSheet>(dutyID, out _)
+            ? dutyID
+            : LuminaGetter.TryGetRow<InstanceContentSheet>(dutyID, out var instanceContent)
+                ? instanceContent.ContentFinderCondition.RowId
+                : dutyID;
+        Volatile.Write(ref cachedDutyConditionPair, ((ulong)dutyID << 32) | resolved);
+        return resolved;
     }
 
     private void ToggleWindow()
@@ -219,6 +232,8 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
     private sealed class DutyLootTodoOverlayNode : OverlayNode
     {
         private readonly IconButtonNode todoButton;
+        private uint                    cachedDutyConditionID;
+        private byte[]                  cachedDutyNameUTF8 = [];
 
         public DutyLootTodoOverlayNode(DutyLootPreview module)
         {
@@ -294,19 +309,29 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
             }
         }
 
-        private static AtkResNode* FindDutyNameNode(AddonToDoList* addon)
+        private AtkResNode* FindDutyNameNode(AddonToDoList* addon)
         {
             var game = GameMain.Instance();
-            if (addon == null || game == null ||
-                !LuminaGetter.TryGetRow<ContentFinderConditionSheet>(
-                    ToContentFinderConditionID((uint)game->CurrentContentFinderConditionId),
-                    out var duty))
+            if (addon == null || game == null)
             {
                 return null;
             }
 
-            var dutyName = duty.Name.ToString();
-            if (dutyName.Length == 0)
+            var conditionID = ToContentFinderConditionID((uint)game->CurrentContentFinderConditionId);
+            if (conditionID == 0)
+            {
+                return null;
+            }
+
+            if (conditionID != cachedDutyConditionID)
+            {
+                cachedDutyConditionID = conditionID;
+                cachedDutyNameUTF8    = LuminaGetter.TryGetRow<ContentFinderConditionSheet>(conditionID, out var duty)
+                    ? Encoding.UTF8.GetBytes(duty.Name.ToString())
+                    : [];
+            }
+
+            if (cachedDutyNameUTF8.Length == 0)
             {
                 return null;
             }
@@ -316,7 +341,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
             {
                 var node = pointer.Value;
                 if (node != null && ((AtkResNode*)node)->IsVisible() &&
-                    node->NodeText.ToString().Contains(dutyName, StringComparison.Ordinal))
+                    node->NodeText.AsSpan().IndexOf(cachedDutyNameUTF8) >= 0)
                 {
                     result = (AtkResNode*)node;
                 }
