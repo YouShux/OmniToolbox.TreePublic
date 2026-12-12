@@ -10,11 +10,11 @@ using KamiToolKit.UI.Nodes;
 using Lumina.Text.ReadOnly;
 using OmenTools.Extensions;
 using OmenTools.Info.Game.Data;
-using OmenTools.OmenService;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using TreeToolKit;
+using TreeTools.Tooltips;
 
 namespace OmniToolbox.TreePublic;
 

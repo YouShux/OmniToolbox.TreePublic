@@ -7,7 +7,6 @@ using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
 using Microsoft.Win32.SafeHandles;
 using OmenTools;
-using OmenTools.OmenService;
 using TreeTools.Lifecycle;
 
 namespace OmniToolbox.TreePublic;
@@ -61,6 +60,9 @@ public sealed partial class FrameOptimization
         private const double PLAIN_PRESENT_DELAY_MS              = -0.5;
         private const string SMOOTH_MOTION_DLL                   = "NvPresent64.dll";
         private const int    MAX_PRESENT_SAMPLES                 = 512;
+        private const int    MAX_REFLEX_INIT_ATTEMPTS            = 5;
+        private const double REFLEX_INIT_RETRY_SECONDS           = 2d;
+        private const double REFLEX_SLEEP_RETRY_SECONDS          = 1d;
 
         private static readonly Guid   IIDD3D11Device = new("db6f6ddb-ac77-4e88-8253-819df9bbf140");
         private static readonly string EXEName        = Path.GetFileName(Process.GetCurrentProcess().MainModule?.FileName) ?? "ffxiv_dx11.exe";
@@ -72,7 +74,9 @@ public sealed partial class FrameOptimization
 
         private Hook<SwapChain.Delegates.Present>? presentHook;
         private NvReflexSession?                   reflex;
-        private bool                               reflexTried;
+        private int                                reflexInitAttempts;
+        private DateTime                           nextReflexInitUTC       = DateTime.MinValue;
+        private DateTime                           nextReflexSleepRetryUTC = DateTime.MinValue;
         private volatile bool                      reflexLive;
         private (bool LowLatency, bool Boost, uint IntervalUS)? reflexApplied;
         private DateTime                           reflexAppliedAtUTC;
@@ -285,12 +289,13 @@ public sealed partial class FrameOptimization
 
         public void Update(DateTime nowUTC)
         {
-            EnsureReflex(nowUTC);
             if (nowUTC >= nextDisplayCheckUTC)
             {
                 nextDisplayCheckUTC = nowUTC.AddSeconds(1d);
                 CheckDisplay(nowUTC);
             }
+
+            EnsureReflex(nowUTC);
 
             if (nowUTC >= nextStatusPollUTC)
             {
@@ -305,26 +310,31 @@ public sealed partial class FrameOptimization
             var renderedCap = GetCurrentCap().Rendered;
             var shouldRun = profile.Reflex != ReflexMode.Off || renderedCap > 0f;
 
-            if (shouldRun && reflex is null && !reflexTried)
+            if (shouldRun && reflex is null && reflexInitAttempts < MAX_REFLEX_INIT_ATTEMPTS && nowUTC >= nextReflexInitUTC)
             {
-                reflexTried = true;
+                nextReflexInitUTC = nowUTC.AddSeconds(REFLEX_INIT_RETRY_SECONDS);
                 var device = Device.Instance();
                 var forwarder = device != null ? (nint)device->D3D11Forwarder : nint.Zero;
-                var d3d11Device = nint.Zero;
-                if (forwarder != nint.Zero && Marshal.QueryInterface(forwarder, in IIDD3D11Device, out d3d11Device) != 0)
+                if (forwarder != nint.Zero)
                 {
-                    d3d11Device = nint.Zero;
-                }
-
-                reflex = NvReflexSession.TryCreate(d3d11Device, out var reflexError);
-                if (reflex is null)
-                {
-                    if (d3d11Device != nint.Zero)
+                    reflexInitAttempts++;
+                    var d3d11Device = nint.Zero;
+                    if (Marshal.QueryInterface(forwarder, in IIDD3D11Device, out d3d11Device) != 0)
                     {
-                        Marshal.Release(d3d11Device);
+                        d3d11Device = nint.Zero;
                     }
 
-                    DalamudServices.PluginLog.Debug($"[FrameOptimization] NVIDIA Reflex unavailable: {reflexError}");
+                    reflex = NvReflexSession.TryCreate(d3d11Device, out var reflexError);
+                    if (reflex is null)
+                    {
+                        if (d3d11Device != nint.Zero)
+                        {
+                            Marshal.Release(d3d11Device);
+                        }
+
+                        DalamudServices.PluginLog.Debug(
+                            $"[FrameOptimization] NVIDIA Reflex unavailable (attempt {reflexInitAttempts}/{MAX_REFLEX_INIT_ATTEMPTS}): {reflexError}");
+                    }
                 }
             }
 
@@ -347,19 +357,25 @@ public sealed partial class FrameOptimization
                 yieldingToBackground,
                 reflexApplied);
 
-            if (!reflexApplied.HasValue || reflexApplied.Value != desired)
+            if ((!reflexApplied.HasValue || reflexApplied.Value != desired) && nowUTC >= nextReflexSleepRetryUTC)
             {
                 var status = reflex.SetSleepMode(desired.LowLatency, desired.Boost, desired.IntervalUS);
-                reflexApplied      = desired;
-                reflexAppliedAtUTC = nowUTC;
-                reflexLive         = activeShouldRun;
-                if (status != 0)
+                if (status == 0)
                 {
+                    reflexApplied      = desired;
+                    reflexAppliedAtUTC = nowUTC;
+                    reflexLive         = activeShouldRun;
+                }
+                else
+                {
+                    reflexApplied           = null;
+                    reflexLive              = false;
+                    nextReflexSleepRetryUTC = nowUTC.AddSeconds(REFLEX_SLEEP_RETRY_SECONDS);
                     DalamudServices.PluginLog.Debug(
                         $"[FrameOptimization] Reflex SetSleepMode failed with status {status} (lowLatency={desired.LowLatency}, boost={desired.Boost}, intervalUS={desired.IntervalUS}).");
                 }
             }
-            else
+            else if (reflexApplied.HasValue && reflexApplied.Value == desired)
             {
                 reflexLive = activeShouldRun;
             }
@@ -369,12 +385,12 @@ public sealed partial class FrameOptimization
         }
 
         private static bool IsYieldingToBackground() =>
-            !GameState.IsForeground || BackgroundPowerSaver.IsControllingBackgroundFPS;
+            BackgroundPowerSaver.IsGameInBackground() || BackgroundPowerSaver.IsControllingBackgroundFPS;
 
         private void PollReflexSleepStatus(DateTime nowUTC)
         {
             var session = reflex;
-            if (session is null || !reflexLive || !GameState.IsForeground)
+            if (session is null || !reflexLive || BackgroundPowerSaver.IsGameInBackground())
             {
                 return;
             }
@@ -533,7 +549,7 @@ public sealed partial class FrameOptimization
                 }
             }
 
-            if (GameState.IsForeground && liveVRR is { Status: 0 } vrr)
+            if (!BackgroundPowerSaver.IsGameInBackground() && liveVRR is { Status: 0 } vrr)
             {
                 return vrr.Active;
             }

@@ -1,4 +1,5 @@
 using System.Threading;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
 using FFXIVClientStructs.FFXIV.Client.Graphics.PostEffect;
@@ -20,8 +21,48 @@ public sealed partial class FrameOptimization
         bool Stable
     );
 
+    internal readonly record struct ResolutionLockState
+    (
+        DLSSResolutionMode Mode,
+        float              CustomScale,
+        bool               LockResolution,
+        uint               OutputHeight,
+        uint               RenderHeight,
+        ushort             RTMMinRenderHeight,
+        ushort             RTMMaxRenderHeight,
+        ushort             RTMRenderHeight,
+        ushort?            RTMAppliedHeight,
+        uint               RTMResolutionHeight,
+        uint?              ExactLockedHeight
+    );
+
     private sealed unsafe class DLSSController : IDisposable
     {
+        private readonly record struct LockedResolutionTarget
+        (
+            uint               OutputWidth,
+            uint               OutputHeight,
+            DLSSResolutionMode Mode,
+            float              CustomScaleKey,
+            uint               LockedHeight
+        );
+
+        private readonly record struct RecoveryEpoch
+        (
+            uint               OutputWidth,
+            uint               OutputHeight,
+            DLSSResolutionMode Mode,
+            float              CustomScaleKey
+        );
+
+        private const int    MAX_RECOVERY_ATTEMPTS          = 3;
+        private const uint   EXACT_HEIGHT_TOLERANCE         = 2U;
+        private const byte   DLSS_FLAG_PENDING_OR_CREATING  = 0x30;
+        private const double APPLY_RETRY_COOLDOWN_SECONDS   = 1.0d;
+        private const double VERIFY_APPLY_DELAY_SECONDS     = 1.5d;
+        private const double STEADY_CHECK_COOLDOWN_SECONDS  = 1.5d;
+        private const double CREATE_BUSY_WAIT_LIMIT_SECONDS = 1.0d;
+
         private delegate byte DLSSRangeCallbackDelegate(uint* displaySize, uint* optimal, uint* min, uint* max);
         private delegate byte DLSSCreateFeatureDelegate(Dlss* dlss);
         private delegate byte DLSSEvaluateDelegate(byte* args);
@@ -40,13 +81,19 @@ public sealed partial class FrameOptimization
         private DlssQualityPreset? originalQualityPreset;
         private bool               active              = true;
         private bool               pendingApply        = true;
+        private bool               pendingFullResize;
         private bool               forceRecreate       = true;
         private DateTime           lastApplyRequestUTC = DateTime.MinValue;
         private DateTime?          verifyApplyAtUTC;
+        private DateTime?          createBusySinceUTC;
         private DateTime           nextStatsUTC        = DateTime.UtcNow.AddSeconds(1d);
-        private long               selectCalls;
-        private long               selectCallsAtApply;
+        private long               rangeCalls;
+        private long               rangeCallsAtApply;
         private (byte Upscale, bool DynamicActive)? lastWatch;
+        private LockedResolutionTarget? lockedTarget;
+        private RecoveryEpoch?          lastRecoveryEpoch;
+        private int                     recoveryAttempts;
+        private bool                    wasRenderPaused;
 
         private long evalCount;
         private int  sizeChanges;
@@ -129,73 +176,125 @@ public sealed partial class FrameOptimization
         {
             if (rebuild)
             {
-                forceRecreate = true;
-                pendingApply  = true;
+                lock (statsGate)
+                {
+                    lockedTarget = null;
+                }
+
+                ResetRecoveryState();
+                pendingFullResize = false;
+                forceRecreate     = true;
+                pendingApply      = true;
             }
         }
 
         public void Update(DateTime nowUTC)
         {
             var graphicsConfig = GraphicsConfig.Instance();
+            var profile = profileProvider();
             if (graphicsConfig != null)
             {
                 var current = (graphicsConfig->GraphicsRezoUpscaleType, graphicsConfig->DynamicRezoActive);
                 if (lastWatch is { } prev && prev != current)
                 {
-                    var profile = profileProvider();
+                    ResetRecoveryState();
                     if (profile.Mode != DLSSResolutionMode.GameDefault)
                     {
-                        pendingApply = true;
+                        pendingFullResize = false;
+                        forceRecreate     = true;
+                        pendingApply      = true;
                     }
                 }
 
                 lastWatch = current;
             }
 
-            // 后台关闭 3D 渲染期间 DLSS 回调不会执行，暂停分辨率重建请求与 3 秒兜底校验，恢复渲染后再执行。
+            // 后台关闭 3D 渲染或过图切换期间 DLSS 回调不稳定，暂停分辨率重建请求与校验，恢复后再执行。
             var renderManager = Manager.Instance();
-            if (renderManager != null && renderManager->Is3DRenderingDisabled)
+            var isLoading = DalamudServices.Condition[ConditionFlag.BetweenAreas] ||
+                DalamudServices.Condition[ConditionFlag.BetweenAreas51];
+            if (renderManager != null && renderManager->Is3DRenderingDisabled || isLoading)
             {
+                wasRenderPaused = true;
                 if (verifyApplyAtUTC.HasValue)
                 {
-                    verifyApplyAtUTC = null;
-                    pendingApply     = true;
+                    verifyApplyAtUTC  = null;
+                    pendingFullResize = false;
+                    forceRecreate     = true;
+                    pendingApply      = true;
                 }
 
                 if (nowUTC >= nextStatsUTC)
                 {
                     nextStatsUTC = nowUTC.AddSeconds(1d);
-                    RefreshStatus();
+                    _            = RefreshStatus();
                 }
 
                 return;
             }
 
-            if (pendingApply && HooksReady && (nowUTC - lastApplyRequestUTC).TotalSeconds > 1d &&
-                TryRequestResolutionChange(nowUTC))
+            if (wasRenderPaused)
             {
-                pendingApply       = false;
-                selectCallsAtApply = Interlocked.Read(ref selectCalls);
-                verifyApplyAtUTC   = nowUTC.AddSeconds(3d);
+                wasRenderPaused = false;
+                ResetRecoveryState();
+                nextStatsUTC = nowUTC;
+            }
+
+            // DynamicRezoActive 为 false 时游戏原生 Dlss::UpdateSettings 会忽略 DlssQuality 并强制 DLAA，待激活后再发起重建。
+            var canApply = HooksReady &&
+                graphicsConfig != null &&
+                graphicsConfig->GraphicsRezoUpscaleType == 2 &&
+                (profile.Mode == DLSSResolutionMode.GameDefault || graphicsConfig->DynamicRezoActive);
+
+            if (pendingApply && canApply && (nowUTC - lastApplyRequestUTC).TotalSeconds >= APPLY_RETRY_COOLDOWN_SECONDS)
+            {
+                // 等待 UpdateSettingsDetour 同步 DlssQuality/Applied，且 NGX 未处于待创建/创建中（Flags 0x10/0x20），再触发范围回调。
+                var syncBusy = dlssInstance == null ||
+                    forceRecreate ||
+                    ((byte)dlssInstance->Flags & DLSS_FLAG_PENDING_OR_CREATING) != 0;
+                if (syncBusy)
+                {
+                    createBusySinceUTC ??= nowUTC;
+                }
+                else
+                {
+                    createBusySinceUTC = null;
+                }
+
+                if ((!syncBusy || (nowUTC - createBusySinceUTC!.Value).TotalSeconds >= CREATE_BUSY_WAIT_LIMIT_SECONDS) &&
+                    TryRequestResolutionChange(nowUTC, profile, pendingFullResize))
+                {
+                    createBusySinceUTC = null;
+                    pendingApply       = false;
+                    pendingFullResize  = false;
+                    rangeCallsAtApply  = Interlocked.Read(ref rangeCalls);
+                    verifyApplyAtUTC   = nowUTC.AddSeconds(VERIFY_APPLY_DELAY_SECONDS);
+                }
             }
 
             if (verifyApplyAtUTC is { } verifyAt && nowUTC >= verifyAt)
             {
                 verifyApplyAtUTC = null;
-                if (Interlocked.Read(ref selectCalls) == selectCallsAtApply &&
-                    graphicsConfig != null &&
-                    graphicsConfig->GraphicsRezoUpscaleType == 2)
+                if (canApply)
                 {
-                    var rtm = RenderTargetManager.Instance();
-                    var device = Device.Instance();
-                    if (rtm != null && device != null && nativeLayout.RTMAppliedHeightOffset is { } appliedHeightOffset)
+                    var rangeStalled = Interlocked.Read(ref rangeCalls) == rangeCallsAtApply;
+                    var lockDrifted = TryBuildResolutionLockState(profile, includeEvaluatedHeight: false, out var lockState, out var epoch) &&
+                        NeedsResolutionLockReapply(in lockState);
+                    if (lockDrifted)
                     {
-                        var appliedHeight = *(ushort*)((byte*)rtm + appliedHeightOffset);
-                        if (appliedHeight > 1)
-                        {
-                            device->RequestResolutionChange = 1;
-                            rtm->RenderHeight               = (ushort)(appliedHeight - 1);
-                        }
+                        SyncRecoveryEpoch(epoch);
+                    }
+
+                    if ((rangeStalled || lockDrifted) && recoveryAttempts < MAX_RECOVERY_ATTEMPTS)
+                    {
+                        recoveryAttempts++;
+                        forceRecreate     = true;
+                        pendingFullResize = recoveryAttempts >= 2;
+                        pendingApply      = true;
+                    }
+                    else if (!rangeStalled && !lockDrifted)
+                    {
+                        recoveryAttempts = 0;
                     }
                 }
             }
@@ -203,24 +302,161 @@ public sealed partial class FrameOptimization
             if (nowUTC >= nextStatsUTC)
             {
                 nextStatsUTC = nowUTC.AddSeconds(1d);
-                RefreshStatus();
+                var hadEvalSamples = RefreshStatus();
+                if (!pendingApply && !verifyApplyAtUTC.HasValue && canApply &&
+                    (nowUTC - lastApplyRequestUTC).TotalSeconds >= STEADY_CHECK_COOLDOWN_SECONDS &&
+                    TryBuildResolutionLockState(profile, hadEvalSamples, out var lockState, out var epoch))
+                {
+                    SyncRecoveryEpoch(epoch);
+                    if (!NeedsResolutionLockReapply(in lockState))
+                    {
+                        recoveryAttempts = 0;
+                    }
+                    else if (recoveryAttempts < MAX_RECOVERY_ATTEMPTS)
+                    {
+                        recoveryAttempts++;
+                        forceRecreate     = true;
+                        pendingFullResize = recoveryAttempts >= 2;
+                        pendingApply      = true;
+                    }
+                }
             }
         }
 
-        private bool TryRequestResolutionChange(DateTime nowUTC)
+        private void ResetRecoveryState()
         {
+            recoveryAttempts   = 0;
+            lastRecoveryEpoch  = null;
+            createBusySinceUTC = null;
+        }
+
+        private void SyncRecoveryEpoch(RecoveryEpoch epoch)
+        {
+            if (lastRecoveryEpoch != epoch)
+            {
+                lastRecoveryEpoch = epoch;
+                recoveryAttempts  = 0;
+            }
+        }
+
+        private bool TryRequestResolutionChange
+        (
+            DateTime         nowUTC,
+            EffectiveProfile profile,
+            bool             fullResize
+        )
+        {
+            var rtm = RenderTargetManager.Instance();
             var device = Device.Instance();
-            if (device == null || RenderTargetManager.Instance() == null)
+            if (rtm == null || device == null)
             {
                 return false;
             }
 
-            lastApplyRequestUTC             = nowUTC;
+            lastApplyRequestUTC = nowUTC;
+
+            var graphicsConfig = GraphicsConfig.Instance();
+            var appliedHeight = nativeLayout.RTMAppliedHeightOffset is { } appliedHeightOffset
+                ? *(ushort*)((byte*)rtm + appliedHeightOffset)
+                : (ushort)0;
+
+            // 优先通过 RTM::RenderHeight 差异触发原生动态分辨率回调（Device+0x30），免去整条 SwapChain 重建；重试升级时再走 RequestResolutionChange。
+            if (!fullResize && appliedHeight > 1 && graphicsConfig != null && graphicsConfig->DynamicRezoActive)
+            {
+                rtm->RenderHeight = ComputeRenderHeightNudge(appliedHeight, device->Height, profile.LockResolution, profile.Mode);
+                return true;
+            }
+
             device->RequestResolutionChange = 1;
+            if (appliedHeight > 1)
+            {
+                rtm->RenderHeight = ComputeRenderHeightNudge(appliedHeight, device->Height, profile.LockResolution, profile.Mode);
+            }
+
             return true;
         }
 
-        private void RefreshStatus()
+        internal static ushort ComputeRenderHeightNudge
+        (
+            ushort             appliedHeight,
+            uint               outputHeight,
+            bool               lockResolution,
+            DLSSResolutionMode mode
+        )
+        {
+            if ((!lockResolution || mode == DLSSResolutionMode.GameDefault) &&
+                outputHeight > 0U &&
+                appliedHeight >= outputHeight &&
+                appliedHeight < ushort.MaxValue)
+            {
+                return (ushort)(appliedHeight + 1);
+            }
+
+            return appliedHeight > 1 ? (ushort)(appliedHeight - 1) : (ushort)2;
+        }
+
+        private bool TryBuildResolutionLockState
+        (
+            EffectiveProfile        profile,
+            bool                    includeEvaluatedHeight,
+            out ResolutionLockState state,
+            out RecoveryEpoch       epoch
+        )
+        {
+            state = default;
+            epoch = default;
+
+            if (!profile.LockResolution || profile.Mode == DLSSResolutionMode.GameDefault)
+            {
+                return false;
+            }
+
+            var rtm = RenderTargetManager.Instance();
+            var device = Device.Instance();
+            if (rtm == null || device == null)
+            {
+                return false;
+            }
+
+            var status = Status;
+            var outW = status.OutputWidth != 0U ? status.OutputWidth : device->Width;
+            var outH = status.OutputHeight != 0U ? status.OutputHeight : device->Height;
+            var customScaleKey = profile.Mode == DLSSResolutionMode.Custom ? profile.CustomScale : 0f;
+
+            uint? exactLockedHeight = null;
+            lock (statsGate)
+            {
+                if (lockedTarget is { } target &&
+                    target.OutputWidth == outW &&
+                    target.OutputHeight == outH &&
+                    target.Mode == profile.Mode &&
+                    MathF.Abs(target.CustomScaleKey - customScaleKey) < 0.0001f)
+                {
+                    exactLockedHeight = target.LockedHeight;
+                }
+            }
+
+            ushort? appliedHeight = nativeLayout.RTMAppliedHeightOffset is { } appliedHeightOffset
+                ? *(ushort*)((byte*)rtm + appliedHeightOffset)
+                : null;
+
+            state = new(
+                Mode: profile.Mode,
+                CustomScale: profile.CustomScale,
+                LockResolution: profile.LockResolution,
+                OutputHeight: outH,
+                RenderHeight: includeEvaluatedHeight ? status.RenderHeight : 0U,
+                RTMMinRenderHeight: rtm->MinRenderHeight,
+                RTMMaxRenderHeight: rtm->MaxRenderHeight,
+                RTMRenderHeight: rtm->RenderHeight,
+                RTMAppliedHeight: appliedHeight,
+                RTMResolutionHeight: rtm->Resolution_Height,
+                ExactLockedHeight: exactLockedHeight);
+            epoch = new(outW, outH, profile.Mode, customScaleKey);
+            return true;
+        }
+
+        private bool RefreshStatus()
         {
             long count;
             int changes;
@@ -261,6 +497,7 @@ public sealed partial class FrameOptimization
                 OutputWidth: outW,
                 OutputHeight: outH,
                 Stable: count > 0L && changes == 0 && minH == maxH && minW == maxW);
+            return count > 0L;
         }
 
         private bool UpdateSettingsDetour
@@ -271,7 +508,6 @@ public sealed partial class FrameOptimization
         )
         {
             dlssInstance = dlss;
-            Interlocked.Increment(ref selectCalls);
 
             var graphicsConfig = GraphicsConfig.Instance();
             var profile = profileProvider();
@@ -295,9 +531,12 @@ public sealed partial class FrameOptimization
                     }
                 }
 
-                if (forceRecreate && active && graphicsConfig != null && graphicsConfig->GraphicsRezoUpscaleType == 2)
+                // 仅在 NGX 未处于待创建/创建中（Flags 0x10/0x20 均清零）时消费 forceRecreate，避免跳过 Applied 同步。
+                if (forceRecreate && active && graphicsConfig != null && graphicsConfig->GraphicsRezoUpscaleType == 2 &&
+                    (!overrideActive || graphicsConfig->DynamicRezoActive) &&
+                    ((byte)dlss->Flags & DLSS_FLAG_PENDING_OR_CREATING) == 0)
                 {
-                    forceRecreate            = false;
+                    forceRecreate             = false;
                     dlss->Applied.OutputWidth = uint.MaxValue;
                 }
 
@@ -345,12 +584,14 @@ public sealed partial class FrameOptimization
             uint* max
         )
         {
+            Interlocked.Increment(ref rangeCalls);
             var result = rangeCallbackHook!.Original(displaySize, optimal, min, max);
             if (result == 0 || displaySize == null || optimal == null || min == null || max == null)
             {
                 return result;
             }
 
+            var graphicsConfig = GraphicsConfig.Instance();
             var profile = profileProvider();
             if (active && profile.Mode != DLSSResolutionMode.GameDefault && profile.LockResolution &&
                 optimal[0] != 0U && optimal[1] != 0U)
@@ -366,6 +607,19 @@ public sealed partial class FrameOptimization
 
                 min[0] = max[0] = optimal[0];
                 min[1] = max[1] = lockedHeight;
+
+                if (!forceRecreate &&
+                    graphicsConfig != null && graphicsConfig->GraphicsRezoUpscaleType == 2 &&
+                    graphicsConfig->DynamicRezoActive && displaySize[0] != 0U && displaySize[1] != 0U &&
+                    TryGetExpectedHeightBand(profile.Mode, profile.CustomScale, displaySize[1], out var expectedHeight, out var expectedTolerance) &&
+                    !IsHeightOutsideTolerance(lockedHeight, expectedHeight, expectedTolerance))
+                {
+                    var customScaleKey = profile.Mode == DLSSResolutionMode.Custom ? profile.CustomScale : 0f;
+                    lock (statsGate)
+                    {
+                        lockedTarget = new(displaySize[0], displaySize[1], profile.Mode, customScaleKey, lockedHeight);
+                    }
+                }
             }
 
             return result;
@@ -484,9 +738,20 @@ public sealed partial class FrameOptimization
                 }
 
                 var device = Device.Instance();
-                if (device != null && RenderTargetManager.Instance() != null)
+                var rtm = RenderTargetManager.Instance();
+                if (device != null && rtm != null)
                 {
-                    device->RequestResolutionChange = 1;
+                    var appliedHeight = nativeLayout.RTMAppliedHeightOffset is { } appliedHeightOffset
+                        ? *(ushort*)((byte*)rtm + appliedHeightOffset)
+                        : (ushort)0;
+                    if (appliedHeight > 1 && graphicsConfig != null && graphicsConfig->DynamicRezoActive)
+                    {
+                        rtm->RenderHeight = ComputeRenderHeightNudge(appliedHeight, device->Height, lockResolution: false, DLSSResolutionMode.GameDefault);
+                    }
+                    else
+                    {
+                        device->RequestResolutionChange = 1;
+                    }
                 }
             }
             catch
@@ -550,6 +815,112 @@ public sealed partial class FrameOptimization
             };
         }
 
+        internal static bool NeedsResolutionLockReapply(in ResolutionLockState state)
+        {
+            if (!state.LockResolution || state.Mode == DLSSResolutionMode.GameDefault)
+            {
+                return false;
+            }
+
+            if (state.RTMMinRenderHeight != 0 && state.RTMMaxRenderHeight != 0 &&
+                state.RTMMinRenderHeight != state.RTMMaxRenderHeight)
+            {
+                return true;
+            }
+
+            var hasExpectedBand = TryGetExpectedHeightBand(
+                state.Mode,
+                state.CustomScale,
+                state.OutputHeight,
+                out var expectedHeight,
+                out var expectedTolerance);
+
+            uint targetHeight;
+            uint tolerance;
+            if (state.ExactLockedHeight is { } exactHeight && exactHeight != 0U &&
+                (!hasExpectedBand || !IsHeightOutsideTolerance(exactHeight, expectedHeight, expectedTolerance)))
+            {
+                targetHeight = exactHeight;
+                tolerance    = EXACT_HEIGHT_TOLERANCE;
+            }
+            else if (hasExpectedBand)
+            {
+                targetHeight = expectedHeight;
+                tolerance    = expectedTolerance;
+            }
+            else
+            {
+                return false;
+            }
+
+            return IsHeightOutsideTolerance(state.RTMMaxRenderHeight, targetHeight, tolerance) ||
+                IsHeightOutsideTolerance(state.RTMRenderHeight, targetHeight, tolerance) ||
+                state.RTMAppliedHeight is { } appliedHeight &&
+                IsHeightOutsideTolerance(appliedHeight, targetHeight, tolerance) ||
+                IsHeightOutsideTolerance(state.RTMResolutionHeight, targetHeight, tolerance) ||
+                IsHeightOutsideTolerance(state.RenderHeight, targetHeight, tolerance);
+        }
+
+        private static bool TryGetExpectedHeightBand
+        (
+            DLSSResolutionMode mode,
+            float              customScale,
+            uint               outputHeight,
+            out uint           expectedHeight,
+            out uint           tolerance
+        )
+        {
+            expectedHeight = 0U;
+            tolerance      = 0U;
+            if (outputHeight == 0U)
+            {
+                return false;
+            }
+
+            var expectedScale = GetExpectedRenderScale(mode, customScale);
+            if (expectedScale <= 0.0)
+            {
+                return false;
+            }
+
+            expectedHeight = (uint)Math.Max(1.0, Math.Round(outputHeight * expectedScale));
+            tolerance      = Math.Max(8U, (uint)Math.Ceiling(outputHeight * 0.02));
+            return true;
+        }
+
+        private static bool IsHeightOutsideTolerance
+        (
+            uint actualHeight,
+            uint expectedHeight,
+            uint tolerance
+        )
+        {
+            if (actualHeight == 0U)
+            {
+                return false;
+            }
+
+            var diff = actualHeight >= expectedHeight
+                ? actualHeight - expectedHeight
+                : expectedHeight - actualHeight;
+            return diff > tolerance;
+        }
+
+        private static double GetExpectedRenderScale
+        (
+            DLSSResolutionMode mode,
+            float              customScale
+        ) => mode switch
+        {
+            DLSSResolutionMode.DLAA             => 1.0,
+            DLSSResolutionMode.Quality          => 2.0 / 3.0,
+            DLSSResolutionMode.Balanced         => 0.58,
+            DLSSResolutionMode.Performance      => 0.5,
+            DLSSResolutionMode.UltraPerformance => 1.0 / 3.0,
+            DLSSResolutionMode.Custom           => Math.Clamp(customScale, 0.33f, 1.0f),
+            _                                   => 0.0
+        };
+
         internal static string FormatExpectedRenderSize
         (
             DLSSResolutionMode mode,
@@ -563,17 +934,7 @@ public sealed partial class FrameOptimization
                 return string.Empty;
             }
 
-            var scale = mode switch
-            {
-                DLSSResolutionMode.DLAA             => 1.0,
-                DLSSResolutionMode.Quality          => 2.0 / 3.0,
-                DLSSResolutionMode.Balanced         => 0.58,
-                DLSSResolutionMode.Performance      => 0.5,
-                DLSSResolutionMode.UltraPerformance => 1.0 / 3.0,
-                DLSSResolutionMode.Custom           => Math.Clamp(customPercent, 33f, 100f) / 100.0,
-                _                                   => 0.0
-            };
-
+            var scale = GetExpectedRenderScale(mode, customPercent / 100f);
             return scale > 0.0
                 ? $"{Math.Round(outWidth * scale):0}x{Math.Round(outHeight * scale):0}"
                 : string.Empty;
