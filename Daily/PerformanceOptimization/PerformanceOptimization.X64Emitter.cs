@@ -149,10 +149,31 @@ public sealed partial class PerformanceOptimization
             bytes.Add(ModRmReg(src, dst));
         }
 
+        public void Or64(Reg64 dst, Reg64 src)
+        {
+            EmitRex(w: true, reg: src, rm: dst);
+            bytes.Add(0x09);
+            bytes.Add(ModRmReg(src, dst));
+        }
+
+        public void And64(Reg64 dst, Reg64 src)
+        {
+            EmitRex(w: true, reg: src, rm: dst);
+            bytes.Add(0x21);
+            bytes.Add(ModRmReg(src, dst));
+        }
+
         public void Add64(Reg64 dst, Reg64 src)
         {
             EmitRex(w: true, reg: src, rm: dst);
             bytes.Add(0x01);
+            bytes.Add(ModRmReg(src, dst));
+        }
+
+        public void Sub64(Reg64 dst, Reg64 src)
+        {
+            EmitRex(w: true, reg: src, rm: dst);
+            bytes.Add(0x29);
             bytes.Add(ModRmReg(src, dst));
         }
 
@@ -241,6 +262,13 @@ public sealed partial class PerformanceOptimization
             bytes.Add(count);
         }
 
+        public void Shl64ByCl(Reg64 dst)
+        {
+            EmitRex(w: true, rm: dst);
+            bytes.Add(0xD3);
+            bytes.Add((byte)(0xE0 | ((int)dst & 7)));
+        }
+
         public void Shr64(Reg64 dst, byte count)
         {
             EmitRex(w: true, rm: dst);
@@ -300,6 +328,48 @@ public sealed partial class PerformanceOptimization
             bytes.Add(0x0F);
             bytes.Add(0xB6);
             EmitMemModRm((int)dst & 7, baseReg, disp);
+        }
+
+        public void Load16ZeroExtend(Reg64 dst, Reg64 baseReg, int disp = 0)
+        {
+            EmitRexIfNeeded(reg: dst, rm: baseReg);
+            bytes.Add(0x0F);
+            bytes.Add(0xB7);
+            EmitMemModRm((int)dst & 7, baseReg, disp);
+        }
+
+        public void Load16SignExtend(Reg64 dst, Reg64 baseReg, int disp = 0)
+        {
+            EmitRexIfNeeded(reg: dst, rm: baseReg);
+            bytes.Add(0x0F);
+            bytes.Add(0xBF);
+            EmitMemModRm((int)dst & 7, baseReg, disp);
+        }
+
+        public void Load16ZeroExtendIndexed2(Reg64 dst, Reg64 baseReg, Reg64 idxReg)
+        {
+            if (idxReg == Reg64.Rsp)
+            {
+                throw new ArgumentException("RSP cannot be used as SIB index register.", nameof(idxReg));
+            }
+
+            EmitRexIfNeeded(reg: dst, index: idxReg, rm: baseReg);
+            bytes.Add(0x0F);
+            bytes.Add(0xB7);
+            EmitSibIndexed2((int)dst & 7, baseReg, idxReg);
+        }
+
+        public void Store16Indexed2(Reg64 baseReg, Reg64 idxReg, Reg64 src)
+        {
+            if (idxReg == Reg64.Rsp)
+            {
+                throw new ArgumentException("RSP cannot be used as SIB index register.", nameof(idxReg));
+            }
+
+            bytes.Add(0x66);
+            EmitRexIfNeeded(reg: src, index: idxReg, rm: baseReg);
+            bytes.Add(0x89);
+            EmitSibIndexed2((int)src & 7, baseReg, idxReg);
         }
 
         public void Load64Indexed8(Reg64 dst, Reg64 baseReg, Reg64 idxReg)
@@ -714,6 +784,23 @@ public sealed partial class PerformanceOptimization
             bytes.Add(sib);
         }
 
+        private void EmitSibIndexed2(int regField, Reg64 baseReg, Reg64 idxReg)
+        {
+            var baseLow = (int)baseReg & 7;
+            var idxLow  = (int)idxReg & 7;
+            var sib     = (byte)(0x40 | (idxLow << 3) | baseLow);
+            if (baseLow == 5)
+            {
+                bytes.Add((byte)(0x44 | (regField << 3)));
+                bytes.Add(sib);
+                bytes.Add(0);
+                return;
+            }
+
+            bytes.Add((byte)(0x04 | (regField << 3)));
+            bytes.Add(sib);
+        }
+
         private void EmitInt32(int value)
         {
             Span<byte> buf = stackalloc byte[4];
@@ -793,6 +880,108 @@ public sealed partial class PerformanceOptimization
         }
 
         public void Dispose() => Disable();
+    }
+
+    // Two-stage hotpatch for 4-byte aligned prologues preceded by >= 5 bytes of 0xCC padding:
+    // stages E9 rel32 in dead padding at [entry - 5], then atomically swaps [entry..entry+1] to EB F9 (jmp short -7).
+    // DisableEntry() atomically restores [entry..entry+1] first; RestorePadding() cleans [entry - 5] after in-flight drain.
+    internal sealed unsafe class HotpatchJumpPatch
+    {
+        private static readonly byte[] Int3Padding5 = [0xCC, 0xCC, 0xCC, 0xCC, 0xCC];
+        private static readonly byte[] ShortJmpBack7 = [0xEB, 0xF9];
+
+        private readonly nint   entryAddress;
+        private readonly nint   padAddress;
+        private readonly byte[] origEntry2;
+        private readonly byte[] padJump5;
+        private bool            paddingWritten;
+
+        public bool IsValid { get; }
+        public bool IsEnabled { get; private set; }
+
+        public HotpatchJumpPatch(nint entryAddress, nint stubAddress)
+        {
+            this.entryAddress = entryAddress;
+            padAddress        = entryAddress != nint.Zero ? entryAddress - 5 : nint.Zero;
+            origEntry2        = [];
+            padJump5          = [];
+
+            if (entryAddress == nint.Zero || stubAddress == nint.Zero || ((long)entryAddress & 7L) > 6L)
+            {
+                return;
+            }
+
+            if (!NativeMemoryHelper.VerifyBytes(padAddress, Int3Padding5) ||
+                !NativeMemoryHelper.TryBuildRel32Jump(padAddress, stubAddress, out padJump5))
+            {
+                return;
+            }
+
+            origEntry2 = new ReadOnlySpan<byte>((void*)entryAddress, 2).ToArray();
+            IsValid    = true;
+        }
+
+        public bool Enable()
+        {
+            if (IsEnabled || !IsValid)
+            {
+                return IsEnabled;
+            }
+
+            if (!paddingWritten)
+            {
+                if (!NativeMemoryHelper.TryApplyCodeBytes(padAddress, padJump5, Int3Padding5, requireAtomicQword: false))
+                {
+                    return false;
+                }
+
+                paddingWritten = true;
+            }
+
+            if (!NativeMemoryHelper.TryApplyCodeBytes(entryAddress, ShortJmpBack7, origEntry2, requireAtomicQword: true))
+            {
+                NativeMemoryHelper.TryApplyCodeBytes(padAddress, Int3Padding5, padJump5, requireAtomicQword: false);
+                paddingWritten = false;
+                return false;
+            }
+
+            IsEnabled = true;
+            return true;
+        }
+
+        public bool DisableEntry()
+        {
+            if (!IsEnabled || !IsValid)
+            {
+                return true;
+            }
+
+            var ok = NativeMemoryHelper.TryApplyCodeBytes(entryAddress, origEntry2, ShortJmpBack7, requireAtomicQword: true) ||
+                     NativeMemoryHelper.VerifyBytes(entryAddress, origEntry2);
+            if (ok)
+            {
+                IsEnabled = false;
+            }
+
+            return ok;
+        }
+
+        public bool RestorePadding()
+        {
+            if (!paddingWritten || IsEnabled)
+            {
+                return !IsEnabled;
+            }
+
+            var ok = NativeMemoryHelper.TryApplyCodeBytes(padAddress, Int3Padding5, padJump5, requireAtomicQword: false) ||
+                     NativeMemoryHelper.VerifyBytes(padAddress, Int3Padding5);
+            if (ok)
+            {
+                paddingWritten = false;
+            }
+
+            return ok;
+        }
     }
 
     internal static unsafe class NativeMemoryHelper

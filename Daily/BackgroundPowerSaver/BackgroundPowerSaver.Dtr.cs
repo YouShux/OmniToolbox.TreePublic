@@ -10,6 +10,7 @@ namespace OmniToolbox.TreePublic;
 public sealed unsafe partial class BackgroundPowerSaver
 {
     private IDtrBarEntry? dtrEntry;
+    private bool?         lastDtrShown;
     private int           lastDisplayedFPS = -1;
     private long          nextDtrUpdateTick;
     private long          lastTooltipRevision = -1;
@@ -37,6 +38,7 @@ public sealed unsafe partial class BackgroundPowerSaver
         CloseDtrPopup();
         dtrEntry?.Remove();
         dtrEntry             = null;
+        lastDtrShown         = null;
         lastDisplayedFPS     = -1;
         nextDtrUpdateTick    = 0L;
         lastTooltipRevision  = -1;
@@ -51,9 +53,16 @@ public sealed unsafe partial class BackgroundPowerSaver
         }
 
         var shouldShow = config.ShowDtrBar;
-        if (dtrEntry.Shown != shouldShow)
+        var now        = Environment.TickCount64;
+        if (!force && lastDtrShown == shouldShow && (!shouldShow || now < nextDtrUpdateTick))
+        {
+            return;
+        }
+
+        if (lastDtrShown != shouldShow || dtrEntry.Shown != shouldShow)
         {
             dtrEntry.Shown = shouldShow;
+            lastDtrShown   = shouldShow;
         }
 
         if (!shouldShow)
@@ -63,13 +72,6 @@ public sealed unsafe partial class BackgroundPowerSaver
         }
 
         SyncDtrTooltip();
-
-        var now = Environment.TickCount64;
-        if (!force && now < nextDtrUpdateTick)
-        {
-            return;
-        }
-
         nextDtrUpdateTick = now + DTR_UPDATE_INTERVAL_MS;
         var fps = ReadCurrentFPS();
         if (!force && fps == lastDisplayedFPS)

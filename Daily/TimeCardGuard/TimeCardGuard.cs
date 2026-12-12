@@ -137,9 +137,11 @@ public sealed unsafe partial class TimeCardGuard
         sawExitDialog           = false;
         systemShutdownScheduled = false;
         lastCaptureTickMS       = 0;
+        syncedIdentityAccountID = 0;
+        syncedIdentityContentID = 0;
 
         TryCaptureSubscriptionInfo(force: true);
-        SyncIdentitySubscriptionRecords();
+        SyncIdentitySubscriptionRecords(force: true);
         ResetIdleTracking();
     }
 
@@ -256,9 +258,10 @@ public sealed unsafe partial class TimeCardGuard
 
     internal BillingSnapshot GetBillingSnapshot()
     {
+        var nowUTC = DateTime.UtcNow;
         if (TryReadLiveSubscriptionInfo(out var liveMonth, out var livePoint))
         {
-            return EvaluateBilling(DateTime.UtcNow, liveMonth, livePoint, DateTime.UtcNow);
+            return EvaluateBilling(nowUTC, liveMonth, livePoint, nowUTC);
         }
 
         var record = FindBestSubscriptionRecord();
@@ -267,7 +270,7 @@ public sealed unsafe partial class TimeCardGuard
             return new(BillingState.Unknown, TimeSpan.Zero);
         }
 
-        return EvaluateBilling(AsUTC(record.RecordedAtUTC), record.MonthSeconds, record.PointSeconds, DateTime.UtcNow);
+        return EvaluateBilling(AsUTC(record.RecordedAtUTC), record.MonthSeconds, record.PointSeconds, nowUTC);
     }
 
     internal bool ShouldProtectCurrentSession() =>
@@ -328,7 +331,7 @@ public sealed unsafe partial class TimeCardGuard
         }
 
         TryCaptureSubscriptionInfo(force: true);
-        SyncIdentitySubscriptionRecords();
+        SyncIdentitySubscriptionRecords(force: true);
         ResetIdleTracking();
     }
 
@@ -899,11 +902,44 @@ public sealed unsafe partial class TimeCardGuard
 
         if (changed)
         {
+            syncedIdentityAccountID = 0;
+            syncedIdentityContentID = 0;
             saveConfig();
         }
     }
 
-    private void SyncIdentitySubscriptionRecords()
+    private ulong   cachedAccountID;
+    private string? cachedAccountKey;
+    private ulong   cachedContentID;
+    private string? cachedCharacterKey;
+    private ulong   syncedIdentityAccountID;
+    private ulong   syncedIdentityContentID;
+
+    private string GetAccountKey(ulong accountID)
+    {
+        if (accountID == cachedAccountID && cachedAccountKey is not null)
+        {
+            return cachedAccountKey;
+        }
+
+        cachedAccountID  = accountID;
+        cachedAccountKey = FormatAccountKey(accountID);
+        return cachedAccountKey;
+    }
+
+    private string GetCharacterKey(ulong contentID)
+    {
+        if (contentID == cachedContentID && cachedCharacterKey is not null)
+        {
+            return cachedCharacterKey;
+        }
+
+        cachedContentID    = contentID;
+        cachedCharacterKey = FormatCharacterKey(contentID);
+        return cachedCharacterKey;
+    }
+
+    private void SyncIdentitySubscriptionRecords(bool force = false)
     {
         var accountID = GetCurrentAccountID();
         var contentID = GetCurrentContentID();
@@ -912,8 +948,16 @@ public sealed unsafe partial class TimeCardGuard
             return;
         }
 
-        var accountKey = FormatAccountKey(accountID);
-        var characterKey = FormatCharacterKey(contentID);
+        if (!force && accountID == syncedIdentityAccountID && contentID == syncedIdentityContentID)
+        {
+            return;
+        }
+
+        syncedIdentityAccountID = accountID;
+        syncedIdentityContentID = contentID;
+
+        var accountKey = GetAccountKey(accountID);
+        var characterKey = GetCharacterKey(contentID);
         var hasAccount = config.SubscriptionRecords.TryGetValue(accountKey, out var accountRecord);
         var hasCharacter = config.SubscriptionRecords.TryGetValue(characterKey, out var characterRecord);
         if (!hasAccount && !hasCharacter)
@@ -943,7 +987,7 @@ public sealed unsafe partial class TimeCardGuard
 
         var accountID = GetCurrentAccountID();
         if (accountID != 0 &&
-            config.SubscriptionRecords.TryGetValue(FormatAccountKey(accountID), out var accountRecord))
+            config.SubscriptionRecords.TryGetValue(GetAccountKey(accountID), out var accountRecord))
         {
             var recorded = AsUTC(accountRecord.RecordedAtUTC);
             if (recorded > bestTime)
@@ -955,7 +999,7 @@ public sealed unsafe partial class TimeCardGuard
 
         var contentID = GetCurrentContentID();
         if (contentID != 0 &&
-            config.SubscriptionRecords.TryGetValue(FormatCharacterKey(contentID), out var characterRecord))
+            config.SubscriptionRecords.TryGetValue(GetCharacterKey(contentID), out var characterRecord))
         {
             var recorded = AsUTC(characterRecord.RecordedAtUTC);
             if (recorded > bestTime)

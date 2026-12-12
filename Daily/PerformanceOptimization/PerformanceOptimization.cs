@@ -140,6 +140,7 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
         lastFrameTimestamp = nowTicks;
         framesThisSecond++;
 
+
         var nowUTC = DateTime.UtcNow;
         if (nowUTC >= nextMetricRolloverUTC)
         {
@@ -147,11 +148,10 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
             currentFPS            = framesThisSecond;
             framesThisSecond      = 0;
             RecomputeFrameMetrics();
-
-
             LogPeriodicTelemetry(nowUTC);
         }
     }
+
 
     private void StartNativeController()
     {
@@ -215,7 +215,12 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
             $"Start: wake={nativeStats.WakeActive}/{nativeStats.WakeAvailable} " +
             $"spin={nativeStats.SpinActive}/{nativeStats.SpinAvailable}(barrier={nativeStats.BarrierActive}) " +
             $"render={nativeStats.RenderActive}/{nativeStats.RenderAvailable} " +
-            $"font={nativeStats.FontActive}(mode={nativeStats.FontActiveMode},flat={nativeStats.FontFlatAvailable},direct={nativeStats.FontDirectAvailable})");
+            $"font={nativeStats.FontActive}(mode={nativeStats.FontActiveMode},flat={nativeStats.FontFlatAvailable},direct={nativeStats.FontDirectAvailable},glyph={nativeStats.FontGlyphDirectActive}) " +
+            $"kerning={nativeStats.KerningActive}/{nativeStats.KerningAvailable}(cache={nativeStats.KerningCacheActive}) " +
+            $"addonID={nativeStats.AddonByIDActive}/{nativeStats.AddonByIDAvailable} " +
+            $"addonName={nativeStats.AddonByNameActive}/{nativeStats.AddonByNameAvailable} " +
+            $"nodeID={nativeStats.NodeByIDActiveCount}/{nativeStats.NodeByIDAvailable} " +
+            $"textResize={nativeStats.TextResizeActive}/{nativeStats.TextResizeAvailable}");
 #endif
     }
 
@@ -228,17 +233,26 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
             return;
         }
 
-        nextDebugLogUTC = nowUTC.AddSeconds(10d);
-        var nativeStats = nativeController?.GetTelemetry() ?? default;
-        var avgWake     = nativeStats.WakeCalls > 0 ? (double)nativeStats.WakeSetEvents / nativeStats.WakeCalls : 0.0;
-        var spinRate    = nativeStats.SpinTotal > 0 ? 100.0 * nativeStats.SpinHits / nativeStats.SpinTotal : 0.0;
-        var fontRate    = nativeStats.FontTotal > 0 ? 100.0 * nativeStats.FontHits / nativeStats.FontTotal : 0.0;
+        nextDebugLogUTC    = nowUTC.AddSeconds(10d);
+        var nativeStats    = nativeController?.GetTelemetry() ?? default;
+        var avgWake        = nativeStats.WakeCalls > 0 ? (double)nativeStats.WakeSetEvents / nativeStats.WakeCalls : 0.0;
+        var spinRate       = nativeStats.SpinTotal > 0 ? 100.0 * nativeStats.SpinHits / nativeStats.SpinTotal : 0.0;
+        var fontRate       = nativeStats.FontTotal > 0 ? 100.0 * nativeStats.FontHits / nativeStats.FontTotal : 0.0;
+        var kerningRate    = nativeStats.KerningTotal > 0 ? 100.0 * nativeStats.KerningHits / nativeStats.KerningTotal : 0.0;
+        var addonIDRate    = nativeStats.AddonByIDTotal > 0 ? 100.0 * nativeStats.AddonByIDHits / nativeStats.AddonByIDTotal : 0.0;
+        var nodeIDRate     = nativeStats.NodeByIDTotal > 0 ? 100.0 * nativeStats.NodeByIDHits / nativeStats.NodeByIDTotal : 0.0;
+        var textResizeRate = nativeStats.TextResizeTotal > 0 ? 100.0 * nativeStats.TextResizeHits / nativeStats.TextResizeTotal : 0.0;
         LogDebug(
             $"Telemetry: fps={currentFPS} p50={frameTimeP50MS:0.0}ms low1%={onePercentLowFPS:0} " +
             $"wake={nativeStats.WakeCalls}({avgWake:0.00}/call) " +
             $"spin={nativeStats.SpinHits}/{nativeStats.SpinTotal}({spinRate:0.0}%,barrier={nativeStats.BarrierCalls}) " +
             $"render={nativeStats.RenderLoop1Active}/{nativeStats.RenderLoop2Active}/{nativeStats.RenderTotalNodes}(rebuilds={nativeStats.RenderRebuilds}) " +
-            $"font=mode{nativeStats.FontActiveMode} {nativeStats.FontHits}/{nativeStats.FontTotal}({fontRate:0.00}%,gen={nativeStats.FontGeneration})");
+            $"font=mode{nativeStats.FontActiveMode} {nativeStats.FontHits}/{nativeStats.FontTotal}({fontRate:0.00}%,glyph={nativeStats.FontGlyphDirectHits},gen={nativeStats.FontGeneration}) " +
+            $"kerning={nativeStats.KerningHits}/{nativeStats.KerningTotal}({kerningRate:0.00}%,range={nativeStats.KerningRangeSkips}) " +
+            $"addonID={nativeStats.AddonByIDHits}/{nativeStats.AddonByIDTotal}({addonIDRate:0.0}%) " +
+            $"addonName={nativeStats.AddonByNameHits}/{nativeStats.AddonByNameTotal} " +
+            $"nodeID={nativeStats.NodeByIDHits}/{nativeStats.NodeByIDTotal}({nodeIDRate:0.0}%) " +
+            $"textResize={nativeStats.TextResizeHits}/{nativeStats.TextResizeTotal}({textResizeRate:0.0}%)");
 #endif
     }
 

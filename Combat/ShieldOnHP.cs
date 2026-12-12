@@ -36,19 +36,27 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
             ["Feature.ShieldOnHP.ShowBar.Help"] = "Feature.ShieldOnHP.ShowBar.Help"
         });
 
-    private uint    shieldTextAmount;
-    private string  shieldText = string.Empty;
-    private nint    shieldTextFont;
-    private float   shieldTextFontSize;
-    private Vector2 shieldTextSize;
-    private long    shieldTextFontRevision;
+    private uint              shieldTextAmount;
+    private string            shieldText = string.Empty;
+    private nint              shieldTextFont;
+    private float             shieldTextFontSize;
+    private Vector2           shieldTextSize;
+    private long              shieldTextFontRevision;
+    private AtkUnitBase*      cachedParameterWidget;
+    private AtkComponentNode* cachedHpBar;
+    private AtkNineGridNode*  cachedHpNineGrid;
+    private AtkNineGridNode*  cachedShieldBar;
+    private AtkNineGridNode*  cachedOverShieldBar;
+    private bool              shieldBarsActive;
 
     protected override void OnStart(FeatureLifetime activation)
     {
+        InvalidateNodeCache();
         Fonts.Observe(FontManager.Instance().MiedingerMidFont140);
         var lifetime = Activation;
         lifetime.Add(() =>
         {
+            InvalidateNodeCache();
             RemoveNodes(AddonHelper.GetByName(PARAMETER_WIDGET_ADDON_NAME));
             shieldText = string.Empty;
             shieldTextSize = Vector2.Zero;
@@ -108,8 +116,8 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
     private void DrawShieldValue()
     {
         if (!TryGetShieldMetrics(out var metrics) ||
-            !TryGetHpBarComponent(out var hpBar, out _) ||
-            metrics.ShieldAmount == 0)
+            metrics.ShieldAmount == 0 ||
+            !TryGetHpBarOnly(out var hpBar))
         {
             return;
         }
@@ -150,50 +158,104 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
         }
     }
 
-    private static void OnParameterWidgetFinalize
+    private void OnParameterWidgetFinalize
     (
         AddonEvent _,
         AddonArgs  args
-    ) =>
+    )
+    {
+        InvalidateNodeCache();
         RemoveNodes((AtkUnitBase*)args.Addon.Address);
+    }
+
+    private void InvalidateNodeCache()
+    {
+        cachedParameterWidget = null;
+        cachedHpBar           = null;
+        cachedHpNineGrid      = null;
+        cachedShieldBar       = null;
+        cachedOverShieldBar   = null;
+        shieldBarsActive      = false;
+    }
 
     private void OnUpdate(IFramework _)
     {
+        ShieldMetrics metrics = default;
+        var hasShield = config.ShowBar && TryGetShieldMetrics(out metrics);
+        if (!hasShield && !shieldBarsActive)
+        {
+            return;
+        }
+
         if (!TryGetHpBarComponent(out var hpBar, out var hpNineGrid))
         {
             return;
         }
 
-        FindShieldBars(&hpBar->Component->UldManager, out var shieldBar, out var overShieldBar);
-        if (!config.ShowBar || !TryGetShieldMetrics(out var metrics))
+        ResolveShieldBars(&hpBar->Component->UldManager, out var shieldBar, out var overShieldBar);
+        if (!hasShield)
         {
             HideBars(shieldBar, overShieldBar);
+            shieldBarsActive = false;
             return;
         }
 
         if (shieldBar == null)
         {
-            shieldBar = CreateShieldBarNode(hpBar, hpNineGrid, SHIELD_BAR_NODE_ID);
+            shieldBar       = CreateShieldBarNode(hpBar, hpNineGrid, SHIELD_BAR_NODE_ID);
+            cachedShieldBar = shieldBar;
         }
 
         if (overShieldBar == null)
         {
-            overShieldBar = CreateShieldBarNode(hpBar, hpNineGrid, OVER_SHIELD_BAR_NODE_ID);
+            overShieldBar       = CreateShieldBarNode(hpBar, hpNineGrid, OVER_SHIELD_BAR_NODE_ID);
+            cachedOverShieldBar = overShieldBar;
         }
 
         if (shieldBar == null || overShieldBar == null)
         {
             HideBars(shieldBar, overShieldBar);
+            shieldBarsActive = false;
             return;
         }
 
+        var showPrimary = metrics.ShieldPercentage > 0f;
+        var showOver    = metrics.OverShieldPercentage > 0f;
         UpdateBar(shieldBar, metrics.HpPercentage * BAR_BODY_WIDTH,
-            ToBarWidth(metrics.ShieldPercentage), metrics.ShieldPercentage > 0f);
-        UpdateBar(overShieldBar, 0f, ToBarWidth(metrics.OverShieldPercentage), metrics.OverShieldPercentage > 0f);
+            ToBarWidth(metrics.ShieldPercentage), showPrimary);
+        UpdateBar(overShieldBar, 0f, ToBarWidth(metrics.OverShieldPercentage), showOver);
         ApplyBarColor(shieldBar, overShieldBar, config.Color);
+        shieldBarsActive = showPrimary || showOver;
     }
 
-    private static bool TryGetHpBarComponent
+    private bool TryGetHpBarOnly(out AtkComponentNode* hpBar)
+    {
+        hpBar = null;
+        if (!AddonHelper.TryGetByName(PARAMETER_WIDGET_ADDON_NAME, out var parameterWidget) ||
+            parameterWidget->UldManager.LoadedState != AtkLoadState.Loaded ||
+            !parameterWidget->IsVisible)
+        {
+            return false;
+        }
+
+        if (parameterWidget == cachedParameterWidget &&
+            cachedHpBar != null &&
+            cachedHpBar->Component != null &&
+            parameterWidget->GetNodeById(3) == &cachedHpBar->AtkResNode)
+        {
+            if (!cachedHpBar->AtkResNode.IsVisible())
+            {
+                return false;
+            }
+
+            hpBar = cachedHpBar;
+            return true;
+        }
+
+        return TryGetHpBarComponent(out hpBar, out _);
+    }
+
+    private bool TryGetHpBarComponent
     (
         out AtkComponentNode* hpBar,
         out AtkNineGridNode*  hpNineGrid
@@ -221,11 +283,55 @@ public sealed unsafe partial class ShieldOnHP(ShieldOnHP.Settings config) : Omni
             return false;
         }
 
+        if (parameterWidget == cachedParameterWidget &&
+            hpBar == cachedHpBar &&
+            cachedHpNineGrid != null &&
+            cachedHpNineGrid->AtkResNode.NodeId == 5 &&
+            cachedHpNineGrid->AtkResNode.Type == NodeType.NineGrid)
+        {
+            hpNineGrid = cachedHpNineGrid;
+            return true;
+        }
+
         hpNineGrid = FindNode<AtkNineGridNode>(
             &hpBar->Component->UldManager,
             5,
             NodeType.NineGrid);
-        return hpNineGrid != null;
+        if (hpNineGrid == null)
+        {
+            return false;
+        }
+
+        cachedParameterWidget = parameterWidget;
+        cachedHpBar           = hpBar;
+        cachedHpNineGrid      = hpNineGrid;
+        cachedShieldBar       = null;
+        cachedOverShieldBar   = null;
+        return true;
+    }
+
+    private void ResolveShieldBars
+    (
+        AtkUldManager*       manager,
+        out AtkNineGridNode* shieldBar,
+        out AtkNineGridNode* overShieldBar
+    )
+    {
+        if (cachedShieldBar != null &&
+            cachedOverShieldBar != null &&
+            cachedShieldBar->AtkResNode.NodeId == SHIELD_BAR_NODE_ID &&
+            cachedOverShieldBar->AtkResNode.NodeId == OVER_SHIELD_BAR_NODE_ID &&
+            cachedShieldBar->AtkResNode.ParentNode != null &&
+            cachedOverShieldBar->AtkResNode.ParentNode != null)
+        {
+            shieldBar     = cachedShieldBar;
+            overShieldBar = cachedOverShieldBar;
+            return;
+        }
+
+        FindShieldBars(manager, out shieldBar, out overShieldBar);
+        cachedShieldBar     = shieldBar;
+        cachedOverShieldBar = overShieldBar;
     }
 
     private static bool TryGetShieldMetrics(out ShieldMetrics metrics)

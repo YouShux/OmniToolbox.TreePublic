@@ -36,7 +36,22 @@ public sealed partial class PerformanceOptimization
         nint CBufLoop1Address,
         nint FontMapEmplaceAddress,
         nint FontMapDestroyAddress,
-        bool FontBucketLayoutVerified
+        bool FontBucketLayoutVerified,
+        nint FontGlyphCallAddress,
+        nint FontGlyphTargetAddress,
+        nint FontKerningAddress,
+        nint AddonByIDAddress,
+        nint AddonByNameAAddress,
+        nint AddonByNameBAddress,
+        nint NodeByIDAddress,
+        nint TextNodeByIDAddress,
+        nint ImageNodeByIDAddress,
+        nint CompObjByIDAddress,
+        nint CompByNodeIDAAddress,
+        nint CompByNodeIDBAddress,
+        nint SetTextResizeCallAddress,
+        nint SetTextResizeTargetAddress,
+        nint SetTextGlobalScaleAddress
     )
     {
         public bool IsWakeReady =>
@@ -70,6 +85,32 @@ public sealed partial class PerformanceOptimization
         public bool IsFontFlatCacheReady =>
             FontMapEmplaceAddress != nint.Zero &&
             FontMapDestroyAddress != nint.Zero;
+
+        public bool IsFontGlyphDirectReady =>
+            IsFontFlatCacheReady &&
+            FontGlyphCallAddress != nint.Zero &&
+            FontGlyphTargetAddress != nint.Zero;
+
+        public bool IsFontKerningReady =>
+            FontKerningAddress != nint.Zero;
+
+        public bool IsAddonByIDReady =>
+            AddonByIDAddress != nint.Zero;
+
+        public bool IsAddonByNameReady =>
+            AddonByNameAAddress != nint.Zero;
+
+        public bool IsNodeByIDReady =>
+            NodeByIDAddress != nint.Zero ||
+            TextNodeByIDAddress != nint.Zero ||
+            ImageNodeByIDAddress != nint.Zero ||
+            CompObjByIDAddress != nint.Zero ||
+            CompByNodeIDAAddress != nint.Zero;
+
+        public bool IsSetTextResizeReady =>
+            SetTextResizeCallAddress != nint.Zero &&
+            SetTextResizeTargetAddress != nint.Zero &&
+            SetTextGlobalScaleAddress != nint.Zero;
     }
 
     internal static unsafe class EngineLayoutResolver
@@ -104,6 +145,39 @@ public sealed partial class PerformanceOptimization
 
         private static readonly CompSig FontMapDestroySig = new(
             "40 57 48 83 EC 20 48 8B 11 48 8B F9 48 8B 42 08 48 C7 00 00 00 00 00 48 8B 0A 48 85 C9 74 2D");
+
+        private static readonly CompSig FontGlyphCallSig = new(
+            "85 DB 74 21 48 8B 49 38 4C 8B C5 8B D3 E8 ?? ?? ?? ?? 4C 8B F0 48 85 C0 0F 85");
+
+        private static readonly CompSig FontGlyphLookupSig = new(
+            "89 54 24 10 48 83 EC 38 41 F6 80 A2 01 00 00 04 4D 8B C8 74 2A 41 0F B6 80 A3 01 00 00");
+
+        private static readonly CompSig FontKerningSig = new(
+            "48 89 5C 24 08 48 89 7C 24 10 41 8B 99 5C 01 00 00 45 33 D2 44 8B DA 44 8B CB 49 C1 E3 20 41 8B C0 4C 0B D8");
+
+        private static readonly CompSig GetAddonByIDSig = new(
+            "44 0F B7 CA 4C 8B D1 66 85 D2 74 41 44 0F BF 81 08 71 00 00 33 C0 45 85 C0 74 32 41 BB 00 01 00 00 66 85 C0 78 14 66 41 3B C3 73 0E 48 0F BF C8 49 8B 94 CA 08 69 00 00 EB 02 33 D2 66 44 39 8A E4 01 00 00 74 0A FF C0 41 3B C0 72 D4 33 C0 C3 48 8B C2 C3");
+
+        private static readonly CompSig GetAddonByNameSig = new(
+            "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 0F BF 99 08 71 00 00 45 33 C9 45 8B D8 48 8B F2 48 8B F9 85 DB 74 5A BD 00 01 00 00");
+
+        private static readonly CompSig GetNodeByIDSig = new(
+            "F6 81 AE 00 00 00 01 44 8B D2 74 42 85 D2 74 3E 48 8B 41 38 45 33 C0 48 85 C0 74 35 44 8B 48 04");
+
+        private static readonly CompSig GetTextNodeByIDSig = new(
+            "F6 81 AE 00 00 00 01 44 8B D2 74 4B 85 D2 74 47 48 8B 41 38 45 33 C9 48 85 C0 74 2A 44 8B 40 04 45 85 C0 74 21 33 C9 45 85 C0 74 1A 4C 8B 58 08 49 8B 14 CB 44 39 52 08 74 09 FF C1 41 3B C8 72 EF EB 03 4C 8B CA 4D 85 C9 74 0C 66 41 83 79 40 03");
+
+        private static readonly CompSig GetImageNodeByIDSig = new(
+            "F6 81 AE 00 00 00 01 44 8B D2 74 4B 85 D2 74 47 48 8B 41 38 45 33 C9 48 85 C0 74 2A 44 8B 40 04 45 85 C0 74 21 33 C9 45 85 C0 74 1A 4C 8B 58 08 49 8B 14 CB 44 39 52 08 74 09 FF C1 41 3B C8 72 EF EB 03 4C 8B CA 4D 85 C9 74 0C 66 41 83 79 40 02");
+
+        private static readonly CompSig GetComponentObjectByIDSig = new(
+            "48 83 EC 08 45 33 C9 44 8B DA F6 81 AE 00 00 00 01 74 61 85 D2 74 5D 48 8B 41 38 45 8B D1 48 85 C0 74 39 44 8B 40 04");
+
+        private static readonly CompSig GetComponentByNodeIDSig = new(
+            "F6 81 AE 00 00 00 01 44 8B D2 0F 84 9F 00 00 00 85 D2 0F 84 97 00 00 00 48 8B 41 38 45 33 C9 48 85 C0 74 32 44 8B 40 04");
+
+        private static readonly CompSig SetTextResizeCallSig = new(
+            "F6 83 70 01 00 00 01 4C 8B BC 24 D0 00 00 00 74 08 48 8B CB E8 ?? ?? ?? ?? F6 83 71 01 00 00 40 74 0D 45 84 F6");
 
         private static readonly CompSig TexLoop1Sig = new(
             "48 8B C4 53 48 83 EC 60 48 83 79 48 00 48 8B D9 0F 84 ?? ?? ?? ?? 8B 51 3C");
@@ -230,6 +304,83 @@ public sealed partial class PerformanceOptimization
                 fontBucket > fontEmplace &&
                 fontBucket - fontEmplace < 0x100;
 
+            nint fontGlyphCall   = nint.Zero;
+            nint fontGlyphTarget = nint.Zero;
+            var glyphCallMatch = FindUnique(textSpan, textStart, FontGlyphCallSig.Signature);
+            var glyphFnMatch   = FindUnique(textSpan, textStart, FontGlyphLookupSig.Signature);
+            if (glyphCallMatch != nint.Zero && glyphFnMatch != nint.Zero && fontEmplace != nint.Zero)
+            {
+                var callSite   = glyphCallMatch + 13;
+                var callTarget = DecodeRipTarget(callSite, 1, 5);
+                // Cross-verify that sub_14064F090+0x50 calls FontMapEmplace (sub_1406E8A60) and reads [rax+0x18].
+                var innerTail  = new ReadOnlySpan<byte>((void*)(glyphFnMatch + 0x50), 12);
+                var emplaceRef = innerTail[0] == 0xE8 ? DecodeRipTarget(glyphFnMatch + 0x50, 1, 5) : nint.Zero;
+                if (callTarget == glyphFnMatch &&
+                    emplaceRef == fontEmplace &&
+                    innerTail[5] == 0x48 && innerTail[6] == 0x8B && innerTail[7] == 0x00 &&
+                    innerTail[8] == 0x48 && innerTail[9] == 0x8B && innerTail[10] == 0x40 && innerTail[11] == 0x18)
+                {
+                    fontGlyphCall   = callSite;
+                    fontGlyphTarget = glyphFnMatch;
+                }
+            }
+
+            var fontKerning = FindUnique(textSpan, textStart, FontKerningSig.Signature);
+            var addonByID   = FindUnique(textSpan, textStart, GetAddonByIDSig.Signature);
+
+            var addonByNameMatches = FindAll(textSpan, textStart, GetAddonByNameSig.Signature, maxMatches: 3);
+            var addonByNameA = addonByNameMatches.Count is >= 1 and <= 2 ? addonByNameMatches[0] : nint.Zero;
+            var addonByNameB = addonByNameMatches.Count == 2 ? addonByNameMatches[1] : nint.Zero;
+
+            var nodeByID      = FindUnique(textSpan, textStart, GetNodeByIDSig.Signature);
+            var textNodeByID  = FindUnique(textSpan, textStart, GetTextNodeByIDSig.Signature);
+            var imageNodeByID = FindUnique(textSpan, textStart, GetImageNodeByIDSig.Signature);
+
+            // 0x673A60 has 5 bytes of 0xCC hotpatch padding at [-5..-1]; its 3-xref twin 0x6E5FE0 is preceded by C3 at [-5].
+            nint compObjByID = nint.Zero;
+            var compObjMatches = FindAll(textSpan, textStart, GetComponentObjectByIDSig.Signature, maxMatches: 3);
+            if (compObjMatches.Count is >= 1 and <= 2)
+            {
+                for (var i = 0; i < compObjMatches.Count; i++)
+                {
+                    var candidate = compObjMatches[i];
+                    if (candidate - 5 >= textStart && HasInt3Padding5(candidate - 5))
+                    {
+                        compObjByID = compObjByID == nint.Zero ? candidate : nint.Zero;
+                    }
+                }
+            }
+
+            var compByNodeMatches = FindAll(textSpan, textStart, GetComponentByNodeIDSig.Signature, maxMatches: 3);
+            var compByNodeIDA = compByNodeMatches.Count is >= 1 and <= 2 ? compByNodeMatches[0] : nint.Zero;
+            var compByNodeIDB = compByNodeMatches.Count == 2 ? compByNodeMatches[1] : nint.Zero;
+
+            nint setTextResizeCall   = nint.Zero;
+            nint setTextResizeTarget = nint.Zero;
+            nint setTextGlobalScale  = nint.Zero;
+            var setTextMatch = FindUnique(textSpan, textStart, SetTextResizeCallSig.Signature);
+            if (setTextMatch != nint.Zero)
+            {
+                var callSite   = setTextMatch + 20;
+                var callTarget = *(byte*)callSite == 0xE8 ? DecodeRipTarget(callSite, 1, 5) : nint.Zero;
+                if (IsInModule(callTarget, moduleBase, moduleSize) &&
+                    callTarget + 0x4C <= textStart + textLength)
+                {
+                    // sub_140664750+0x45: 44 8B 3D [disp32] (mov r15d, cs:dword_142AA82E0).
+                    var scaleInsn = new ReadOnlySpan<byte>((void*)(callTarget + 0x45), 7);
+                    if (scaleInsn[0] == 0x44 && scaleInsn[1] == 0x8B && scaleInsn[2] == 0x3D)
+                    {
+                        var scaleGlobal = DecodeRipTarget(callTarget + 0x45, 3, 7);
+                        if (IsInModule(scaleGlobal, moduleBase, moduleSize))
+                        {
+                            setTextResizeCall   = callSite;
+                            setTextResizeTarget = callTarget;
+                            setTextGlobalScale  = scaleGlobal;
+                        }
+                    }
+                }
+            }
+
             return new(
                 ModuleBase: moduleBase,
                 ModuleSize: moduleSize,
@@ -258,7 +409,22 @@ public sealed partial class PerformanceOptimization
                 CBufLoop1Address: cbufLoop1,
                 FontMapEmplaceAddress: fontEmplace,
                 FontMapDestroyAddress: fontDestroy,
-                FontBucketLayoutVerified: fontBucketVerified);
+                FontBucketLayoutVerified: fontBucketVerified,
+                FontGlyphCallAddress: fontGlyphCall,
+                FontGlyphTargetAddress: fontGlyphTarget,
+                FontKerningAddress: fontKerning,
+                AddonByIDAddress: addonByID,
+                AddonByNameAAddress: addonByNameA,
+                AddonByNameBAddress: addonByNameB,
+                NodeByIDAddress: nodeByID,
+                TextNodeByIDAddress: textNodeByID,
+                ImageNodeByIDAddress: imageNodeByID,
+                CompObjByIDAddress: compObjByID,
+                CompByNodeIDAAddress: compByNodeIDA,
+                CompByNodeIDBAddress: compByNodeIDB,
+                SetTextResizeCallAddress: setTextResizeCall,
+                SetTextResizeTargetAddress: setTextResizeTarget,
+                SetTextGlobalScaleAddress: setTextGlobalScale);
         }
 
         private static ResolvedEngineLayout CreateEmpty(nint moduleBase, int moduleSize) =>
@@ -269,7 +435,18 @@ public sealed partial class PerformanceOptimization
                 nint.Zero, nint.Zero, nint.Zero,
                 nint.Zero, nint.Zero, nint.Zero, nint.Zero, nint.Zero, nint.Zero,
                 nint.Zero, nint.Zero, nint.Zero, nint.Zero, nint.Zero, nint.Zero, nint.Zero, nint.Zero, nint.Zero,
-                nint.Zero, nint.Zero, false);
+                nint.Zero, nint.Zero, false,
+                nint.Zero, nint.Zero,
+                nint.Zero,
+                nint.Zero, nint.Zero, nint.Zero,
+                nint.Zero, nint.Zero, nint.Zero, nint.Zero, nint.Zero, nint.Zero,
+                nint.Zero, nint.Zero, nint.Zero);
+
+        private static bool HasInt3Padding5(nint padAddr)
+        {
+            var span = new ReadOnlySpan<byte>((void*)padAddr, 5);
+            return span[0] == 0xCC && span[1] == 0xCC && span[2] == 0xCC && span[3] == 0xCC && span[4] == 0xCC;
+        }
 
         private static nint ResolveSetEvent(nint wakeAddr)
         {

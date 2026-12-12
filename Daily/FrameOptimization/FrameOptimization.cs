@@ -1,3 +1,4 @@
+using System.Threading;
 using System.Threading.Tasks;
 using Dalamud.Plugin.Services;
 using OmenTools;
@@ -126,9 +127,9 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
     protected override void OnStart(FeatureLifetime activation)
     {
         EnsureHardwareDetection();
-        frameCounter       = 0;
-        renderedFPS        = 0;
-        nextFPSRolloverUTC = DateTime.UtcNow.AddSeconds(1d);
+        frameCounter        = 0;
+        renderedFPS         = 0;
+        nextFPSRolloverUTC  = DateTime.UtcNow.AddSeconds(1d);
 
         try
         {
@@ -154,8 +155,8 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
             gameSettings.RestoreAll();
         }
 
-        frameCounter      = 0;
-        renderedFPS       = 0;
+        frameCounter        = 0;
+        renderedFPS         = 0;
     }
 
     public override bool HasSettings => true;
@@ -183,7 +184,6 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
             renderedFPS        = frameCounter;
             frameCounter       = 0;
             pacingController?.RefreshPresentMetrics();
-
         }
 
         var pacing = pacingController;
@@ -250,6 +250,7 @@ public sealed unsafe partial class FrameOptimization : OmniModuleBase
             ? completed.Result
             : new(string.Empty, false, string.Empty);
     }
+
 
 
     private string Text(string suffix) => OmniLoc.Get(this, $"Feature.FrameOptimization.{suffix}");
