@@ -549,7 +549,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         }
     }
 
-    private static bool IsGameInBackground()
+    internal static bool IsGameInBackground()
     {
         var framework = ClientFramework.Instance();
         if (framework is null || framework->GameWindow is null || framework->GameWindow->WindowHandle == nint.Zero)

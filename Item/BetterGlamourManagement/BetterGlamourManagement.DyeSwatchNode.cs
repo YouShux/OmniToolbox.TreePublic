@@ -1,8 +1,10 @@
+using System.IO;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using KamiToolKit.Core.Enums;
 using KamiToolKit.UI.Nodes;
 using KamiToolKit.UI.Nodes.Simplified;
+using Lumina.Data.Files;
 using Lumina.Excel.Sheets;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
@@ -14,6 +16,8 @@ public sealed partial class BetterGlamourManagement
 {
     internal sealed class BetterGlamourDyeSwatchNode : SimpleComponentNode
     {
+        private static (string Path, long WriteTicks, bool Usable) metallicOverlayCache;
+
         private BetterGlamourDyeGridRow? row;
         private readonly ResNode         colorGroup;
         private readonly SimpleImageNode colorNode;
@@ -191,8 +195,74 @@ public sealed partial class BetterGlamourManagement
             var hasStain = LuminaGetter.TryGetRow(dye.ID, out stain);
             colorNode.TextureCoordinates = dye.ID == 0 ? new(88f, 88f) : new(0f, 48f);
             colorGroup.MultiplyColor     = dye.ID == 0 ? Vector3.Zero : new(dye.Color.X, dye.Color.Y, dye.Color.Z);
-            metallicShadowNode.IsVisible = metallicHighlightNode.IsVisible = hasStain && stain.IsMetallic;
+            metallicShadowNode.IsVisible = metallicHighlightNode.IsVisible =
+                hasStain && stain.IsMetallic && HasUsableMetallicOverlay(metallicShadowNode);
             return hasStain;
+        }
+
+        private static bool HasUsableMetallicOverlay(SimpleImageNode metallicNode)
+        {
+            var loadedPath = metallicNode.TexturePath;
+            if (loadedPath.Length == 0)
+                return false;
+
+            var filePath = loadedPath;
+            if (filePath[0] == '|')
+            {
+                var separator = filePath.IndexOf('|', 1);
+                if (separator >= 0 && separator + 1 < filePath.Length)
+                    filePath = filePath[(separator + 1)..];
+            }
+
+            if (!Path.IsPathRooted(filePath))
+                return true;
+
+            if (!File.Exists(filePath))
+                return false;
+
+            var writeTicks = File.GetLastWriteTimeUtc(filePath).Ticks;
+            if (metallicOverlayCache.Path == filePath && metallicOverlayCache.WriteTicks == writeTicks)
+                return metallicOverlayCache.Usable;
+
+            // 部分 UI Mod 清空了 ListColorChooser 的金属渐变分片，乘法混合 (0x40) 叠加全零像素会使色块变黑。
+            var usable = HasMetallicGradientPixels(filePath);
+            metallicOverlayCache = (filePath, writeTicks, usable);
+            return usable;
+        }
+
+        private static bool HasMetallicGradientPixels(string filePath)
+        {
+            try
+            {
+                var texture = DalamudServices.DataManager.GameData.GetFileFromDisk<TexFile>(filePath);
+                var width = (int)texture.Header.Width;
+                var height = (int)texture.Header.Height;
+                var pixels = texture.ImageData;
+                if (width <= 0 || height <= 0 || pixels.Length < width * height * 4)
+                    return false;
+
+                var startX = Math.Clamp((int)MathF.Floor(54f * width / 144f), 0, width);
+                var endX   = Math.Clamp((int)MathF.Ceiling(82f * width / 144f), startX, width);
+                var startY = Math.Clamp((int)MathF.Floor(94f * height / 136f), 0, height);
+                var endY   = Math.Clamp((int)MathF.Ceiling(122f * height / 136f), startY, height);
+                for (var y = startY; y < endY; y++)
+                {
+                    var rowOffset = y * width * 4;
+                    for (var x = startX; x < endX; x++)
+                    {
+                        var offset = rowOffset + x * 4;
+                        if (pixels[offset + 3] > 0 &&
+                            (pixels[offset] > 128 || pixels[offset + 1] > 128 || pixels[offset + 2] > 128))
+                            return true;
+                    }
+                }
+
+                return false;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         private static unsafe SimpleImageNode CreateMetallicLayer(bool highlight)

@@ -3,11 +3,13 @@ using Dalamud.Utility;
 using OmenTools;
 using OmenTools.Interop.Game.Lumina;
 using OmenTools.OmenService;
-using OmenTools.OmenService.Contexts;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.UI.Theme;
+using TreeTools.Tooltips;
+using TooltipItemField = TreeTools.Tooltips.TooltipItemField;
+using TooltipManager = TreeTools.Tooltips.TooltipManager;
 
 namespace OmniToolbox.TreePublic;
 
