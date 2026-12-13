@@ -84,7 +84,6 @@ public sealed partial class FrameOptimization
         var subtleText = new Vector4(textColor.X, textColor.Y, textColor.Z, 0.78f);
         var backend = selectedBackend;
 
-
         string hardwareText;
         var hardwareColor = textColor;
         if (hardwareInfo is { } hw)

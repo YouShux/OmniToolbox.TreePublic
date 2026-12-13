@@ -10,7 +10,6 @@ public sealed partial class PerformanceOptimization
         var textColor  = OmniTheme.Tokens.Text;
         var subtleText = new Vector4(textColor.X, textColor.Y, textColor.Z, 0.78f);
 
-
         var statusColor = IsEnabled ? textColor : subtleText;
         var statusText = !IsEnabled
             ? Text("StatusInactive")

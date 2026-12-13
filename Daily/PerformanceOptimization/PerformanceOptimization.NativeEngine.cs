@@ -184,8 +184,10 @@ public sealed partial class PerformanceOptimization
         public const int FONT_MODE_OFF                  = 0;
         public const int FONT_MODE_DIRECT_BUCKET        = 1;
         public const int FONT_MODE_FLAT_CACHE           = 2;
-        public const int DEFAULT_MAX_ACTIVE_WORKERS     = 6;
         public const int DEFAULT_WORKER_SPIN_ITERATIONS = 4000;
+
+        // 8c/16t+ CPUs benefit from 8 active workers for parallel culling and skeleton passes without triggering JobQueue lock convoy.
+        private static readonly int DefaultMaxActiveWorkers = Math.Clamp(Environment.ProcessorCount / 2, 6, 8);
 
         private const int DEFAULT_RENDER_FILTER_FLAGS   = 1;
 
@@ -385,7 +387,7 @@ public sealed partial class PerformanceOptimization
                 return;
             }
 
-            Volatile.Write(ref state->WakeMaxActive, DEFAULT_MAX_ACTIVE_WORKERS);
+            Volatile.Write(ref state->WakeMaxActive, DefaultMaxActiveWorkers);
             Volatile.Write(ref state->SpinIters, DEFAULT_WORKER_SPIN_ITERATIONS);
 
             EnableAtomicPatch(ref state->WakeEnabled, wakeReady, wakePatch);
@@ -619,7 +621,7 @@ public sealed partial class PerformanceOptimization
 
             state = (NativeEngineState*)stateMem;
             state->MainThreadID       = mainThreadID;
-            state->WakeMaxActive      = DEFAULT_MAX_ACTIVE_WORKERS;
+            state->WakeMaxActive      = DefaultMaxActiveWorkers;
             state->SpinIters          = DEFAULT_WORKER_SPIN_ITERATIONS;
             state->RenderFilterFlags  = DEFAULT_RENDER_FILTER_FLAGS;
             state->SetEventFn         = layout.SetEventAddress;

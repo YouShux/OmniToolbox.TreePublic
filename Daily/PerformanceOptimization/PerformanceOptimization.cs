@@ -33,6 +33,7 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
 
     private ResolvedEngineLayout?   nativeLayout;
     private NativeEngineController? nativeController;
+    private EngineHookController?   engineHooks;
     private long                    lastFrameTimestamp;
     private int                     frameSampleIndex;
     private int                     frameSampleCount;
@@ -116,11 +117,15 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
             return;
         }
 
-        if (!mainThreadIDSynced && nativeController is not null)
+        if (!mainThreadIDSynced)
         {
-            nativeController.UpdateMainThreadID(NativeMemoryHelper.GetCurrentThreadID());
+            var mainTID = NativeMemoryHelper.GetCurrentThreadID();
+            nativeController?.UpdateMainThreadID(mainTID);
+            engineHooks?.UpdateMainThreadID(mainTID);
             mainThreadIDSynced = true;
         }
+
+        engineHooks?.Update();
 
         var nowTicks = Stopwatch.GetTimestamp();
         if (lastFrameTimestamp != 0)
@@ -140,7 +145,6 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
         lastFrameTimestamp = nowTicks;
         framesThisSecond++;
 
-
         var nowUTC = DateTime.UtcNow;
         if (nowUTC >= nextMetricRolloverUTC)
         {
@@ -152,7 +156,6 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
         }
     }
 
-
     private void StartNativeController()
     {
         nativeLayout ??= EngineLayoutResolver.ResolveForCurrentProcess();
@@ -161,6 +164,7 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
             : 0U;
         mainThreadIDSynced = mainTID != 0U;
         nativeController   = new(nativeLayout, mainTID);
+        engineHooks        = new(nativeLayout, mainTID);
     }
 
     private void RecomputeFrameMetrics()
@@ -211,6 +215,7 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
         }
 
         var nativeStats = nativeController?.GetTelemetry() ?? default;
+        var hookStats   = engineHooks?.GetTelemetry() ?? default;
         LogDebug(
             $"Start: wake={nativeStats.WakeActive}/{nativeStats.WakeAvailable} " +
             $"spin={nativeStats.SpinActive}/{nativeStats.SpinAvailable}(barrier={nativeStats.BarrierActive}) " +
@@ -220,7 +225,14 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
             $"addonID={nativeStats.AddonByIDActive}/{nativeStats.AddonByIDAvailable} " +
             $"addonName={nativeStats.AddonByNameActive}/{nativeStats.AddonByNameAvailable} " +
             $"nodeID={nativeStats.NodeByIDActiveCount}/{nativeStats.NodeByIDAvailable} " +
-            $"textResize={nativeStats.TextResizeActive}/{nativeStats.TextResizeAvailable}");
+            $"textResize={nativeStats.TextResizeActive}/{nativeStats.TextResizeAvailable} " +
+            $"skelSync={hookStats.SkeletonSyncActive} animTail={hookStats.AnimTailActive} " +
+            $"charCull={hookStats.CharacterCullActive} cullPerItem={hookStats.CullPerItemActive} " +
+            $"cullClear={hookStats.CullingClearActive}({hookStats.CullingClearedSlots}) " +
+            $"gatherCmd={hookStats.GatherCommandsActive} hotbar={hookStats.HiddenHotbarActive} " +
+            $"minion={hookStats.HiddenMinionActive} bgInline={hookStats.BgPrepInlineActive} " +
+            $"joinDrain={hookStats.JoinDrainActive} prepWait={hookStats.PrepareWaitSkipActive} " +
+            $"allocLock={hookStats.AllocatorFreeLockActive} staging={hookStats.StagingPoolActive}({hookStats.StagingPooledBlocks})");
 #endif
     }
 
@@ -242,6 +254,7 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
         var addonIDRate    = nativeStats.AddonByIDTotal > 0 ? 100.0 * nativeStats.AddonByIDHits / nativeStats.AddonByIDTotal : 0.0;
         var nodeIDRate     = nativeStats.NodeByIDTotal > 0 ? 100.0 * nativeStats.NodeByIDHits / nativeStats.NodeByIDTotal : 0.0;
         var textResizeRate = nativeStats.TextResizeTotal > 0 ? 100.0 * nativeStats.TextResizeHits / nativeStats.TextResizeTotal : 0.0;
+        var hookStats = engineHooks?.GetTelemetry() ?? default;
         LogDebug(
             $"Telemetry: fps={currentFPS} p50={frameTimeP50MS:0.0}ms low1%={onePercentLowFPS:0} " +
             $"wake={nativeStats.WakeCalls}({avgWake:0.00}/call) " +
@@ -252,16 +265,18 @@ public sealed unsafe partial class PerformanceOptimization : OmniModuleBase
             $"addonID={nativeStats.AddonByIDHits}/{nativeStats.AddonByIDTotal}({addonIDRate:0.0}%) " +
             $"addonName={nativeStats.AddonByNameHits}/{nativeStats.AddonByNameTotal} " +
             $"nodeID={nativeStats.NodeByIDHits}/{nativeStats.NodeByIDTotal}({nodeIDRate:0.0}%) " +
-            $"textResize={nativeStats.TextResizeHits}/{nativeStats.TextResizeTotal}({textResizeRate:0.0}%)");
+            $"textResize={nativeStats.TextResizeHits}/{nativeStats.TextResizeTotal}({textResizeRate:0.0}%) " +
+            $"cullClear={hookStats.CullingClearedSlots} staging={hookStats.StagingPooledBlocks}");
 #endif
     }
 
     private void DisposeNativeController()
     {
+        engineHooks?.Dispose();
+        engineHooks = null;
         nativeController?.Dispose();
         nativeController = null;
     }
-
 
     private string Text(string suffix) => OmniLoc.Get(this, $"Feature.PerformanceOptimization.{suffix}");
 }

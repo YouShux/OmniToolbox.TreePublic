@@ -1039,6 +1039,47 @@ public sealed partial class PerformanceOptimization
         [DllImport("kernel32.dll")]
         public static extern void LeaveCriticalSection(nint lpCriticalSection);
 
+        [DllImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetEvent(nint hEvent);
+
+        public static bool TryWritePointer(nint slotAddress, nint value)
+        {
+            if (slotAddress == nint.Zero || !VirtualProtect(slotAddress, (nuint)sizeof(nint), PAGE_READWRITE, out var oldProt))
+            {
+                return false;
+            }
+
+            try
+            {
+                Volatile.Write(ref *(nint*)slotAddress, value);
+                return true;
+            }
+            finally
+            {
+                VirtualProtect(slotAddress, (nuint)sizeof(nint), oldProt, out _);
+            }
+        }
+
+        public static bool TryWriteUInt32Code(nint address, uint value)
+        {
+            if (address == nint.Zero || !VirtualProtect(address, sizeof(uint), PAGE_EXECUTE_READWRITE, out var oldProt))
+            {
+                return false;
+            }
+
+            try
+            {
+                Volatile.Write(ref *(uint*)address, value);
+                FlushInstructionCache(GetCurrentProcess(), address, sizeof(uint));
+                return true;
+            }
+            finally
+            {
+                VirtualProtect(address, sizeof(uint), oldProt, out _);
+            }
+        }
+
         public static nint AllocateReadWrite(nuint size) =>
             VirtualAlloc(nint.Zero, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 

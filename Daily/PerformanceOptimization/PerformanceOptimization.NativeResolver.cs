@@ -1,6 +1,12 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using FFXIVClientStructs.FFXIV.Client.Graphics;
+using FFXIVClientStructs.FFXIV.Client.Graphics.Culling;
+using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
+using FFXIVClientStructs.FFXIV.Client.Graphics.Render;
+using FFXIVClientStructs.FFXIV.Client.System.Framework;
+using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using OmenTools.Interop.Game.Models;
 
 namespace OmniToolbox.TreePublic;
@@ -51,7 +57,21 @@ public sealed partial class PerformanceOptimization
         nint CompByNodeIDBAddress,
         nint SetTextResizeCallAddress,
         nint SetTextResizeTargetAddress,
-        nint SetTextGlobalScaleAddress
+        nint SetTextGlobalScaleAddress,
+        nint CullingClearCountAddress,
+        nint HiddenHotbarBarSite,
+        nint HiddenHotbarCrossSite,
+        nint PrepareWaitArgArraySite,
+        nint PrepareWaitNoArgSite,
+        nint AnimHelpPerItemAddress,
+        nint AnimHelpBlocksAddress,
+        nint AnimSlopeIkCheckAddress,
+        nint CellCullBlockHelpAddress,
+        nint CellCullPerItemHelpAddress,
+        nint SetupCullBlockHelpAddress,
+        nint SetupCullPerItemHelpAddress,
+        nint RenderCommandMergeSortAddress,
+        bool AllocatorPoolFreeVerified
     )
     {
         public bool IsWakeReady =>
@@ -111,6 +131,31 @@ public sealed partial class PerformanceOptimization
             SetTextResizeCallAddress != nint.Zero &&
             SetTextResizeTargetAddress != nint.Zero &&
             SetTextGlobalScaleAddress != nint.Zero;
+
+        public bool IsCullingClearTrimReady =>
+            CullingClearCountAddress != nint.Zero;
+
+        public bool IsHiddenHotbarSkipReady =>
+            HiddenHotbarBarSite != nint.Zero &&
+            HiddenHotbarCrossSite != nint.Zero;
+
+        public bool IsPrepareWaitSkipReady =>
+            PrepareWaitArgArraySite != nint.Zero &&
+            PrepareWaitNoArgSite != nint.Zero;
+
+        public bool IsAnimTailParallelReady =>
+            AnimHelpPerItemAddress != nint.Zero &&
+            AnimHelpBlocksAddress != nint.Zero &&
+            AnimSlopeIkCheckAddress != nint.Zero;
+
+        public bool IsCullPerItemReady =>
+            CellCullBlockHelpAddress != nint.Zero &&
+            CellCullPerItemHelpAddress != nint.Zero &&
+            SetupCullBlockHelpAddress != nint.Zero &&
+            SetupCullPerItemHelpAddress != nint.Zero;
+
+        public bool IsGatherCommandsReady =>
+            RenderCommandMergeSortAddress != nint.Zero;
     }
 
     internal static unsafe class EngineLayoutResolver
@@ -199,6 +244,21 @@ public sealed partial class PerformanceOptimization
 
         private static readonly CompSig CBufLoop1Sig = new(
             "48 89 5C 24 10 57 48 83 EC 40 8B 05 ?? ?? ?? ?? 48 8B D9 48 8B 7C C1 18 48 85 FF 74 ?? 48 83 79 30 00");
+
+        private static readonly CompSig CullingClearCountSig = new(
+            "B9 00 A0 00 00 4C 8B B4 24 ?? ?? ?? ?? 4C 8B AC 24 ?? ?? ?? ?? 4C 8B A4 24");
+
+        private static readonly CompSig HiddenHotbarBarSig = new(
+            "48 8D 4C 24 ?? E8 ?? ?? ?? ?? 48 8B 8F ?? ?? ?? ?? 4C 8D 44 24 ?? 48 8B D3 E8 ?? ?? ?? ?? FF C6 83 C5 11");
+
+        private static readonly CompSig HiddenHotbarCrossSig = new(
+            "48 8D 4C 24 ?? E8 ?? ?? ?? ?? 48 8B 8F ?? ?? ?? ?? 4C 8D 44 24 ?? 49 8B D6 E8 ?? ?? ?? ?? FF C6 83 C3 11");
+
+        private static readonly byte[] RenderCommandLayoutBytes =
+            [0x48, 0x8D, 0x04, 0x40, 0x4C, 0x8D, 0x24, 0xC1, 0x8B, 0x44, 0xC1, 0x14, 0x8B, 0xE8, 0xC1, 0xE5, 0x0E];
+
+        private static readonly byte[] SlopeIkCheckPrologue =
+            [0xF6, 0x41, 0x10, 0x01, 0x74, 0x11, 0x48, 0x83, 0x79, 0x18, 0x00, 0x74, 0x0A, 0x48, 0x83, 0x79, 0x20, 0x00, 0x74, 0x03, 0xB0, 0x01, 0xC3, 0x32, 0xC0, 0xC3];
 
         public static ResolvedEngineLayout ResolveForCurrentProcess()
         {
@@ -381,6 +441,84 @@ public sealed partial class PerformanceOptimization
                 }
             }
 
+            var cullingClearMatch = FindUnique(textSpan, textStart, CullingClearCountSig.Signature);
+            var cullingClearCountAddr = cullingClearMatch != nint.Zero && *(uint*)(cullingClearMatch + 1) == 0xA000U
+                ? cullingClearMatch + 1
+                : nint.Zero;
+
+            var prepareSlotFn   = SafeAddress(() => (nint)RaptureHotbarModule.Addresses.PrepareSlotForRender.Value);
+            var hotbarBarSite   = ResolveHiddenHotbarSite(textSpan, textStart, HiddenHotbarBarSig.Signature, prepareSlotFn);
+            var hotbarCrossSite = ResolveHiddenHotbarSite(textSpan, textStart, HiddenHotbarCrossSig.Signature, prepareSlotFn);
+
+            var waitForSingleObj = ResolveKernel32Export("WaitForSingleObject");
+            var prepareArgSite   = ResolvePrepareWaitSite(
+                SafeAddress(() => (nint)JobListArgArrayAndIndex.StaticVirtualTablePointer->Prepare),
+                waitForSingleObj,
+                textStart,
+                textLength,
+                moduleBase,
+                moduleSize);
+            var prepareNoArgSite = ResolvePrepareWaitSite(
+                SafeAddress(() => (nint)JobListNoArg.StaticVirtualTablePointer->Prepare),
+                waitForSingleObj,
+                textStart,
+                textLength,
+                moduleBase,
+                moduleSize);
+
+            var claimPerItemOffset = (int)Marshal.OffsetOf<JobSystem>(nameof(JobSystem.ClaimPerItem));
+            nint animHelpPerItem   = nint.Zero;
+            nint animHelpBlocks    = nint.Zero;
+            var sampleAnimAddr     = SafeAddress(() => (nint)SkeletonUpdater.Addresses.SampleAnimations.Value);
+            if (sampleAnimAddr != nint.Zero)
+            {
+                TryDecodeClaimPerItemHelpCalls(
+                    sampleAnimAddr,
+                    0x200,
+                    claimPerItemOffset,
+                    textStart,
+                    textLength,
+                    out animHelpPerItem,
+                    out animHelpBlocks);
+            }
+
+            var animSlopeIkCheck = ResolveSlopeIkCheckFunction(
+                SafeAddress(() => (nint)Skeleton.Addresses.FinishAnimation.Value),
+                (int)Marshal.OffsetOf<Skeleton>(nameof(Skeleton.SlopeIkModule)),
+                textStart,
+                textLength);
+
+            var callbackJobsOffset = (int)Marshal.OffsetOf<CullingManager>(nameof(CullingManager.CallbackJobs));
+            var cullingJobsOffset  = (int)Marshal.OffsetOf<CullingManager>(nameof(CullingManager.CullingJobs));
+            TryResolveCullJoinHelpCalls(
+                textSpan,
+                textStart,
+                textLength,
+                BuildOffsetPattern("48 81 C1", callbackJobsOffset, "4C 8D 05 ?? ?? ?? ?? 45 0F B6 CC 48 8B D6 E8"),
+                callOffset: 21,
+                claimPerItemOffset,
+                out var cellCullPerItem,
+                out var cellCullBlock);
+            TryResolveCullJoinHelpCalls(
+                textSpan,
+                textStart,
+                textLength,
+                BuildOffsetPattern("48 8D 8E", cullingJobsOffset, "41 B1 01 4C 8D 05 ?? ?? ?? ?? 48 8B D6 E8"),
+                callOffset: 20,
+                claimPerItemOffset,
+                out var setupCullPerItem,
+                out var setupCullBlock);
+
+            var renderCmdMergeSort = ResolveRenderCommandMergeSort(
+                SafeAddress(() => (nint)Context.Addresses.GatherCommands.Value),
+                textStart,
+                textLength);
+
+            var allocPoolFreeVerified = VerifyAllocatorPoolFreeLayout(
+                SafeAddress(() => (nint)AllocatorPool.StaticVirtualTablePointer->Free),
+                textStart,
+                textLength);
+
             return new(
                 ModuleBase: moduleBase,
                 ModuleSize: moduleSize,
@@ -424,7 +562,21 @@ public sealed partial class PerformanceOptimization
                 CompByNodeIDBAddress: compByNodeIDB,
                 SetTextResizeCallAddress: setTextResizeCall,
                 SetTextResizeTargetAddress: setTextResizeTarget,
-                SetTextGlobalScaleAddress: setTextGlobalScale);
+                SetTextGlobalScaleAddress: setTextGlobalScale,
+                CullingClearCountAddress: cullingClearCountAddr,
+                HiddenHotbarBarSite: hotbarBarSite,
+                HiddenHotbarCrossSite: hotbarCrossSite,
+                PrepareWaitArgArraySite: prepareArgSite,
+                PrepareWaitNoArgSite: prepareNoArgSite,
+                AnimHelpPerItemAddress: animHelpPerItem,
+                AnimHelpBlocksAddress: animHelpBlocks,
+                AnimSlopeIkCheckAddress: animSlopeIkCheck,
+                CellCullBlockHelpAddress: cellCullBlock,
+                CellCullPerItemHelpAddress: cellCullPerItem,
+                SetupCullBlockHelpAddress: setupCullBlock,
+                SetupCullPerItemHelpAddress: setupCullPerItem,
+                RenderCommandMergeSortAddress: renderCmdMergeSort,
+                AllocatorPoolFreeVerified: allocPoolFreeVerified);
         }
 
         private static ResolvedEngineLayout CreateEmpty(nint moduleBase, int moduleSize) =>
@@ -440,7 +592,331 @@ public sealed partial class PerformanceOptimization
                 nint.Zero,
                 nint.Zero, nint.Zero, nint.Zero,
                 nint.Zero, nint.Zero, nint.Zero, nint.Zero, nint.Zero, nint.Zero,
-                nint.Zero, nint.Zero, nint.Zero);
+                nint.Zero, nint.Zero, nint.Zero,
+                nint.Zero, nint.Zero, nint.Zero,
+                nint.Zero, nint.Zero,
+                nint.Zero, nint.Zero, nint.Zero,
+                nint.Zero, nint.Zero, nint.Zero, nint.Zero,
+                nint.Zero, false);
+
+        private static nint SafeAddress(Func<nint> getter)
+        {
+            try
+            {
+                return getter();
+            }
+            catch
+            {
+                return nint.Zero;
+            }
+        }
+
+        private static nint ResolveKernel32Export(string exportName) =>
+            NativeLibrary.TryLoad("kernel32.dll", out var kernel32) &&
+            NativeLibrary.TryGetExport(kernel32, exportName, out var export)
+                ? export
+                : nint.Zero;
+
+        private static bool IsInText(nint address, nint textStart, int textLength) =>
+            address >= textStart && address < textStart + textLength;
+
+        private static nint ResolveHiddenHotbarSite
+        (
+            ReadOnlySpan<byte> textSpan,
+            nint               textStart,
+            string             signature,
+            nint               prepareSlotFn
+        )
+        {
+            var site = FindUnique(textSpan, textStart, signature);
+            if (site == nint.Zero || *(ushort*)site != 0x8D48 || *(ushort*)(site + 0x1E) != 0xC6FF)
+            {
+                return nint.Zero;
+            }
+
+            if (prepareSlotFn != nint.Zero && DecodeRipTarget(site + 0x19, 1, 5) != prepareSlotFn)
+            {
+                return nint.Zero;
+            }
+
+            return site;
+        }
+
+        private static nint ResolvePrepareWaitSite
+        (
+            nint prepareFn,
+            nint waitForSingleObj,
+            nint textStart,
+            int  textLength,
+            nint moduleBase,
+            int  moduleSize
+        )
+        {
+            if (prepareFn == nint.Zero || waitForSingleObj == nint.Zero ||
+                !IsInText(prepareFn, textStart, textLength))
+            {
+                return nint.Zero;
+            }
+
+            var maxLen = Math.Min(0x48, (int)(textStart + textLength - prepareFn));
+            if (maxLen < 0x20)
+            {
+                return nint.Zero;
+            }
+
+            var body = new ReadOnlySpan<byte>((void*)prepareFn, maxLen);
+            var seenVirtualWait = false;
+            for (var i = 0; i <= body.Length - 6; i++)
+            {
+                if (!seenVirtualWait)
+                {
+                    if (body[i] == 0xFF && body[i + 1] == 0x50 && body[i + 2] == 0x18)
+                    {
+                        seenVirtualWait = true;
+                        i += 2;
+                    }
+
+                    continue;
+                }
+
+                if (body[i] == 0xFF && body[i + 1] == 0x15)
+                {
+                    var iatSlot = DecodeRipTarget(prepareFn + i, 2, 6);
+                    if (IsInModule(iatSlot, moduleBase, moduleSize) && *(nint*)iatSlot == waitForSingleObj)
+                    {
+                        return prepareFn + i;
+                    }
+                }
+            }
+
+            return nint.Zero;
+        }
+
+        private static bool TryDecodeClaimPerItemHelpCalls
+        (
+            nint     fnAddr,
+            int      scanWindow,
+            int      claimPerItemOffset,
+            nint     textStart,
+            int      textLength,
+            out nint perItemHelp,
+            out nint blockHelp
+        )
+        {
+            perItemHelp = nint.Zero;
+            blockHelp   = nint.Zero;
+            if (!IsInText(fnAddr, textStart, textLength))
+            {
+                return false;
+            }
+
+            var len = Math.Min(scanWindow, (int)(textStart + textLength - fnAddr));
+            if (len < 0x20)
+            {
+                return false;
+            }
+
+            Span<byte> offBytes = stackalloc byte[4];
+            BinaryPrimitives.WriteInt32LittleEndian(offBytes, claimPerItemOffset);
+            var body = new ReadOnlySpan<byte>((void*)fnAddr, len);
+
+            for (var i = 4; i <= body.Length - 14; i++)
+            {
+                if (body[i] != 0x74 || body[i + 1] != 0x07 || body[i + 2] != 0xE8 ||
+                    body[i + 7] != 0xEB || body[i + 8] != 0x05 || body[i + 9] != 0xE8)
+                {
+                    continue;
+                }
+
+                // Confirm the preceding CMP tests JobSystem.ClaimPerItem (4-byte LE field offset).
+                var hasClaimOffset =
+                    (i >= 4 && body.Slice(i - 4, 4).SequenceEqual(offBytes)) ||
+                    (i >= 5 && body.Slice(i - 5, 4).SequenceEqual(offBytes));
+                if (!hasClaimOffset)
+                {
+                    continue;
+                }
+
+                var first  = DecodeRipTarget(fnAddr + i + 2, 1, 5);
+                var second = DecodeRipTarget(fnAddr + i + 9, 1, 5);
+                if (IsInText(first, textStart, textLength) && IsInText(second, textStart, textLength))
+                {
+                    perItemHelp = first;
+                    blockHelp   = second;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static nint ResolveSlopeIkCheckFunction
+        (
+            nint finishAnimAddr,
+            int  slopeIkOffset,
+            nint textStart,
+            int  textLength
+        )
+        {
+            if (!IsInText(finishAnimAddr, textStart, textLength))
+            {
+                return nint.Zero;
+            }
+
+            var len = Math.Min(0x50, (int)(textStart + textLength - finishAnimAddr));
+            if (len < 0x30)
+            {
+                return nint.Zero;
+            }
+
+            Span<byte> offBytes = stackalloc byte[4];
+            BinaryPrimitives.WriteInt32LittleEndian(offBytes, slopeIkOffset);
+            var body = new ReadOnlySpan<byte>((void*)finishAnimAddr, len);
+
+            for (var i = 0; i <= body.Length - 18; i++)
+            {
+                if (body[i] == 0x48 && body[i + 1] == 0x8B && (body[i + 2] & 0xC0) == 0x80 &&
+                    body.Slice(i + 3, 4).SequenceEqual(offBytes))
+                {
+                    for (var j = i + 7; j <= Math.Min(body.Length - 5, i + 20); j++)
+                    {
+                        if (body[j] != 0xE8)
+                        {
+                            continue;
+                        }
+
+                        var callee = DecodeRipTarget(finishAnimAddr + j, 1, 5);
+                        if (IsInText(callee, textStart, textLength) &&
+                            callee + SlopeIkCheckPrologue.Length <= textStart + textLength &&
+                            new ReadOnlySpan<byte>((void*)callee, SlopeIkCheckPrologue.Length).SequenceEqual(SlopeIkCheckPrologue))
+                        {
+                            return callee;
+                        }
+                    }
+                }
+            }
+
+            return nint.Zero;
+        }
+
+        private static string BuildOffsetPattern(string prefix, int offset, string suffix)
+        {
+            Span<byte> bytes = stackalloc byte[4];
+            BinaryPrimitives.WriteInt32LittleEndian(bytes, offset);
+            return $"{prefix} {bytes[0]:X2} {bytes[1]:X2} {bytes[2]:X2} {bytes[3]:X2} {suffix}";
+        }
+
+        private static void TryResolveCullJoinHelpCalls
+        (
+            ReadOnlySpan<byte> textSpan,
+            nint               textStart,
+            int                textLength,
+            string             signature,
+            int                callOffset,
+            int                claimPerItemOffset,
+            out nint           perItemHelp,
+            out nint           blockHelp
+        )
+        {
+            perItemHelp = nint.Zero;
+            blockHelp   = nint.Zero;
+            var match = FindUnique(textSpan, textStart, signature);
+            if (match == nint.Zero)
+            {
+                return;
+            }
+
+            var joinFn = DecodeRipTarget(match + callOffset, 1, 5);
+            TryDecodeClaimPerItemHelpCalls(
+                joinFn,
+                0x140,
+                claimPerItemOffset,
+                textStart,
+                textLength,
+                out perItemHelp,
+                out blockHelp);
+        }
+
+        private static nint ResolveRenderCommandMergeSort(nint contextGatherAddr, nint textStart, int textLength)
+        {
+            if (!IsInText(contextGatherAddr, textStart, textLength))
+            {
+                return nint.Zero;
+            }
+
+            var len = Math.Min(0x200, (int)(textStart + textLength - contextGatherAddr));
+            if (len < 0x160)
+            {
+                return nint.Zero;
+            }
+
+            var body = new ReadOnlySpan<byte>((void*)contextGatherAddr, len);
+            if (body.Slice(0, 0x40).IndexOf(RenderCommandLayoutBytes) < 0)
+            {
+                return nint.Zero;
+            }
+
+            nint lastCallTarget = nint.Zero;
+            var lastCallPos     = -1;
+            for (var i = 0x80; i <= body.Length - 5; i++)
+            {
+                if (body[i] != 0xE8)
+                {
+                    continue;
+                }
+
+                var target = DecodeRipTarget(contextGatherAddr + i, 1, 5);
+                if (!IsInText(target, textStart, textLength) || ((long)target & 0xFL) != 0L)
+                {
+                    continue;
+                }
+
+                if (lastCallTarget == target && i - lastCallPos is >= 5 and <= 0x28)
+                {
+                    return target;
+                }
+
+                lastCallTarget = target;
+                lastCallPos    = i;
+            }
+
+            return nint.Zero;
+        }
+
+        private static bool VerifyAllocatorPoolFreeLayout(nint freeAddr, nint textStart, int textLength)
+        {
+            if (!IsInText(freeAddr, textStart, textLength))
+            {
+                return false;
+            }
+
+            var len = Math.Min(0x90, (int)(textStart + textLength - freeAddr));
+            if (len < 0x70)
+            {
+                return false;
+            }
+
+            var body = new ReadOnlySpan<byte>((void*)freeAddr, len);
+            Span<byte> lockOff   = stackalloc byte[4];
+            Span<byte> chunksOff = stackalloc byte[4];
+            Span<byte> countOff  = stackalloc byte[4];
+            BinaryPrimitives.WriteInt32LittleEndian(lockOff, (int)Marshal.OffsetOf<AllocatorPool>("Lock"));
+            BinaryPrimitives.WriteInt32LittleEndian(chunksOff, (int)Marshal.OffsetOf<AllocatorPool>(nameof(AllocatorPool.Chunks)));
+            BinaryPrimitives.WriteInt32LittleEndian(countOff, (int)Marshal.OffsetOf<AllocatorPool>(nameof(AllocatorPool.ChunkCount)));
+
+            ReadOnlySpan<byte> pageMask      = [0x00, 0xFC, 0xFF, 0xFF];
+            ReadOnlySpan<byte> chunkSize     = [0x00, 0x40, 0x00, 0x00];
+            ReadOnlySpan<byte> pageIdxRead   = [0x41, 0x8B, 0x40, 0x1C];
+            ReadOnlySpan<byte> chunkBlockOff = [0x48, 0x8B, 0x54, 0xC8, 0x10];
+
+            return body.IndexOf(lockOff) >= 0 &&
+                   body.IndexOf(chunksOff) >= 0 &&
+                   body.IndexOf(countOff) >= 0 &&
+                   body.IndexOf(pageMask) >= 0 &&
+                   body.IndexOf(chunkSize) >= 0 &&
+                   body.IndexOf(pageIdxRead) >= 0 &&
+                   body.IndexOf(chunkBlockOff) >= 0;
+        }
 
         private static bool HasInt3Padding5(nint padAddr)
         {
