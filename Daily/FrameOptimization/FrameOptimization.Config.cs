@@ -2,6 +2,13 @@ namespace OmniToolbox.TreePublic;
 
 public sealed partial class FrameOptimization
 {
+    public enum UpscaleBackend
+    {
+        NvidiaDLSS = 0,
+        AmdFSR     = 1,
+        IntelXeSS  = 2
+    }
+
     public enum OptimizationPreset
     {
         UltraQuality = 0,
@@ -42,12 +49,15 @@ public sealed partial class FrameOptimization
 
     internal readonly record struct EffectiveProfile
     (
+        UpscaleBackend     Backend,
         DLSSResolutionMode Mode,
         float              CustomScalePercent,
         bool               LockResolution,
         DLSSModelPreset    ModelPreset,
         float              Sharpness,
+        float              EffectResponsiveness,
         ReflexMode         Reflex,
+        bool               AntiLag2,
         bool               FrameCapAuto,
         float              FrameCapFPS,
         bool               RefreshLock,
@@ -62,129 +72,156 @@ public sealed partial class FrameOptimization
 
     public sealed class Settings
     {
-        public OptimizationPreset Preset             = OptimizationPreset.Quality;
-        public DLSSResolutionMode Mode               = DLSSResolutionMode.Quality;
-        public float              CustomScalePercent = 66.7f;
-        public bool               LockResolution     = true;
-        public DLSSModelPreset    ModelPreset        = DLSSModelPreset.NvidiaDefault;
+        public UpscaleBackend?    Backend;
+        public OptimizationPreset Preset               = OptimizationPreset.Quality;
+        public DLSSResolutionMode Mode                 = DLSSResolutionMode.Quality;
+        public float              CustomScalePercent   = 66.7f;
+        public bool               LockResolution       = true;
+        public DLSSModelPreset    ModelPreset          = DLSSModelPreset.NvidiaDefault;
         public float              Sharpness;
-        public ReflexMode         Reflex             = ReflexMode.Boost;
-        public bool               FrameCapAuto       = true;
+        public float              EffectResponsiveness = 4.0f;
+        public ReflexMode         Reflex               = ReflexMode.Boost;
+        public bool               AntiLag2             = true;
+        public bool               FrameCapAuto         = true;
         public float              FrameCapFPS;
-        public bool               RefreshLock        = true;
-        public bool               AutoGameSettings   = true;
-        public bool               ManageUpscaling    = true;
-        public bool               ManageFrameLimit   = true;
-        public bool               ManageRadialBlur   = true;
+        public bool               RefreshLock          = true;
+        public bool               AutoGameSettings     = true;
+        public bool               ManageUpscaling      = true;
+        public bool               ManageFrameLimit     = true;
+        public bool               ManageRadialBlur     = true;
         public Dictionary<string, uint> SavedGameSettings = new(StringComparer.Ordinal);
 
-        internal EffectiveProfile ResolveProfile() => Preset switch
+        internal EffectiveProfile ResolveProfile(UpscaleBackend backend)
         {
-            OptimizationPreset.UltraQuality => new(
-                Mode: DLSSResolutionMode.DLAA,
-                CustomScalePercent: 100f,
-                LockResolution: true,
-                ModelPreset: DLSSModelPreset.NvidiaDefault,
-                Sharpness: 0f,
-                Reflex: ReflexMode.On,
-                FrameCapAuto: true,
-                FrameCapFPS: 0f,
-                RefreshLock: true,
-                AutoGameSettings: true,
-                ManageUpscaling: true,
-                ManageFrameLimit: true,
-                ManageRadialBlur: true),
-            OptimizationPreset.Quality => new(
-                Mode: DLSSResolutionMode.Quality,
-                CustomScalePercent: 66.7f,
-                LockResolution: true,
-                ModelPreset: DLSSModelPreset.NvidiaDefault,
-                Sharpness: 0f,
-                Reflex: ReflexMode.Boost,
-                FrameCapAuto: true,
-                FrameCapFPS: 0f,
-                RefreshLock: true,
-                AutoGameSettings: true,
-                ManageUpscaling: true,
-                ManageFrameLimit: true,
-                ManageRadialBlur: true),
-            OptimizationPreset.Balanced => new(
-                Mode: DLSSResolutionMode.Balanced,
-                CustomScalePercent: 58f,
-                LockResolution: true,
-                ModelPreset: DLSSModelPreset.NvidiaDefault,
-                Sharpness: 0f,
-                Reflex: ReflexMode.Boost,
-                FrameCapAuto: true,
-                FrameCapFPS: 0f,
-                RefreshLock: true,
-                AutoGameSettings: true,
-                ManageUpscaling: true,
-                ManageFrameLimit: true,
-                ManageRadialBlur: true),
-            OptimizationPreset.Performance => new(
-                Mode: DLSSResolutionMode.Performance,
-                CustomScalePercent: 50f,
-                LockResolution: true,
-                ModelPreset: DLSSModelPreset.NvidiaDefault,
-                Sharpness: 0f,
-                Reflex: ReflexMode.Boost,
-                FrameCapAuto: true,
-                FrameCapFPS: 0f,
-                RefreshLock: true,
-                AutoGameSettings: true,
-                ManageUpscaling: true,
-                ManageFrameLimit: true,
-                ManageRadialBlur: true),
-            _ => new(
-                Mode: Mode,
-                CustomScalePercent: Math.Clamp(CustomScalePercent, 33f, 100f),
-                LockResolution: LockResolution,
-                ModelPreset: ModelPreset,
-                Sharpness: Math.Clamp(Sharpness, 0f, 1f),
-                Reflex: Reflex,
-                FrameCapAuto: FrameCapAuto,
-                FrameCapFPS: FrameCapFPS > 0f ? Math.Clamp(FrameCapFPS, 20f, 1000f) : 0f,
-                RefreshLock: RefreshLock,
-                AutoGameSettings: AutoGameSettings,
-                ManageUpscaling: ManageUpscaling,
-                ManageFrameLimit: ManageFrameLimit,
-                ManageRadialBlur: ManageRadialBlur)
-        };
+            var presetSharpness = backend == UpscaleBackend.AmdFSR ? 0.4f : 0f;
+            return Preset switch
+            {
+                OptimizationPreset.UltraQuality => new(
+                    Backend: backend,
+                    Mode: DLSSResolutionMode.DLAA,
+                    CustomScalePercent: 100f,
+                    LockResolution: true,
+                    ModelPreset: DLSSModelPreset.NvidiaDefault,
+                    Sharpness: presetSharpness,
+                    EffectResponsiveness: 4.0f,
+                    Reflex: ReflexMode.On,
+                    AntiLag2: true,
+                    FrameCapAuto: true,
+                    FrameCapFPS: 0f,
+                    RefreshLock: true,
+                    AutoGameSettings: true,
+                    ManageUpscaling: true,
+                    ManageFrameLimit: true,
+                    ManageRadialBlur: true),
+                OptimizationPreset.Quality => new(
+                    Backend: backend,
+                    Mode: DLSSResolutionMode.Quality,
+                    CustomScalePercent: 66.7f,
+                    LockResolution: true,
+                    ModelPreset: DLSSModelPreset.NvidiaDefault,
+                    Sharpness: presetSharpness,
+                    EffectResponsiveness: 4.0f,
+                    Reflex: ReflexMode.Boost,
+                    AntiLag2: true,
+                    FrameCapAuto: true,
+                    FrameCapFPS: 0f,
+                    RefreshLock: true,
+                    AutoGameSettings: true,
+                    ManageUpscaling: true,
+                    ManageFrameLimit: true,
+                    ManageRadialBlur: true),
+                OptimizationPreset.Balanced => new(
+                    Backend: backend,
+                    Mode: DLSSResolutionMode.Balanced,
+                    CustomScalePercent: 58f,
+                    LockResolution: true,
+                    ModelPreset: DLSSModelPreset.NvidiaDefault,
+                    Sharpness: presetSharpness,
+                    EffectResponsiveness: 4.0f,
+                    Reflex: ReflexMode.Boost,
+                    AntiLag2: true,
+                    FrameCapAuto: true,
+                    FrameCapFPS: 0f,
+                    RefreshLock: true,
+                    AutoGameSettings: true,
+                    ManageUpscaling: true,
+                    ManageFrameLimit: true,
+                    ManageRadialBlur: true),
+                OptimizationPreset.Performance => new(
+                    Backend: backend,
+                    Mode: DLSSResolutionMode.Performance,
+                    CustomScalePercent: 50f,
+                    LockResolution: true,
+                    ModelPreset: DLSSModelPreset.NvidiaDefault,
+                    Sharpness: presetSharpness,
+                    EffectResponsiveness: 4.0f,
+                    Reflex: ReflexMode.Boost,
+                    AntiLag2: true,
+                    FrameCapAuto: true,
+                    FrameCapFPS: 0f,
+                    RefreshLock: true,
+                    AutoGameSettings: true,
+                    ManageUpscaling: true,
+                    ManageFrameLimit: true,
+                    ManageRadialBlur: true),
+                _ => new(
+                    Backend: backend,
+                    Mode: Mode,
+                    CustomScalePercent: Math.Clamp(CustomScalePercent, 33f, 100f),
+                    LockResolution: LockResolution,
+                    ModelPreset: ModelPreset,
+                    Sharpness: Math.Clamp(Sharpness, 0f, 1f),
+                    EffectResponsiveness: Math.Clamp(EffectResponsiveness, 0f, 10f),
+                    Reflex: Reflex,
+                    AntiLag2: AntiLag2,
+                    FrameCapAuto: FrameCapAuto,
+                    FrameCapFPS: FrameCapFPS > 0f ? Math.Clamp(FrameCapFPS, 20f, 1000f) : 0f,
+                    RefreshLock: RefreshLock,
+                    AutoGameSettings: AutoGameSettings,
+                    ManageUpscaling: ManageUpscaling,
+                    ManageFrameLimit: ManageFrameLimit,
+                    ManageRadialBlur: ManageRadialBlur)
+            };
+        }
 
         internal void CopyFromProfile(EffectiveProfile profile)
         {
-            Mode               = profile.Mode;
-            CustomScalePercent = profile.CustomScalePercent;
-            LockResolution     = profile.LockResolution;
-            ModelPreset        = profile.ModelPreset;
-            Sharpness          = profile.Sharpness;
-            Reflex             = profile.Reflex;
-            FrameCapAuto       = profile.FrameCapAuto;
-            FrameCapFPS        = profile.FrameCapFPS;
-            RefreshLock        = profile.RefreshLock;
-            AutoGameSettings   = profile.AutoGameSettings;
-            ManageUpscaling    = profile.ManageUpscaling;
-            ManageFrameLimit   = profile.ManageFrameLimit;
-            ManageRadialBlur   = profile.ManageRadialBlur;
+            Mode                 = profile.Mode;
+            CustomScalePercent   = profile.CustomScalePercent;
+            LockResolution       = profile.LockResolution;
+            ModelPreset          = profile.ModelPreset;
+            Sharpness            = profile.Sharpness;
+            EffectResponsiveness = profile.EffectResponsiveness;
+            Reflex               = profile.Reflex;
+            AntiLag2             = profile.AntiLag2;
+            FrameCapAuto         = profile.FrameCapAuto;
+            FrameCapFPS          = profile.FrameCapFPS;
+            RefreshLock          = profile.RefreshLock;
+            AutoGameSettings     = profile.AutoGameSettings;
+            ManageUpscaling      = profile.ManageUpscaling;
+            ManageFrameLimit     = profile.ManageFrameLimit;
+            ManageRadialBlur     = profile.ManageRadialBlur;
         }
 
         internal void ResetToDefaults()
         {
-            Preset             = OptimizationPreset.Quality;
-            Mode               = DLSSResolutionMode.Quality;
-            CustomScalePercent = 66.7f;
-            LockResolution     = true;
-            ModelPreset        = DLSSModelPreset.NvidiaDefault;
-            Sharpness          = 0f;
-            Reflex             = ReflexMode.Boost;
-            FrameCapAuto       = true;
-            FrameCapFPS        = 0f;
-            RefreshLock        = true;
-            AutoGameSettings   = true;
-            ManageUpscaling    = true;
-            ManageFrameLimit   = true;
-            ManageRadialBlur   = true;
+            Backend              = null;
+            Preset               = OptimizationPreset.Quality;
+            Mode                 = DLSSResolutionMode.Quality;
+            CustomScalePercent   = 66.7f;
+            LockResolution       = true;
+            ModelPreset          = DLSSModelPreset.NvidiaDefault;
+            Sharpness            = 0f;
+            EffectResponsiveness = 4.0f;
+            Reflex               = ReflexMode.Boost;
+            AntiLag2             = true;
+            FrameCapAuto         = true;
+            FrameCapFPS          = 0f;
+            RefreshLock          = true;
+            AutoGameSettings     = true;
+            ManageUpscaling      = true;
+            ManageFrameLimit     = true;
+            ManageRadialBlur     = true;
         }
     }
 }

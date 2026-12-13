@@ -12,6 +12,7 @@ public sealed partial class FrameOptimization
         public const string KEY_FRAME_LIMIT  = "Fps";
         public const string KEY_RADIAL_BLUR  = "RadialBlur_DX11";
 
+        private const uint VALUE_FSR        = 0U;
         private const uint VALUE_DLSS       = 1U;
         private const uint VALUE_LIMIT_NONE = 0U;
         private const uint VALUE_BLUR_OFF   = 0U;
@@ -69,7 +70,7 @@ public sealed partial class FrameOptimization
             wasConfigVisible = false;
 
             var savedChanged = false;
-            var needDLSSRebuild = closedConfigSystem;
+            var needUpscalerRebuild = closedConfigSystem;
             foreach (var key in ManagedKeys)
             {
                 var current = TryReadSystemOption(key);
@@ -95,9 +96,9 @@ public sealed partial class FrameOptimization
                             savedChanged                  = true;
                         }
 
-                        if (key == KEY_UPSCALE_TYPE && desired.Value == VALUE_DLSS)
+                        if (key == KEY_UPSCALE_TYPE)
                         {
-                            needDLSSRebuild = true;
+                            needUpscalerRebuild = true;
                         }
                     }
                 }
@@ -114,7 +115,7 @@ public sealed partial class FrameOptimization
                 saveConfig();
             }
 
-            return needDLSSRebuild;
+            return needUpscalerRebuild;
         }
 
         public bool RestoreAll()
@@ -163,20 +164,48 @@ public sealed partial class FrameOptimization
 
             return key switch
             {
-                KEY_UPSCALE_TYPE => profile.ManageUpscaling && hardware.IsNvidiaRTX && IsUpscaleMappingValid()
-                    ? VALUE_DLSS
-                    : null,
-                KEY_FRAME_LIMIT => profile.ManageFrameLimit && pacing.ReflexAvailable && pacing.GetCurrentCap().Rendered > 0f
+                KEY_UPSCALE_TYPE => ResolveDesiredUpscaleOption(in profile, in hardware),
+                KEY_FRAME_LIMIT  => profile.ManageFrameLimit && pacing.LimiterAvailable && pacing.GetCurrentCap().Rendered > 0f
                     ? VALUE_LIMIT_NONE
                     : null,
-                KEY_RADIAL_BLUR => profile.ManageRadialBlur
+                KEY_RADIAL_BLUR  => profile.ManageRadialBlur
                     ? VALUE_BLUR_OFF
                     : null,
                 _ => null
             };
         }
 
-        private static bool IsUpscaleMappingValid()
+        private static uint? ResolveDesiredUpscaleOption
+        (
+            in EffectiveProfile   profile,
+            in GPUDetectionResult hardware
+        )
+        {
+            if (!profile.ManageUpscaling)
+            {
+                return null;
+            }
+
+            if (profile.Backend == UpscaleBackend.AmdFSR)
+            {
+                return IsUpscaleMappingValid(allowTemporalShimOverride: true)
+                    ? VALUE_FSR
+                    : null;
+            }
+
+            if (profile.Backend == UpscaleBackend.IntelXeSS)
+            {
+                return hardware.Vendor == GPUVendor.Intel && IsUpscaleMappingValid(allowTemporalShimOverride: true)
+                    ? VALUE_FSR
+                    : null;
+            }
+
+            return hardware.IsNvidiaRTX && IsUpscaleMappingValid(allowTemporalShimOverride: false)
+                ? VALUE_DLSS
+                : null;
+        }
+
+        private static bool IsUpscaleMappingValid(bool allowTemporalShimOverride)
         {
             var cfgValue = TryReadSystemOption(KEY_UPSCALE_TYPE);
             if (cfgValue is not (0U or 1U))
@@ -185,7 +214,9 @@ public sealed partial class FrameOptimization
             }
 
             var graphics = GraphicsConfig.Instance();
-            return graphics == null || graphics->GraphicsRezoUpscaleType == cfgValue.Value + 1U;
+            return graphics == null ||
+                graphics->GraphicsRezoUpscaleType == cfgValue.Value + 1U ||
+                allowTemporalShimOverride && graphics->GraphicsRezoUpscaleType == 2;
         }
 
         private static uint? TryReadSystemOption(string key)
@@ -213,7 +244,6 @@ public sealed partial class FrameOptimization
             }
             catch
             {
-                // 忽略当前不可写的配置键。
                 return false;
             }
         }

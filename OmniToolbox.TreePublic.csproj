@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Daily\FrameOptimization\Shaders\fsr31_cs50.bin" LogicalName="OmniToolbox.FrameOptimization.fsr31_cs50.bin" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\OmniToolbox.Common\OmniToolbox.Common.csproj" />
     <ProjectReference Include="..\lib\KamiToolKit\KamiToolKit.csproj" />
     <ProjectReference Include="..\lib\OmenTools\OmenTools.csproj" />

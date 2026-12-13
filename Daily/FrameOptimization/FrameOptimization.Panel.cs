@@ -1,3 +1,6 @@
+using System.Threading.Tasks;
+using Dalamud.Utility;
+using OmenTools;
 using OmniToolbox.UI.Theme;
 using OmniToolbox.UI.Widgets;
 
@@ -38,6 +41,16 @@ public sealed partial class FrameOptimization
     {
         CollectHardwareDetection();
 
+        var frameNow = ImGui.GetFrameCount();
+        var freshlyExpanded = frameNow - lastPanelDrawFrame > 2;
+        lastPanelDrawFrame = frameNow;
+
+        // 面板重新展开时：保留用户已保存且当前显卡支持的方案；未设置或上次仅预览了不兼容方案时回到有效首选方案。
+        if (freshlyExpanded)
+        {
+            SyncBackendFromPreferences();
+        }
+
         var changed = false;
         var rebuild = false;
         var spacing = OmniTheme.Scale(12f);
@@ -46,6 +59,8 @@ public sealed partial class FrameOptimization
 
         DrawStatusSummary();
         DrawSectionDivider();
+        changed |= DrawBackendBar(spacing, helpSpacing, helpSize);
+        ImGui.Spacing();
         changed |= DrawPresetBar(spacing, helpSpacing, helpSize, ref rebuild);
 
         if (config.Preset == OptimizationPreset.Custom)
@@ -59,6 +74,7 @@ public sealed partial class FrameOptimization
             NotifySettingsChanged(rebuild);
         }
 
+        xessFileDialog.Draw();
         return changed;
     }
 
@@ -66,17 +82,27 @@ public sealed partial class FrameOptimization
     {
         var textColor = OmniTheme.Tokens.Text;
         var subtleText = new Vector4(textColor.X, textColor.Y, textColor.Z, 0.78f);
+        var backend = selectedBackend;
 
 
         string hardwareText;
         var hardwareColor = textColor;
         if (hardwareInfo is { } hw)
         {
-            var dlssVerText = hw.DLSSFileVersion.Length > 0 ? $"DLSS {hw.DLSSFileVersion}" : Text("StatusNoDLSSFile");
+            var techText = backend switch
+            {
+                UpscaleBackend.AmdFSR    => Text("StatusFSRBackend"),
+                UpscaleBackend.IntelXeSS => xessFileVersion.Length > 0
+                    ? $"XeSS {xessFileVersion}"
+                    : Text("StatusXeSSMissing"),
+                _ => hw.DLSSFileVersion.Length > 0
+                    ? $"DLSS {hw.DLSSFileVersion}"
+                    : Text("StatusNoDLSSFile")
+            };
             hardwareText = string.Format(
                 Text("StatusHardware"),
                 hw.GPUName.Length > 0 ? hw.GPUName : "?",
-                dlssVerText);
+                techText);
         }
         else
         {
@@ -84,50 +110,25 @@ public sealed partial class FrameOptimization
             hardwareColor = subtleText;
         }
 
-        if (!IsEnabled || dlssController is null || pacingController is null)
+        if (!IsEnabled || pacingController is null)
         {
             OmniControls.TextWrapped(hardwareColor, hardwareText);
-            if (hardwareInfo is { IsNvidiaRTX: false })
+            DrawHardwareCompatibilityWarning(backend);
+            if (backend == UpscaleBackend.IntelXeSS)
             {
-                ImGui.Spacing();
-                OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("StatusNonRTX"));
+                DrawXeSSRuntimeBar();
             }
 
             return;
         }
 
-        var dlssStatus = dlssController.Status;
-        string dlssText;
-        Vector4 dlssColor;
-        if (!dlssStatus.HooksReady)
-        {
-            dlssText  = Text("StatusHooksFailed");
-            dlssColor = OmniTheme.Tokens.Error;
-        }
-        else if (dlssStatus.OutputHeight != 0U)
-        {
-            var scalePct = 100.0 * dlssStatus.RenderHeight / dlssStatus.OutputHeight;
-            var stability = dlssStatus.Stable ? Text("StatusDLSSStable") : Text("StatusDLSSVarying");
-            dlssText = string.Format(
-                Text("StatusDLSSActive"),
-                dlssStatus.RenderWidth,
-                dlssStatus.RenderHeight,
-                dlssStatus.OutputWidth,
-                dlssStatus.OutputHeight,
-                scalePct,
-                stability);
-            dlssColor = dlssStatus.Stable ? OmniTheme.Tokens.Success : OmniTheme.Tokens.Warning;
-        }
-        else
-        {
-            dlssText  = Text("StatusDLSSWaiting");
-            dlssColor = subtleText;
-        }
+        var profile = ResolveCurrentProfile();
+        var (upscaleText, upscaleColor) = ResolveUpscalerStatusDisplay(in profile, backend, subtleText);
 
         using (var table = OmniControls.SettingsTable(
             "##frameOptStatusTable",
-            [OmniTextMeasurements.Measure(hardwareText), OmniTextMeasurements.Measure(dlssText)],
-            ["##hardware", "##dlss"],
+            [OmniTextMeasurements.Measure(hardwareText), OmniTextMeasurements.Measure(upscaleText)],
+            ["##hardware", "##upscaler"],
             columnsPerRow: 2,
             flags: ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX))
         {
@@ -137,17 +138,22 @@ public sealed partial class FrameOptimization
                 ImGui.TableNextColumn();
                 OmniControls.TextWrapped(hardwareColor, hardwareText);
                 ImGui.TableNextColumn();
-                OmniControls.TextWrapped(dlssColor, dlssText);
+                OmniControls.TextWrapped(upscaleColor, upscaleText);
             }
         }
 
-        if (hardwareInfo is { IsNvidiaRTX: false })
+        DrawHardwareCompatibilityWarning(backend);
+        if (backend == UpscaleBackend.IntelXeSS)
         {
-            ImGui.Spacing();
-            OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("StatusNonRTX"));
+            if (temporalController is { Backend: UpscaleBackend.IntelXeSS, DriverOldWarning: true })
+            {
+                ImGui.Spacing();
+                OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("StatusXeSSOldDriver"));
+            }
+
+            DrawXeSSRuntimeBar();
         }
 
-        var profile = config.ResolveProfile();
         var shownFPS = renderedFPS * pacingController.FrameMultiplier;
         var frameTimeText = pacingController.FrameTimeP50MS > 0f
             ? string.Format(
@@ -159,11 +165,26 @@ public sealed partial class FrameOptimization
         var capText = capShown > 0f
             ? string.Format(Text(profile.FrameCapAuto ? "StatusCapAuto" : "StatusCapManual"), capShown)
             : Text("StatusCapOff");
+
         var refreshText = pacingController.RefreshLockActive
             ? string.Format(Text("StatusRefreshLockOn"), pacingController.RefreshHz)
             : pacingController.VRRForGame == true
-                ? string.Format(Text("StatusGSync"), pacingController.RefreshHz)
+                ? string.Format(
+                    Text(hardwareInfo?.Vendor switch
+                    {
+                        GPUVendor.Nvidia => "StatusGSync",
+                        GPUVendor.Intel  => "StatusAdaptiveSync",
+                        _                => "StatusFreeSync"
+                    }),
+                    pacingController.RefreshHz)
                 : string.Format(Text("StatusFixedRefresh"), pacingController.RefreshHz);
+
+        var latencyLabel = backend switch
+        {
+            UpscaleBackend.AmdFSR    => ResolveAMDLatencyStatusLabel(in profile, capShown),
+            UpscaleBackend.IntelXeSS => capShown > 0f ? Text("AntiLag.Generic") : Text("Reflex.Off"),
+            _                        => GetReflexLabel(profile.Reflex)
+        };
 
         ImGui.Spacing();
         OmniControls.TextWrapped(
@@ -171,10 +192,293 @@ public sealed partial class FrameOptimization
             string.Format(
                 Text("StatusPacing"),
                 shownFPS,
-                GetReflexLabel(profile.Reflex),
+                latencyLabel,
                 capText,
                 refreshText,
                 frameTimeText));
+    }
+
+    private void DrawHardwareCompatibilityWarning(UpscaleBackend backend)
+    {
+        if (backend == UpscaleBackend.NvidiaDLSS && hardwareInfo is { IsNvidiaRTX: false })
+        {
+            ImGui.Spacing();
+            OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("StatusNonRTX"));
+        }
+        else if (backend == UpscaleBackend.IntelXeSS && hardwareInfo is { } hw)
+        {
+            if (hw.Vendor != GPUVendor.Intel)
+            {
+                ImGui.Spacing();
+                OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("StatusNonIntelArc"));
+            }
+            else if (!hw.IsIntelArc)
+            {
+                ImGui.Spacing();
+                OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("StatusIntelNonArc"));
+            }
+        }
+    }
+
+    private void DrawXeSSRuntimeBar()
+    {
+        var hasDLL = xessStore.TryResolveDLLPath(out _);
+        var downloading = xessStore.IsDownloading;
+        var runtimeError = xessImportError.Length > 0 ? xessImportError : xessStore.LastError;
+        if (hasDLL && !downloading && runtimeError.Length == 0)
+        {
+            return;
+        }
+
+        ImGui.Spacing();
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        var downloadLabel = downloading ? Text("XeSS.CancelDownload") : Text("XeSS.Download");
+        var importLabel = Text("XeSS.ImportLocal");
+        var repoLabel = Text("XeSS.OpenRepo");
+
+        var downloadBtnSize = OmniControls.CompactButtonSize(downloadLabel);
+        var importBtnSize = OmniControls.CompactButtonSize(importLabel);
+        var repoBtnSize = OmniControls.CompactButtonSize(repoLabel);
+
+        if (OmniControls.SmallButton($"{downloadLabel}##frameOptXeSSDownload", false, downloadBtnSize))
+        {
+            if (downloading)
+            {
+                xessStore.CancelDownload();
+            }
+            else
+            {
+                xessImportError = string.Empty;
+                xessStore.StartDownload(InstanceLifetime, OnXeSSRuntimeReady);
+            }
+        }
+
+        OmniControls.SameLineOrWrap(importBtnSize.X, spacing);
+        using (ImRaii.Disabled(downloading))
+        {
+            if (OmniControls.SmallButton($"{importLabel}##frameOptXeSSImport", false, importBtnSize))
+            {
+                OpenXeSSLocalImportDialog();
+            }
+        }
+
+        OmniControls.SameLineOrWrap(repoBtnSize.X, spacing);
+        if (OmniControls.SmallButton($"{repoLabel}##frameOptXeSSRepo", false, repoBtnSize))
+        {
+            Util.OpenLink(XeSSRuntimeStore.OFFICIAL_RELEASE_URL);
+        }
+
+        if (runtimeError.Length > 0)
+        {
+            ImGui.Spacing();
+            OmniControls.TextWrapped(OmniTheme.Tokens.Warning, string.Format(Text("XeSS.RuntimeError"), runtimeError));
+        }
+    }
+
+    private void OpenXeSSLocalImportDialog()
+    {
+        xessFileDialog.OpenFileDialog(
+            Text("XeSS.ImportDialogTitle"),
+            ".dll",
+            (selected, path) =>
+            {
+                if (!selected || string.IsNullOrWhiteSpace(path))
+                {
+                    return;
+                }
+
+                var task = Task.Run(() =>
+                {
+                    var ok = xessStore.ImportLocalDLL(path, out var err);
+                    _ = DalamudServices.Framework.RunOnFrameworkThread(() =>
+                    {
+                        if (!ok)
+                        {
+                            xessImportError = err;
+                            return;
+                        }
+
+                        xessImportError = string.Empty;
+                        RefreshXeSSVersion();
+                        gameSettings.ForceNextTick();
+                    });
+                });
+                InstanceLifetime.Track(task);
+            });
+    }
+
+    private (string Text, Vector4 Color) ResolveUpscalerStatusDisplay
+    (
+        in EffectiveProfile profile,
+        UpscaleBackend      backend,
+        Vector4             subtleText
+    )
+    {
+        if (backend is UpscaleBackend.AmdFSR or UpscaleBackend.IntelXeSS)
+        {
+            var isXeSS = backend == UpscaleBackend.IntelXeSS;
+            if (isXeSS)
+            {
+                if (xessStore.IsDownloading)
+                {
+                    return (string.Format(Text("StatusXeSSDownloading"), xessStore.DownloadProgress * 100f), subtleText);
+                }
+
+                if (!xessStore.TryResolveDLLPath(out _))
+                {
+                    return (Text("StatusXeSSNeedsRuntime"), OmniTheme.Tokens.Warning);
+                }
+            }
+
+            var controller = temporalController is { } active && active.Backend == backend ? active : null;
+            if (controller is null)
+            {
+                return (Text(isXeSS ? "StatusXeSSWaiting" : "StatusFSRWaiting"), subtleText);
+            }
+
+            if (!controller.HooksReady)
+            {
+                return (Text("StatusHooksFailed"), OmniTheme.Tokens.Error);
+            }
+
+            if (controller.LastError is { Length: > 0 } err)
+            {
+                return (string.Format(Text(isXeSS ? "StatusXeSSError" : "StatusFSRError"), err), OmniTheme.Tokens.Warning);
+            }
+
+            if (profile.Mode == DLSSResolutionMode.GameDefault)
+            {
+                return (Text(isXeSS ? "StatusXeSSGameDefault" : "StatusFSRGameDefault"), subtleText);
+            }
+
+            var status = controller.Status;
+            if (status.OutputHeight != 0U)
+            {
+                var scalePct = 100.0 * status.RenderHeight / status.OutputHeight;
+                var stability = status.Stable ? Text("StatusDLSSStable") : Text("StatusDLSSVarying");
+                var activeText = string.Format(
+                    Text(isXeSS ? "StatusXeSSActive" : "StatusFSRActive"),
+                    status.RenderWidth,
+                    status.RenderHeight,
+                    status.OutputWidth,
+                    status.OutputHeight,
+                    scalePct,
+                    stability);
+                return (activeText, status.Stable ? OmniTheme.Tokens.Success : OmniTheme.Tokens.Warning);
+            }
+
+            return (Text(isXeSS ? "StatusXeSSWaiting" : "StatusFSRWaiting"), subtleText);
+        }
+
+        if (dlssController is null)
+        {
+            return (Text("StatusDLSSWaiting"), subtleText);
+        }
+
+        var dlssStatus = dlssController.Status;
+        if (!dlssStatus.HooksReady)
+        {
+            return (Text("StatusHooksFailed"), OmniTheme.Tokens.Error);
+        }
+
+        if (dlssStatus.OutputHeight != 0U)
+        {
+            var scalePct = 100.0 * dlssStatus.RenderHeight / dlssStatus.OutputHeight;
+            var stability = dlssStatus.Stable ? Text("StatusDLSSStable") : Text("StatusDLSSVarying");
+            var activeText = string.Format(
+                Text("StatusDLSSActive"),
+                dlssStatus.RenderWidth,
+                dlssStatus.RenderHeight,
+                dlssStatus.OutputWidth,
+                dlssStatus.OutputHeight,
+                scalePct,
+                stability);
+            return (activeText, dlssStatus.Stable ? OmniTheme.Tokens.Success : OmniTheme.Tokens.Warning);
+        }
+
+        return (Text("StatusDLSSWaiting"), subtleText);
+    }
+
+    private string ResolveAMDLatencyStatusLabel
+    (
+        in EffectiveProfile profile,
+        float               capShown
+    )
+    {
+        if (pacingController is { AntiLag2Available: true } && profile.AntiLag2)
+        {
+            return Text("AntiLag.On");
+        }
+
+        return capShown > 0f ? Text("AntiLag.Generic") : Text("Reflex.Off");
+    }
+
+    private bool DrawBackendBar
+    (
+        float   spacing,
+        float   helpSpacing,
+        Vector2 helpSize
+    )
+    {
+        var recommended = GetRecommendedBackend();
+        var changed = false;
+
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(Text("BackendSection"));
+
+        changed |= DrawBackendRadio(
+            UpscaleBackend.NvidiaDLSS,
+            recommended == UpscaleBackend.NvidiaDLSS ? "Backend.Nvidia.Current" : "Backend.Nvidia",
+            "Backend.Nvidia.Help",
+            spacing,
+            helpSpacing,
+            helpSize);
+        changed |= DrawBackendRadio(
+            UpscaleBackend.AmdFSR,
+            recommended == UpscaleBackend.AmdFSR ? "Backend.Amd.Current" : "Backend.Amd",
+            "Backend.Amd.Help",
+            spacing,
+            helpSpacing,
+            helpSize);
+        changed |= DrawBackendRadio(
+            UpscaleBackend.IntelXeSS,
+            recommended == UpscaleBackend.IntelXeSS ? "Backend.Intel.Current" : "Backend.Intel",
+            "Backend.Intel.Help",
+            spacing,
+            helpSpacing,
+            helpSize);
+
+        return changed;
+    }
+
+    private bool DrawBackendRadio
+    (
+        UpscaleBackend backend,
+        string         labelKey,
+        string         helpKey,
+        float          spacing,
+        float          helpSpacing,
+        Vector2        helpSize
+    )
+    {
+        var label = Text(labelKey);
+        OmniControls.SameLineOrWrap(
+            OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(label), helpSize], helpSpacing).X,
+            spacing);
+
+        var changed = false;
+        using (ImRaii.Group())
+        {
+            if (OmniControls.RadioButton($"{label}##frameOptBackend_{backend}", selectedBackend == backend))
+            {
+                changed |= SwitchBackendManually(backend);
+            }
+
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(Text(helpKey), referenceText: label);
+        }
+
+        return changed;
     }
 
     private bool DrawPresetBar
@@ -186,15 +490,58 @@ public sealed partial class FrameOptimization
     )
     {
         var changed = false;
+        var backend = selectedBackend;
+        var isTemporalShim = backend is UpscaleBackend.AmdFSR or UpscaleBackend.IntelXeSS;
+        var helpSuffix = backend switch
+        {
+            UpscaleBackend.AmdFSR    => ".FSR.Help",
+            UpscaleBackend.IntelXeSS => ".XeSS.Help",
+            _                        => ".Help"
+        };
 
         ImGui.AlignTextToFramePadding();
         ImGui.TextUnformatted(Text("PresetSection"));
 
-        changed |= DrawPresetRadio(OptimizationPreset.UltraQuality, "Preset.UltraQuality", spacing, helpSpacing, helpSize, ref rebuild);
-        changed |= DrawPresetRadio(OptimizationPreset.Quality, "Preset.Quality", spacing, helpSpacing, helpSize, ref rebuild);
-        changed |= DrawPresetRadio(OptimizationPreset.Balanced, "Preset.Balanced", spacing, helpSpacing, helpSize, ref rebuild);
-        changed |= DrawPresetRadio(OptimizationPreset.Performance, "Preset.Performance", spacing, helpSpacing, helpSize, ref rebuild);
-        changed |= DrawPresetRadio(OptimizationPreset.Custom, "Preset.Custom", spacing, helpSpacing, helpSize, ref rebuild);
+        changed |= DrawPresetRadio(
+            OptimizationPreset.UltraQuality,
+            isTemporalShim ? "Preset.UltraQuality.FSR" : "Preset.UltraQuality",
+            $"Preset.UltraQuality{helpSuffix}",
+            spacing,
+            helpSpacing,
+            helpSize,
+            ref rebuild);
+        changed |= DrawPresetRadio(
+            OptimizationPreset.Quality,
+            "Preset.Quality",
+            $"Preset.Quality{helpSuffix}",
+            spacing,
+            helpSpacing,
+            helpSize,
+            ref rebuild);
+        changed |= DrawPresetRadio(
+            OptimizationPreset.Balanced,
+            "Preset.Balanced",
+            $"Preset.Balanced{helpSuffix}",
+            spacing,
+            helpSpacing,
+            helpSize,
+            ref rebuild);
+        changed |= DrawPresetRadio(
+            OptimizationPreset.Performance,
+            "Preset.Performance",
+            $"Preset.Performance{helpSuffix}",
+            spacing,
+            helpSpacing,
+            helpSize,
+            ref rebuild);
+        changed |= DrawPresetRadio(
+            OptimizationPreset.Custom,
+            "Preset.Custom",
+            "Preset.Custom.Help",
+            spacing,
+            helpSpacing,
+            helpSize,
+            ref rebuild);
 
         return changed;
     }
@@ -202,14 +549,15 @@ public sealed partial class FrameOptimization
     private bool DrawPresetRadio
     (
         OptimizationPreset preset,
-        string             key,
+        string             labelKey,
+        string             helpKey,
         float              spacing,
         float              helpSpacing,
         Vector2            helpSize,
         ref bool           rebuild
     )
     {
-        var label = Text(key);
+        var label = Text(labelKey);
         OmniControls.SameLineOrWrap(
             OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(label), helpSize], helpSpacing).X,
             spacing);
@@ -221,7 +569,7 @@ public sealed partial class FrameOptimization
             {
                 if (preset == OptimizationPreset.Custom && config.Preset != OptimizationPreset.Custom)
                 {
-                    config.CopyFromProfile(config.ResolveProfile());
+                    config.CopyFromProfile(ResolveCurrentProfile());
                 }
 
                 config.Preset = preset;
@@ -230,7 +578,7 @@ public sealed partial class FrameOptimization
             }
 
             ImGui.SameLine(0f, helpSpacing);
-            OmniControls.HelpIcon(Text($"{key}.Help"), referenceText: label);
+            OmniControls.HelpIcon(Text(helpKey), referenceText: label);
         }
 
         return changed;
@@ -244,22 +592,31 @@ public sealed partial class FrameOptimization
     )
     {
         var changed = false;
+        var backend = selectedBackend;
+        var sectionKey = backend switch
+        {
+            UpscaleBackend.AmdFSR    => "SectionFSR",
+            UpscaleBackend.IntelXeSS => "SectionXeSS",
+            _                        => "SectionDLSS"
+        };
 
-        OmniControls.SectionLabel(Text("SectionDLSS"));
+        OmniControls.SectionLabel(Text(sectionKey));
         ImGui.Spacing();
-        changed |= DrawDLSSGrid(helpSpacing, helpSize, ref rebuild);
+        changed |= backend == UpscaleBackend.NvidiaDLSS
+            ? DrawDLSSGrid(helpSpacing, helpSize, ref rebuild)
+            : DrawTemporalGrid(backend == UpscaleBackend.IntelXeSS, helpSpacing, helpSize, ref rebuild);
 
         DrawSectionDivider();
 
         OmniControls.SectionLabel(Text("SectionPacing"));
         ImGui.Spacing();
-        changed |= DrawPacingGrid(helpSpacing, helpSize);
+        changed |= DrawPacingGrid(backend, helpSpacing, helpSize);
 
         DrawSectionDivider();
 
         OmniControls.SectionLabel(Text("SectionGameSettings"));
         ImGui.Spacing();
-        changed |= DrawGameSettingsGrid(helpSpacing, helpSize);
+        changed |= DrawGameSettingsGrid(backend, helpSpacing, helpSize);
 
         return changed;
     }
@@ -311,36 +668,9 @@ public sealed partial class FrameOptimization
 
         ImGui.TableNextRow();
 
-        // 项 1：分辨率档位
         ImGui.TableNextColumn();
-        using (ImRaii.Group())
-        {
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(modeLabel);
-            ImGui.SameLine(0f, helpSpacing);
-            var preview = FormatDLSSModeLabel(config.Mode, dlssStatus.OutputWidth, dlssStatus.OutputHeight);
-            using (var combo = OmniControls.Combo("##frameOptDLSSMode", preview, comboWidth))
-            {
-                if (combo)
-                {
-                    foreach (var mode in AllDLSSModes)
-                    {
-                        var itemLabel = FormatDLSSModeLabel(mode, dlssStatus.OutputWidth, dlssStatus.OutputHeight);
-                        if (ImGui.Selectable(itemLabel, config.Mode == mode))
-                        {
-                            config.Mode = mode;
-                            changed     = true;
-                            rebuild     = true;
-                        }
-                    }
-                }
-            }
+        changed |= DrawUpscaleModeCombo(useNativeAA: false, modeLabel, "DLSSMode.Help", comboWidth, helpSpacing, dlssStatus.OutputWidth, dlssStatus.OutputHeight, ref rebuild);
 
-            ImGui.SameLine(0f, helpSpacing);
-            OmniControls.HelpIcon(Text("DLSSMode.Help"), referenceText: modeLabel);
-        }
-
-        // 项 2：DLSS 模型预设
         ImGui.TableNextColumn();
         using (ImRaii.Group())
         {
@@ -367,8 +697,171 @@ public sealed partial class FrameOptimization
             OmniControls.HelpIcon(Text("ModelPreset.Help"), referenceText: modelLabel);
         }
 
-        // 项 3：CAS 锐化
         ImGui.TableNextColumn();
+        changed |= DrawSharpnessSlider(sharpLabel, sliderWidth, helpSpacing);
+
+        ImGui.TableNextColumn();
+        if (DrawCellCheckboxWithHelp("LockResolution", "LockResolution.Help", ref config.LockResolution, helpSpacing))
+        {
+            changed = true;
+            rebuild = true;
+        }
+
+        if (config.Mode == DLSSResolutionMode.Custom)
+        {
+            ImGui.TableNextColumn();
+            changed |= DrawCustomScaleSlider(scaleLabel, sliderWidth, helpSpacing, ref rebuild);
+        }
+
+        return changed;
+    }
+
+    private bool DrawTemporalGrid
+    (
+        bool     isXeSS,
+        float    helpSpacing,
+        Vector2  helpSize,
+        ref bool rebuild
+    )
+    {
+        var comboWidth = OmniTheme.Scale(210f);
+        var sliderWidth = OmniTheme.Scale(160f);
+        var controlHeight = ImGui.GetFrameHeight();
+
+        var modeLabel = Text("DLSSMode");
+        var reactiveLabel = Text("EffectResponsiveness");
+        var sharpLabel = Text("Sharpness");
+        var scaleLabel = Text("CustomScale");
+
+        var minCellWidth = MathF.Max(
+            OmniControls.MeasureGroup([OmniTextMeasurements.Measure(modeLabel), new Vector2(comboWidth, controlHeight), helpSize], helpSpacing).X,
+            OmniControls.MeasureGroup([OmniTextMeasurements.Measure(reactiveLabel), new Vector2(sliderWidth, controlHeight), helpSize], helpSpacing).X);
+        minCellWidth = MathF.Max(
+            minCellWidth,
+            OmniControls.MeasureGroup([OmniTextMeasurements.Measure(sharpLabel), new Vector2(sliderWidth, controlHeight), helpSize], helpSpacing).X);
+        minCellWidth = MathF.Max(
+            minCellWidth,
+            OmniControls.MeasureGroup([OmniTextMeasurements.Measure(scaleLabel), new Vector2(sliderWidth, controlHeight), helpSize], helpSpacing).X);
+
+        var columns = OmniControls.ColumnsThatFit(2, minCellWidth);
+        using var table = ImRaii.Table(
+            "##frameOptTemporalGrid",
+            columns,
+            ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX,
+            new Vector2(ImGui.GetContentRegionAvail().X, 0f));
+        if (!table)
+        {
+            return false;
+        }
+
+        for (var column = 0; column < columns; column++)
+        {
+            ImGui.TableSetupColumn($"##temporalCol{column}", ImGuiTableColumnFlags.WidthStretch, 1f);
+        }
+
+        var changed = false;
+        var temporalStatus = temporalController?.Status ?? default;
+
+        ImGui.TableNextRow();
+
+        ImGui.TableNextColumn();
+        changed |= DrawUpscaleModeCombo(
+            useNativeAA: true,
+            modeLabel,
+            isXeSS ? "XeSSMode.Help" : "FSRMode.Help",
+            comboWidth,
+            helpSpacing,
+            temporalStatus.OutputWidth,
+            temporalStatus.OutputHeight,
+            ref rebuild);
+
+        ImGui.TableNextColumn();
+        var reactValue = Math.Clamp(config.EffectResponsiveness, 0f, 10f);
+        var reactFormat = reactValue < 0.05f ? Text("Sharpness.Off") : "%.1f";
+        using (ImRaii.Group())
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(reactiveLabel);
+            ImGui.SameLine(0f, helpSpacing);
+            if (OmniControls.SliderFloat("##frameOptReactive", ref reactValue, 0f, 10f, reactFormat, sliderWidth))
+            {
+                config.EffectResponsiveness = Math.Clamp(reactValue, 0f, 10f);
+            }
+
+            changed |= ImGui.IsItemDeactivatedAfterEdit();
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(Text("EffectResponsiveness.Help"), referenceText: reactiveLabel);
+        }
+
+        ImGui.TableNextColumn();
+        changed |= DrawSharpnessSlider(sharpLabel, sliderWidth, helpSpacing);
+
+        ImGui.TableNextColumn();
+        if (DrawCellCheckboxWithHelp("LockResolution", "LockResolution.Help", ref config.LockResolution, helpSpacing))
+        {
+            changed = true;
+            rebuild = true;
+        }
+
+        if (config.Mode == DLSSResolutionMode.Custom)
+        {
+            ImGui.TableNextColumn();
+            changed |= DrawCustomScaleSlider(scaleLabel, sliderWidth, helpSpacing, ref rebuild);
+        }
+
+        return changed;
+    }
+
+    private bool DrawUpscaleModeCombo
+    (
+        bool     useNativeAA,
+        string   modeLabel,
+        string   helpKey,
+        float    comboWidth,
+        float    helpSpacing,
+        uint     outputWidth,
+        uint     outputHeight,
+        ref bool rebuild
+    )
+    {
+        var changed = false;
+        using (ImRaii.Group())
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(modeLabel);
+            ImGui.SameLine(0f, helpSpacing);
+            var preview = FormatResolutionModeLabel(config.Mode, useNativeAA, outputWidth, outputHeight);
+            using (var combo = OmniControls.Combo("##frameOptUpscaleMode", preview, comboWidth))
+            {
+                if (combo)
+                {
+                    foreach (var mode in AllDLSSModes)
+                    {
+                        var itemLabel = FormatResolutionModeLabel(mode, useNativeAA, outputWidth, outputHeight);
+                        if (ImGui.Selectable(itemLabel, config.Mode == mode))
+                        {
+                            config.Mode = mode;
+                            changed     = true;
+                            rebuild     = true;
+                        }
+                    }
+                }
+            }
+
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(Text(helpKey), referenceText: modeLabel);
+        }
+
+        return changed;
+    }
+
+    private bool DrawSharpnessSlider
+    (
+        string sharpLabel,
+        float  sliderWidth,
+        float  helpSpacing
+    )
+    {
         var sharpPct = Math.Clamp(config.Sharpness * 100f, 0f, 100f);
         var sharpFormat = sharpPct < 0.5f ? Text("Sharpness.Off") : "%.0f%%";
         using (ImRaii.Group())
@@ -381,43 +874,41 @@ public sealed partial class FrameOptimization
                 config.Sharpness = Math.Clamp(sharpPct / 100f, 0f, 1f);
             }
 
-            changed |= ImGui.IsItemDeactivatedAfterEdit();
+            var changed = ImGui.IsItemDeactivatedAfterEdit();
             ImGui.SameLine(0f, helpSpacing);
             OmniControls.HelpIcon(Text("Sharpness.Help"), referenceText: sharpLabel);
+            return changed;
         }
+    }
 
-        // 项 4：锁定当前分辨率
-        ImGui.TableNextColumn();
-        if (DrawCellCheckboxWithHelp("LockResolution", ref config.LockResolution, helpSpacing))
+    private bool DrawCustomScaleSlider
+    (
+        string   scaleLabel,
+        float    sliderWidth,
+        float    helpSpacing,
+        ref bool rebuild
+    )
+    {
+        var changed = false;
+        using (ImRaii.Group())
         {
-            changed = true;
-            rebuild = true;
-        }
-
-        // 可选项 5：自定义渲染比例（仅 Custom 模式显示）
-        if (config.Mode == DLSSResolutionMode.Custom)
-        {
-            ImGui.TableNextColumn();
-            using (ImRaii.Group())
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(scaleLabel);
+            ImGui.SameLine(0f, helpSpacing);
+            var pct = Math.Clamp(config.CustomScalePercent, 33f, 100f);
+            if (OmniControls.SliderFloat("##frameOptCustomScale", ref pct, 33f, 100f, "%.1f%%", sliderWidth))
             {
-                ImGui.AlignTextToFramePadding();
-                ImGui.TextUnformatted(scaleLabel);
-                ImGui.SameLine(0f, helpSpacing);
-                var pct = Math.Clamp(config.CustomScalePercent, 33f, 100f);
-                if (OmniControls.SliderFloat("##frameOptCustomScale", ref pct, 33f, 100f, "%.1f%%", sliderWidth))
-                {
-                    config.CustomScalePercent = Math.Clamp(pct, 33f, 100f);
-                }
-
-                if (ImGui.IsItemDeactivatedAfterEdit())
-                {
-                    changed = true;
-                    rebuild = true;
-                }
-
-                ImGui.SameLine(0f, helpSpacing);
-                OmniControls.HelpIcon(Text("CustomScale.Help"), referenceText: scaleLabel);
+                config.CustomScalePercent = Math.Clamp(pct, 33f, 100f);
             }
+
+            if (ImGui.IsItemDeactivatedAfterEdit())
+            {
+                changed = true;
+                rebuild = true;
+            }
+
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(Text("CustomScale.Help"), referenceText: scaleLabel);
         }
 
         return changed;
@@ -425,8 +916,9 @@ public sealed partial class FrameOptimization
 
     private bool DrawPacingGrid
     (
-        float   helpSpacing,
-        Vector2 helpSize
+        UpscaleBackend backend,
+        float          helpSpacing,
+        Vector2        helpSize
     )
     {
         var smallComboWidth = OmniTheme.Scale(140f);
@@ -434,18 +926,28 @@ public sealed partial class FrameOptimization
         var controlHeight = ImGui.GetFrameHeight();
 
         var reflexLabel = Text("ReflexMode");
+        var antiLagLabel = Text("AntiLagMode");
         var capAutoLabel = Text("FrameCapAuto");
         var capManualLabel = Text("FrameCapManual");
 
         var minCellWidth = MathF.Max(
-            OmniControls.MeasureGroup([OmniTextMeasurements.Measure(reflexLabel), new Vector2(smallComboWidth, controlHeight), helpSize], helpSpacing).X,
-            OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(capAutoLabel), helpSize], helpSpacing).X);
-        minCellWidth = MathF.Max(
-            minCellWidth,
+            OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(capAutoLabel), helpSize], helpSpacing).X,
             OmniControls.MeasureGroup([OmniTextMeasurements.Measure(capManualLabel), new Vector2(capWidth, controlHeight), helpSize], helpSpacing).X);
         minCellWidth = MathF.Max(
             minCellWidth,
             OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(Text("RefreshLock")), helpSize], helpSpacing).X);
+        if (backend == UpscaleBackend.NvidiaDLSS)
+        {
+            minCellWidth = MathF.Max(
+                minCellWidth,
+                OmniControls.MeasureGroup([OmniTextMeasurements.Measure(reflexLabel), new Vector2(smallComboWidth, controlHeight), helpSize], helpSpacing).X);
+        }
+        else if (backend == UpscaleBackend.AmdFSR)
+        {
+            minCellWidth = MathF.Max(
+                minCellWidth,
+                OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(antiLagLabel), helpSize], helpSpacing).X);
+        }
 
         var columns = OmniControls.ColumnsThatFit(2, minCellWidth);
         using var table = ImRaii.Table(
@@ -467,41 +969,56 @@ public sealed partial class FrameOptimization
 
         ImGui.TableNextRow();
 
-        // 项 1：NVIDIA Reflex
-        ImGui.TableNextColumn();
-        using (ImRaii.Group())
+        if (backend == UpscaleBackend.AmdFSR)
         {
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(reflexLabel);
-            ImGui.SameLine(0f, helpSpacing);
-            using (var combo = OmniControls.Combo("##frameOptReflex", GetReflexLabel(config.Reflex), smallComboWidth))
+            ImGui.TableNextColumn();
+            changed |= DrawCellCheckboxWithHelp("AntiLagMode", "AntiLagMode.Help", ref config.AntiLag2, helpSpacing);
+        }
+        else if (backend == UpscaleBackend.NvidiaDLSS)
+        {
+            ImGui.TableNextColumn();
+            using (ImRaii.Group())
             {
-                if (combo)
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextUnformatted(reflexLabel);
+                ImGui.SameLine(0f, helpSpacing);
+                using (var combo = OmniControls.Combo("##frameOptReflex", GetReflexLabel(config.Reflex), smallComboWidth))
                 {
-                    foreach (var mode in AllReflexModes)
+                    if (combo)
                     {
-                        if (ImGui.Selectable(GetReflexLabel(mode), config.Reflex == mode))
+                        foreach (var mode in AllReflexModes)
                         {
-                            config.Reflex = mode;
-                            changed       = true;
+                            if (ImGui.Selectable(GetReflexLabel(mode), config.Reflex == mode))
+                            {
+                                config.Reflex = mode;
+                                changed       = true;
+                            }
                         }
                     }
                 }
-            }
 
-            ImGui.SameLine(0f, helpSpacing);
-            OmniControls.HelpIcon(Text("ReflexMode.Help"), referenceText: reflexLabel);
+                ImGui.SameLine(0f, helpSpacing);
+                OmniControls.HelpIcon(Text("ReflexMode.Help"), referenceText: reflexLabel);
+            }
         }
 
-        // 项 2：自动计算帧率上限
-        ImGui.TableNextColumn();
-        changed |= DrawCellCheckboxWithHelp("FrameCapAuto", ref config.FrameCapAuto, helpSpacing);
+        var capAutoHelpKey = backend switch
+        {
+            UpscaleBackend.AmdFSR    => "FrameCapAuto.FSR.Help",
+            UpscaleBackend.IntelXeSS => "FrameCapAuto.XeSS.Help",
+            _                        => "FrameCapAuto.Help"
+        };
 
-        // 项 3：无边框刷新率锁
         ImGui.TableNextColumn();
-        changed |= DrawCellCheckboxWithHelp("RefreshLock", ref config.RefreshLock, helpSpacing);
+        changed |= DrawCellCheckboxWithHelp(
+            "FrameCapAuto",
+            capAutoHelpKey,
+            ref config.FrameCapAuto,
+            helpSpacing);
 
-        // 项 4：手动最高帧率（仅关闭自动最高帧率时显示）
+        ImGui.TableNextColumn();
+        changed |= DrawCellCheckboxWithHelp("RefreshLock", "RefreshLock.Help", ref config.RefreshLock, helpSpacing);
+
         if (!config.FrameCapAuto)
         {
             ImGui.TableNextColumn();
@@ -527,14 +1044,28 @@ public sealed partial class FrameOptimization
 
     private bool DrawGameSettingsGrid
     (
-        float   helpSpacing,
-        Vector2 helpSize
+        UpscaleBackend backend,
+        float          helpSpacing,
+        Vector2        helpSize
     )
     {
+        var upscaleKey = backend switch
+        {
+            UpscaleBackend.AmdFSR    => "ManageUpscaling.FSR",
+            UpscaleBackend.IntelXeSS => "ManageUpscaling.XeSS",
+            _                        => "ManageUpscaling"
+        };
+        var upscaleHelpKey = backend switch
+        {
+            UpscaleBackend.AmdFSR    => "ManageUpscaling.FSR.Help",
+            UpscaleBackend.IntelXeSS => "ManageUpscaling.XeSS.Help",
+            _                        => "ManageUpscaling.Help"
+        };
+
         ReadOnlySpan<string> keys =
         [
             "AutoGameSettings",
-            "ManageUpscaling",
+            upscaleKey,
             "ManageFrameLimit",
             "ManageRadialBlur"
         ];
@@ -566,16 +1097,16 @@ public sealed partial class FrameOptimization
 
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
-        changed |= DrawCellCheckboxWithHelp("AutoGameSettings", ref config.AutoGameSettings, helpSpacing);
+        changed |= DrawCellCheckboxWithHelp("AutoGameSettings", "AutoGameSettings.Help", ref config.AutoGameSettings, helpSpacing);
 
         using (ImRaii.Disabled(!config.AutoGameSettings))
         {
             ImGui.TableNextColumn();
-            changed |= DrawCellCheckboxWithHelp("ManageUpscaling", ref config.ManageUpscaling, helpSpacing);
+            changed |= DrawCellCheckboxWithHelp(upscaleKey, upscaleHelpKey, ref config.ManageUpscaling, helpSpacing);
             ImGui.TableNextColumn();
-            changed |= DrawCellCheckboxWithHelp("ManageFrameLimit", ref config.ManageFrameLimit, helpSpacing);
+            changed |= DrawCellCheckboxWithHelp("ManageFrameLimit", "ManageFrameLimit.Help", ref config.ManageFrameLimit, helpSpacing);
             ImGui.TableNextColumn();
-            changed |= DrawCellCheckboxWithHelp("ManageRadialBlur", ref config.ManageRadialBlur, helpSpacing);
+            changed |= DrawCellCheckboxWithHelp("ManageRadialBlur", "ManageRadialBlur.Help", ref config.ManageRadialBlur, helpSpacing);
         }
 
         return changed;
@@ -583,18 +1114,19 @@ public sealed partial class FrameOptimization
 
     private bool DrawCellCheckboxWithHelp
     (
-        string   key,
+        string   labelKey,
+        string   helpKey,
         ref bool value,
         float    helpSpacing
     )
     {
-        var label = Text(key);
+        var label = Text(labelKey);
         var changed = false;
         using (ImRaii.Group())
         {
             changed |= OmniControls.Checkbox(label, ref value);
             ImGui.SameLine(0f, helpSpacing);
-            OmniControls.HelpIcon(Text($"{key}.Help"), referenceText: label);
+            OmniControls.HelpIcon(Text(helpKey), referenceText: label);
         }
 
         return changed;
@@ -607,14 +1139,16 @@ public sealed partial class FrameOptimization
         ImGui.Dummy(new Vector2(0f, OmniTheme.Scale(6f)));
     }
 
-    private string FormatDLSSModeLabel
+    private string FormatResolutionModeLabel
     (
         DLSSResolutionMode mode,
+        bool               useNativeAA,
         uint               outputWidth,
         uint               outputHeight
     )
     {
-        var baseName = Text($"Mode.{mode}");
+        var modeKey = useNativeAA && mode == DLSSResolutionMode.DLAA ? "Mode.NativeAA" : $"Mode.{mode}";
+        var baseName = Text(modeKey);
         var size = DLSSController.FormatExpectedRenderSize(mode, config.CustomScalePercent, outputWidth, outputHeight);
         return size.Length > 0 ? $"{baseName} ({size})" : baseName;
     }

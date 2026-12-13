@@ -906,7 +906,7 @@ public sealed partial class FrameOptimization
             return diff > tolerance;
         }
 
-        private static double GetExpectedRenderScale
+        internal static double GetExpectedRenderScale
         (
             DLSSResolutionMode mode,
             float              customScale

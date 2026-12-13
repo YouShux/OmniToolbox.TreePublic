@@ -50,19 +50,22 @@ public sealed partial class FrameOptimization
 
         private sealed record VBlankAnchor(long QPC, double PeriodTicks, long ReadAt);
 
-        private const uint MONITOR_DEFAULT_TO_NEAREST            = 2U;
-        private const int  ENUM_CURRENT_SETTINGS                 = -1;
-        private const uint CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002U;
-        private const uint TIMER_ALL_ACCESS                      = 0x001F0003U;
-        private const double LOCK_REFLEX_SHARE                   = 0.94;
-        private const double DROP_ZONE_MS                        = 1.2;
-        private const double SMOOTH_MOTION_PRESENT_DELAY_MS      = 1.95;
-        private const double PLAIN_PRESENT_DELAY_MS              = -0.5;
-        private const string SMOOTH_MOTION_DLL                   = "NvPresent64.dll";
-        private const int    MAX_PRESENT_SAMPLES                 = 512;
-        private const int    MAX_REFLEX_INIT_ATTEMPTS            = 5;
-        private const double REFLEX_INIT_RETRY_SECONDS           = 2d;
-        private const double REFLEX_SLEEP_RETRY_SECONDS          = 1d;
+        private const uint   MONITOR_DEFAULT_TO_NEAREST            = 2U;
+        private const int    ENUM_CURRENT_SETTINGS                 = -1;
+        private const uint   CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002U;
+        private const uint   TIMER_ALL_ACCESS                      = 0x001F0003U;
+        private const uint   NVIDIA_VENDOR_ID                      = 0x10DEU;
+        private const uint   AMD_VENDOR_ID                         = 0x1002U;
+        private const double LOCK_REFLEX_SHARE                     = 0.94;
+        private const double DROP_ZONE_MS                          = 1.2;
+        private const double SMOOTH_MOTION_PRESENT_DELAY_MS        = 1.95;
+        private const double PLAIN_PRESENT_DELAY_MS                = -0.5;
+        private const string SMOOTH_MOTION_DLL                     = "NvPresent64.dll";
+        private const int    MAX_PRESENT_SAMPLES                   = 512;
+        private const int    MAX_REFLEX_INIT_ATTEMPTS              = 5;
+        private const int    MAX_ANTILAG_INIT_ATTEMPTS             = 3;
+        private const double REFLEX_INIT_RETRY_SECONDS             = 2d;
+        private const double REFLEX_SLEEP_RETRY_SECONDS            = 1d;
 
         private static readonly Guid   IIDD3D11Device = new("db6f6ddb-ac77-4e88-8253-819df9bbf140");
         private static readonly string EXEName        = Path.GetFileName(Process.GetCurrentProcess().MainModule?.FileName) ?? "ffxiv_dx11.exe";
@@ -74,10 +77,14 @@ public sealed partial class FrameOptimization
 
         private Hook<SwapChain.Delegates.Present>? presentHook;
         private NvReflexSession?                   reflex;
+        private AmdAntiLag2Session?                antiLag2;
         private int                                reflexInitAttempts;
+        private int                                antiLagInitAttempts;
         private DateTime                           nextReflexInitUTC       = DateTime.MinValue;
+        private DateTime                           nextAntiLagInitUTC      = DateTime.MinValue;
         private DateTime                           nextReflexSleepRetryUTC = DateTime.MinValue;
         private volatile bool                      reflexLive;
+        private volatile bool                      antiLagLive;
         private (bool LowLatency, bool Boost, uint IntervalUS)? reflexApplied;
         private DateTime                           reflexAppliedAtUTC;
         private int                                driverIntervalScale;
@@ -95,8 +102,10 @@ public sealed partial class FrameOptimization
         private Task?                             vrrTask;
 
         private string                            windowDeviceName = string.Empty;
+        private uint                              activeVendorID;
         private NvDriverInspector.DriverProfile?  driverProfile;
         private NvDriverInspector.VRRInfo?        liveVRR;
+        private bool?                             nonNvidiaVRR;
         private bool?                             vrrForGame;
 
         private volatile VBlankAnchor?            vblankAnchor;
@@ -104,6 +113,7 @@ public sealed partial class FrameOptimization
         private double                            lockTheta;
         private bool                              lockThetaSet;
         private long                              lastLockStart;
+        private long                              lastCPUCapTargetQPC;
         private DateTime                          nextLockAdjustUTC;
         private double                            phaseSin;
         private double                            phaseCos;
@@ -123,7 +133,15 @@ public sealed partial class FrameOptimization
 
         public bool ReflexAvailable => reflex is not null;
 
-        public int FrameMultiplier => Math.Max(smoothMotionLoaded ? 2 : 1, driverFGMultiplier);
+        public bool AntiLag2Available => antiLag2 is not null;
+
+        public bool LimiterAvailable =>
+            profileProvider().Backend == UpscaleBackend.NvidiaDLSS ? ReflexAvailable : true;
+
+        public int FrameMultiplier =>
+            profileProvider().Backend == UpscaleBackend.NvidiaDLSS
+                ? Math.Max(smoothMotionLoaded ? 2 : 1, driverFGMultiplier)
+                : 1;
 
         public bool RefreshLockActive { get; private set; }
 
@@ -197,10 +215,11 @@ public sealed partial class FrameOptimization
         public (float Shown, float Rendered) GetCurrentCap()
         {
             var profile = profileProvider();
-            var useAuto = profile.FrameCapAuto || FrameMultiplier > 1 && profile.FrameCapFPS <= 0f;
+            var multiplier = FrameMultiplier;
+            var useAuto = profile.FrameCapAuto || multiplier > 1 && profile.FrameCapFPS <= 0f;
             var shown = useAuto ? ComputeAutoCapFPS(RefreshHz, vrrForGame) : profile.FrameCapFPS;
             return shown > 0f
-                ? (shown, shown / FrameMultiplier)
+                ? (shown, shown / multiplier)
                 : (0f, 0f);
         }
 
@@ -261,17 +280,33 @@ public sealed partial class FrameOptimization
         public void FrameStart()
         {
             mainThreadID = Environment.CurrentManagedThreadId;
-            var session = reflex;
-            if (session is null || !reflexLive)
+
+            // 游戏切到后台时主动让出低延迟节流与 VBlank 锁相，避免与 Omni 后台省电（BackgroundPowerSaver）叠加阻塞。
+            if (IsYieldingToBackground())
             {
+                lastLockStart       = 0L;
+                lockThetaSet        = false;
+                lastCPUCapTargetQPC = 0L;
                 return;
             }
 
-            // 游戏切到后台时主动让出 Reflex 节流与 VBlank 锁相，避免与 Omni 后台省电（BackgroundPowerSaver）叠加阻塞。
-            if (IsYieldingToBackground())
+            var profile = profileProvider();
+            if (profile.Backend == UpscaleBackend.AmdFSR)
             {
-                lastLockStart = 0L;
-                lockThetaSet  = false;
+                FrameStartAMD(in profile);
+                return;
+            }
+
+            if (profile.Backend == UpscaleBackend.IntelXeSS)
+            {
+                FrameStartGeneric();
+                return;
+            }
+
+            lastCPUCapTargetQPC = 0L;
+            var session = reflex;
+            if (session is null || !reflexLive)
+            {
                 return;
             }
 
@@ -287,6 +322,91 @@ public sealed partial class FrameOptimization
             session.Marker(nextFrameID, NvReflexSession.MARKER_SIMULATION_START);
         }
 
+        private void FrameStartAMD(in EffectiveProfile profile)
+        {
+            var renderedCap = GetCurrentCap().Rendered;
+            var al2 = antiLagLive ? antiLag2 : null;
+            if (al2 is not null)
+            {
+                if (RefreshLockActive)
+                {
+                    lastCPUCapTargetQPC = 0L;
+                    _                   = al2.Update(profile.AntiLag2, 0U);
+                    RefreshLockWait();
+                    return;
+                }
+
+                if (profile.AntiLag2)
+                {
+                    lastCPUCapTargetQPC = 0L;
+                    var driverCap = renderedCap > 0f
+                        ? (uint)Math.Clamp(Math.Round(renderedCap), 20.0, 1000.0)
+                        : 0U;
+                    _ = al2.Update(true, driverCap);
+                    return;
+                }
+
+                _ = al2.Update(false, 0U);
+            }
+
+            if (RefreshLockActive)
+            {
+                lastCPUCapTargetQPC = 0L;
+                RefreshLockWait();
+            }
+            else if (renderedCap > 0f)
+            {
+                CPUFrameCapWait(renderedCap);
+            }
+            else
+            {
+                lastCPUCapTargetQPC = 0L;
+            }
+        }
+
+        private void FrameStartGeneric()
+        {
+            var renderedCap = GetCurrentCap().Rendered;
+            if (RefreshLockActive)
+            {
+                lastCPUCapTargetQPC = 0L;
+                RefreshLockWait();
+            }
+            else if (renderedCap > 0f)
+            {
+                CPUFrameCapWait(renderedCap);
+            }
+            else
+            {
+                lastCPUCapTargetQPC = 0L;
+            }
+        }
+
+        private void CPUFrameCapWait(float renderedCap)
+        {
+            var clamped = Math.Clamp(renderedCap, 20f, 1000f);
+            var frameTicks = (long)Math.Round(Stopwatch.Frequency / (double)clamped);
+            if (frameTicks <= 0L)
+            {
+                return;
+            }
+
+            var now = Stopwatch.GetTimestamp();
+            var target = lastCPUCapTargetQPC + frameTicks;
+            if (lastCPUCapTargetQPC == 0L || now - target > frameTicks || target - now > frameTicks * 2L)
+            {
+                lastCPUCapTargetQPC = now;
+                return;
+            }
+
+            if (target > now)
+            {
+                WaitUntilQPC(target);
+            }
+
+            lastCPUCapTargetQPC = target;
+        }
+
         public void Update(DateTime nowUTC)
         {
             if (nowUTC >= nextDisplayCheckUTC)
@@ -295,7 +415,24 @@ public sealed partial class FrameOptimization
                 CheckDisplay(nowUTC);
             }
 
-            EnsureReflex(nowUTC);
+            var profile = profileProvider();
+            if (profile.Backend == UpscaleBackend.AmdFSR)
+            {
+                SuspendReflexIfNeeded();
+                EnsureAntiLag(nowUTC, in profile);
+                return;
+            }
+
+            if (profile.Backend == UpscaleBackend.IntelXeSS)
+            {
+                SuspendReflexIfNeeded();
+                SuspendAntiLagIfNeeded();
+                UpdateGenericPacing(in profile);
+                return;
+            }
+
+            SuspendAntiLagIfNeeded();
+            EnsureReflex(nowUTC, in profile);
 
             if (nowUTC >= nextStatusPollUTC)
             {
@@ -304,9 +441,96 @@ public sealed partial class FrameOptimization
             }
         }
 
-        private void EnsureReflex(DateTime nowUTC)
+        private void SuspendReflexIfNeeded()
         {
-            var profile = profileProvider();
+            if (!reflexLive && reflexApplied is not { LowLatency: true } and not { IntervalUS: > 0U })
+            {
+                return;
+            }
+
+            reflexLive = false;
+            if (reflex is { } session)
+            {
+                _             = session.SetSleepMode(false, false, 0U);
+                reflexApplied = (false, false, 0U);
+            }
+        }
+
+        private void SuspendAntiLagIfNeeded()
+        {
+            if (!antiLagLive)
+            {
+                return;
+            }
+
+            antiLagLive = false;
+            antiLag2?.ResetToDisabled();
+        }
+
+        private void UpdateGenericPacing(in EffectiveProfile profile)
+        {
+            if (IsYieldingToBackground())
+            {
+                refreshLockRefreshes = 0;
+                RefreshLockActive    = false;
+                return;
+            }
+
+            var renderedCap = GetCurrentCap().Rendered;
+            var lockRefreshes = ComputeRefreshLockFactor(profile, renderedCap);
+            refreshLockRefreshes = lockRefreshes;
+            RefreshLockActive    = lockRefreshes > 0;
+        }
+
+        private void EnsureAntiLag
+        (
+            DateTime            nowUTC,
+            in EffectiveProfile profile
+        )
+        {
+            var renderedCap = GetCurrentCap().Rendered;
+            var shouldUseDriver = profile.AntiLag2 && AmdAntiLag2Session.IsDriverEntryPresent();
+            if (shouldUseDriver &&
+                antiLag2 is null &&
+                antiLagInitAttempts < MAX_ANTILAG_INIT_ATTEMPTS &&
+                nowUTC >= nextAntiLagInitUTC)
+            {
+                nextAntiLagInitUTC = nowUTC.AddSeconds(REFLEX_INIT_RETRY_SECONDS);
+                antiLagInitAttempts++;
+                antiLag2 = AmdAntiLag2Session.TryCreate(out var antiLagError);
+                if (antiLag2 is null)
+                {
+                    DalamudServices.PluginLog.Debug(
+                        $"[FrameOptimization] AMD Radeon Anti-Lag 2 unavailable (attempt {antiLagInitAttempts}/{MAX_ANTILAG_INIT_ATTEMPTS}): {antiLagError}");
+                }
+            }
+
+            var yieldingToBackground = IsYieldingToBackground();
+            if (yieldingToBackground)
+            {
+                antiLag2?.ResetToDisabled();
+                antiLagLive          = false;
+                refreshLockRefreshes = 0;
+                RefreshLockActive    = false;
+                return;
+            }
+
+            var lockRefreshes = ComputeRefreshLockFactor(profile, renderedCap);
+            refreshLockRefreshes = lockRefreshes;
+            RefreshLockActive    = lockRefreshes > 0;
+            antiLagLive          = antiLag2 is not null && (profile.AntiLag2 || renderedCap > 0f);
+            if (!antiLagLive)
+            {
+                antiLag2?.ResetToDisabled();
+            }
+        }
+
+        private void EnsureReflex
+        (
+            DateTime            nowUTC,
+            in EffectiveProfile profile
+        )
+        {
             var renderedCap = GetCurrentCap().Rendered;
             var shouldRun = profile.Reflex != ReflexMode.Off || renderedCap > 0f;
 
@@ -429,6 +653,7 @@ public sealed partial class FrameOptimization
                 return;
             }
 
+            activeVendorID = device->VendorId;
             var hwnd = (nint)device->hWnd;
             limitMode  = device->FrameRateLimitPresetPresent;
             fullscreen = nativeLayout.DeviceFullscreenOffset is { } fullscreenOffset &&
@@ -464,7 +689,8 @@ public sealed partial class FrameOptimization
                 return;
             }
 
-            if (nowUTC >= nextProfileReadUTC && (profileTask is null || profileTask.IsCompleted))
+            var isNvidiaDevice = activeVendorID == NVIDIA_VENDOR_ID;
+            if (isNvidiaDevice && nowUTC >= nextProfileReadUTC && (profileTask is null || profileTask.IsCompleted))
             {
                 nextProfileReadUTC = nowUTC.AddSeconds(15d);
                 profileTask = Task.Run(() =>
@@ -489,13 +715,27 @@ public sealed partial class FrameOptimization
 
             vrrTask = Task.Run(() =>
             {
-                try
+                if (isNvidiaDevice)
                 {
-                    liveVRR = NvDriverInspector.GetVRR(devName);
+                    try
+                    {
+                        liveVRR = NvDriverInspector.GetVRR(devName);
+                    }
+                    catch
+                    {
+                        liveVRR = null;
+                    }
                 }
-                catch
+                else
                 {
-                    liveVRR = null;
+                    try
+                    {
+                        nonNvidiaVRR = AmdDriverInspector.GetFreeSyncOrWindowsVRR(devName, queryAmdDriver: activeVendorID == AMD_VENDOR_ID);
+                    }
+                    catch
+                    {
+                        nonNvidiaVRR = null;
+                    }
                 }
 
                 try
@@ -512,6 +752,11 @@ public sealed partial class FrameOptimization
 
         private bool? DecideVRR()
         {
+            if (activeVendorID != NVIDIA_VENDOR_ID)
+            {
+                return nonNvidiaVRR ?? vrrForGame;
+            }
+
             var profile = driverProfile;
             if (profile is not null)
             {
@@ -676,10 +921,11 @@ public sealed partial class FrameOptimization
                 return;
             }
 
+            var useSmoothDelay = smoothMotionLoaded && profileProvider().Backend == UpscaleBackend.NvidiaDLSS;
             var measured = (Math.Atan2(sinSum, cosSum) / (Math.PI * 2.0) * periodTicks + periodTicks) % periodTicks;
             var periodMS = periodTicks * 1000.0 / Stopwatch.Frequency;
             var targetMS = (periodMS - DROP_ZONE_MS) / 2.0 -
-                (smoothMotionLoaded ? SMOOTH_MOTION_PRESENT_DELAY_MS : PLAIN_PRESENT_DELAY_MS);
+                (useSmoothDelay ? SMOOTH_MOTION_PRESENT_DELAY_MS : PLAIN_PRESENT_DELAY_MS);
             var delta = Wrap(targetMS * Stopwatch.Frequency / 1000.0, periodTicks) - measured;
             delta -= Math.Round(delta / periodTicks) * periodTicks;
 
@@ -722,7 +968,11 @@ public sealed partial class FrameOptimization
             FrameTimeP99MS = span[Math.Clamp((int)(count * 0.99), 0, count - 1)];
         }
 
-        private void RecordPresentSampleAndPhase(long beforeQPC, long afterQPC)
+        private void RecordPresentSampleAndPhase
+        (
+            long beforeQPC,
+            long afterQPC
+        )
         {
             var anchor = vblankAnchor;
             var freq = (double)Stopwatch.Frequency;
@@ -825,6 +1075,7 @@ public sealed partial class FrameOptimization
         public void Dispose()
         {
             reflexLive           = false;
+            antiLagLive          = false;
             RefreshLockActive    = false;
             refreshLockRefreshes = 0;
 
@@ -834,6 +1085,9 @@ public sealed partial class FrameOptimization
 
             lockTimer?.Dispose();
             lockTimer = null;
+
+            antiLag2?.Dispose();
+            antiLag2 = null;
 
             reflex?.Dispose();
             reflex = null;
@@ -853,7 +1107,11 @@ public sealed partial class FrameOptimization
             }
         }
 
-        private static double Wrap(double value, double period) => (value % period + period) % period;
+        private static double Wrap
+        (
+            double value,
+            double period
+        ) => (value % period + period) % period;
 
         private static (string Name, uint Hz) DescribeMonitor(nint monitor)
         {
