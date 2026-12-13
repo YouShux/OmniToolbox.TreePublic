@@ -746,9 +746,7 @@ public sealed unsafe partial class AutoHandlePartyInvite : OmniModuleBase
         playerName = string.Empty;
         worldID    = 0;
 
-        if (args.DefaultAgentContext == null ||
-            args.InventoryAgentContext != null ||
-            args.TargetItemID != 0)
+        if (args.DefaultAgentContext == null)
         {
             return false;
         }
@@ -764,41 +762,15 @@ public sealed unsafe partial class AutoHandlePartyInvite : OmniModuleBase
             return false;
         }
 
-        if (args.TargetObjectID != 0 &&
-            DalamudServices.ObjectTable.SearchByID(args.TargetObjectID) is { } targetObject)
-        {
-            if (targetObject is not IPlayerCharacter targetPlayer)
-            {
-                return false;
-            }
-
-            playerName = targetPlayer.Name.Trim();
-            worldID    = (ushort)targetPlayer.HomeWorld.RowId;
-        }
-        else if (args.TargetCharacter != null)
-        {
-            playerName = args.TargetCharacter->NameString.Trim();
-            worldID    = args.TargetCharacter->HomeWorld;
-        }
-        else if (!string.IsNullOrWhiteSpace(args.TargetName) && args.TargetHomeWorldID > 0)
-        {
-            playerName = args.TargetName.Trim();
-            worldID    = (ushort)args.TargetHomeWorldID;
-        }
-
-        if (playerName.Length == 0 ||
-            worldID == 0 ||
-            !LuminaGetter.TryGetRow<World>(worldID, out var world) ||
-            world.Name.IsEmpty)
+        if (!OmniContextMenu.TryGetTargetPlayer(args, out var targetPlayer) ||
+            targetPlayer.IsLocalPlayer ||
+            (targetPlayer.ContentID != 0 && targetPlayer.ContentID == ownerContentID))
         {
             return false;
         }
 
-        if (args.TargetContentID != 0 && args.TargetContentID == ownerContentID)
-        {
-            return false;
-        }
-
+        playerName = targetPlayer.Name;
+        worldID    = (ushort)targetPlayer.HomeWorldID;
         if (DalamudServices.ObjectTable.LocalPlayer is { } localPlayer &&
             localPlayer.HomeWorld.RowId == worldID &&
             string.Equals(localPlayer.Name, playerName, StringComparison.Ordinal))

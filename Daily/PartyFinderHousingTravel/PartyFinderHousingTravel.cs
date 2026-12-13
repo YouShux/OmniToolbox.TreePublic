@@ -133,12 +133,13 @@ public sealed partial class PartyFinderHousingTravel
         if (agent == null || !agent->IsAgentActive())
             return null;
 
-        var targetContentID = args.TargetCharacter != null
-            ? args.TargetCharacter->ContentId
-            : args.TargetContentID;
-        int targetHomeWorldID = args.TargetCharacter != null
-            ? args.TargetCharacter->HomeWorld
-            : args.TargetHomeWorldID;
+        var context = args.DefaultAgentContext;
+        var targetContentID = args.TargetPlayer is { ContentID: not 0 } targetPlayer
+            ? targetPlayer.ContentID
+            : context != null ? context->TargetContentId : 0;
+        var targetHomeWorldID = args.TargetPlayer is { HomeWorldID: not 0 } playerWithWorld
+            ? (int)playerWithWorld.HomeWorldID
+            : context != null ? context->TargetHomeWorldId : 0;
         if (args.Addon is null || args.Addon->NameString != "LookingForGroup" || targetContentID == 0)
             return null;
         if (!featureGate.CanUsePrivateFeature(out _))

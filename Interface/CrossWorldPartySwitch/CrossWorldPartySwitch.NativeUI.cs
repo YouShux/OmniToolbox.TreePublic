@@ -29,11 +29,12 @@ public sealed unsafe partial class CrossWorldPartySwitch
     {
         addonController = new()
         {
-            AddonName  = PARTY_MEMBER_LIST_ADDON_NAME,
-            OnSetup    = OnPartyMemberListSync,
-            OnRefresh  = OnPartyMemberListSync,
-            OnUpdate   = OnPartyMemberListSync,
-            OnFinalize = OnPartyMemberListFinalize
+            AddonName             = PARTY_MEMBER_LIST_ADDON_NAME,
+            OnPostSetup           = OnPartyMemberListSync,
+            OnPostRefresh         = OnPartyMemberListSync,
+            OnPostRequestedUpdate = OnPartyMemberListSync,
+            OnPostUpdate          = OnPartyMemberListSync,
+            OnFinalize            = OnPartyMemberListFinalize
         };
         activation.Add(() =>
         {

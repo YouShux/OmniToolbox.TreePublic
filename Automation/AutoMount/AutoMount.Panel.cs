@@ -2,6 +2,7 @@ using OmniToolbox.UI.Widgets;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using Lumina.Excel.Sheets;
 using OmenTools.Interop.Game.Lumina;
+using OmenTools.Interop.Game.Lumina.Searcher;
 using OmniToolbox.UI.Theme;
 
 namespace OmniToolbox.TreePublic;
@@ -145,8 +146,8 @@ public sealed unsafe partial class AutoMount
     private sealed class MountSelection
     {
         private readonly LuminaSearcher<Mount> searcher = new(
-            LuminaGetter.Get<Mount>().Where(mount => !string.IsNullOrEmpty(mount.Singular.ToString())),
-            [mount => mount.RowId.ToString(), mount => mount.Singular.ToString(), mount => (mount.ExtraSeats + 1).ToString()],
+            static () => LuminaGetter.Get<Mount>().Where(static mount => !mount.Singular.IsEmpty),
+            [static mount => mount.RowId.ToString(), static mount => mount.Singular.ToString(), static mount => (mount.ExtraSeats + 1).ToString()],
             resultLimit: int.MaxValue);
         private readonly List<Mount> visibleMounts = [];
         private string               search = string.Empty;

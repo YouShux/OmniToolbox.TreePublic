@@ -399,7 +399,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
         var controller = new AddonController
         {
             AddonName = addonName,
-            OnUpdate = addon =>
+            OnPostUpdate = addon =>
             {
                 if (!addon->IsAddonAndNodesReady() || addon->RootNode == null)
                     return;

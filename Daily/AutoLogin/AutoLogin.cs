@@ -8,7 +8,6 @@ using Lumina.Excel.Sheets;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Info.Game.Data;
-using OmenTools.Info.Lumina;
 using OmenTools.Interop.Game.AddonEvent;
 using OmenTools.Interop.Game.AgentEvent;
 using OmenTools.Interop.Game.Helpers;
@@ -529,7 +528,7 @@ public sealed unsafe partial class AutoLogin
         uint dataCenterID = 0;
         if (target is not null)
         {
-            if (!Sheets.Worlds.TryGetValue(target.WorldID, out var targetWorld))
+            if (!Worlds.TryGetPlayableWorld(target.WorldID, out var targetWorld))
             {
                 return;
             }
@@ -882,9 +881,8 @@ public sealed unsafe partial class AutoLogin
 
         var characterName = text[..separator].Trim();
         var worldName = text[(separator + 1)..].Trim();
-        var world = Sheets.Worlds.Values.FirstOrDefault(
-            value => value.Name.ToString().Equals(worldName, StringComparison.OrdinalIgnoreCase));
-        if (string.IsNullOrWhiteSpace(characterName) || world.RowId == 0)
+        if (string.IsNullOrWhiteSpace(characterName) ||
+            !Worlds.TryFindPlayableWorldByName(worldName, out var world))
         {
             return false;
         }

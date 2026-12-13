@@ -5,7 +5,6 @@ using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Info.Game.Data;
-using OmenTools.Info.Lumina;
 using OmenTools.Interop.Game.AddonEvent;
 using OmenTools.Interop.Game.Helpers;
 using OmenTools.OmenService;
@@ -75,7 +74,7 @@ public sealed partial class AutoLogin
         if (!IsEnabled || tasks is null || tasks.IsDisposed || Activation.IsStopping)
             return RejectCharacterSwitch("ModuleDisabled");
         if (target is null || string.IsNullOrWhiteSpace(target.CharacterName) ||
-            !Sheets.Worlds.ContainsKey(target.WorldID))
+            !Worlds.IsPlayableWorld(target.WorldID))
             return RejectCharacterSwitch("InvalidTarget");
         if (characterSwitch is not null || tasks.IsBusy || manualTarget is not null)
             return RejectCharacterSwitch("LoginBusy");

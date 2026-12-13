@@ -52,11 +52,12 @@ public sealed unsafe partial class AutoSortItems
 
         var controller = new AddonController
         {
-            AddonName  = addonName,
-            OnSetup    = SyncButton,
-            OnRefresh  = SyncButton,
-            OnUpdate   = SyncButton,
-            OnDraw     = _ =>
+            AddonName             = addonName,
+            OnPostSetup           = SyncButton,
+            OnPostRefresh         = SyncButton,
+            OnPostRequestedUpdate = SyncButton,
+            OnPostUpdate          = SyncButton,
+            OnPreDraw             = _ =>
             {
                 if (button is { IsVisible: true })
                     button.IsEnabled = CanStartSaddlebagMerge();

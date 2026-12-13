@@ -379,13 +379,8 @@ public sealed unsafe partial class OneClickLowerQuality(OneClickLowerQuality.Set
         public override ContextMenuItem? Create(ContextMenuOpenedArgs args)
         {
             if (args.InventoryAgentContext == null ||
-                args.TargetInventoryItem is not { } targetItem ||
-                args.TargetInventoryType is not { } container ||
+                args.TargetItem is not { ItemID: var itemID and not 0, InventoryItem: { } targetItem, InventoryType: { } container } ||
                 !targetItem.IsHighQuality() && !targetItem.IsCollectable())
-                return null;
-
-            var itemID = args.TargetItemID;
-            if (itemID == 0)
                 return null;
 
             return new()

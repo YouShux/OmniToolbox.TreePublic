@@ -3,7 +3,7 @@ using Lumina.Excel.Sheets;
 using OmenTools.Extensions;
 using OmenTools.ImGuiOm.Widgets.Combos;
 using OmenTools.Info.Game.Enums;
-using OmenTools.Interop.Game.Lumina;
+using OmenTools.Interop.Game.Lumina.Searcher;
 using OmniToolbox.UI.Theme;
 
 namespace OmniToolbox.TreePublic;
@@ -20,8 +20,8 @@ public sealed partial class AutoSwitchConfiguration
         int                              columnCount,
         System.Action                    setupColumns,
         System.Action                    drawHeaders,
-        Func<T, bool, float, float, bool> drawColumns,
-        Func<List<T>, IReadOnlyList<T>>? orderResults = null
+        Func<T, bool, float, float, bool>         drawColumns,
+        Func<IReadOnlyList<T>, IReadOnlyList<T>>? orderResults = null
     ) where T : struct, IExcelRow<T>
     {
         using var scope = ImRaii.PushId(id);
@@ -152,9 +152,9 @@ public sealed partial class AutoSwitchConfiguration
 
     private sealed class JobSelectionButton(string id) : JobSelectCombo(id)
     {
-        private string          searchWord = string.Empty;
-        private List<ClassJob>? searchResults;
-        private List<ClassJob>  orderedResults = [];
+        private string                   searchWord = string.Empty;
+        private IReadOnlyList<ClassJob>? searchResults;
+        private List<ClassJob>           orderedResults = [];
 
         public bool DrawButton(string preview)
         {
@@ -216,7 +216,7 @@ public sealed partial class AutoSwitchConfiguration
             return clicked || (isHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left));
         }
 
-        private IReadOnlyList<ClassJob> OrderResults(List<ClassJob> results)
+        private IReadOnlyList<ClassJob> OrderResults(IReadOnlyList<ClassJob> results)
         {
             if (ReferenceEquals(searchResults, results))
                 return orderedResults;

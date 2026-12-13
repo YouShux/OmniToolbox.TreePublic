@@ -393,8 +393,8 @@ public sealed partial class BetterGlamourManagement
             var dyeItemID = LuminaGetter.TryGetRow<Stain>(option.ID, out var stain) ? stain.Item[0].RowId : 0;
             ContextMenuManager.Instance().Open(new()
             {
-                Addon = InternalAddon,
-                TargetItemID = dyeItemID
+                Addon      = InternalAddon,
+                TargetItem = dyeItemID == 0 ? null : new() { ItemID = dyeItemID }
             }, [new ContextMenuEntryInfo(nameof(BetterGlamourManagement), _ => entries, omitPrefix: true)]);
         }
 

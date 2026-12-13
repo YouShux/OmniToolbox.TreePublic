@@ -49,7 +49,7 @@ internal readonly record struct VnavmeshSetupResult
     string? Error = null
 );
 
-internal sealed class DalamudVnavmeshBridge
+internal sealed partial class DalamudVnavmeshBridge
 {
     private const BindingFlags InstanceFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
@@ -209,6 +209,9 @@ internal sealed class DalamudVnavmeshBridge
                     ThrowIfStopping(cancellationToken);
                     if (ReadIsLoaded(targetEntry.LocalPlugin) || CheckDLLExists(targetEntry.LocalPlugin))
                     {
+                        if (!ReadIsLoaded(targetEntry.LocalPlugin))
+                            await ActivateVariantStorageAsync(target, cancellationToken).ConfigureAwait(false);
+
                         await EnableAndLoadEntryAsync(targetEntry, cancellationToken).ConfigureAwait(false);
                         if (ReadIsLoaded(targetEntry.LocalPlugin))
                             return new(VnavmeshSwitchStatus.Switched, target);
@@ -417,6 +420,8 @@ internal sealed class DalamudVnavmeshBridge
         await EvictBrokenEntriesAsync(
             GetInstalledVnavmeshEntries(includeBroken: true).Where(static item => !item.IsLoaded && !item.IsUsable),
             cancellationToken).ConfigureAwait(false);
+
+        await ActivateVariantStorageAsync(target, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task EnableAndLoadEntryAsync
@@ -481,6 +486,7 @@ internal sealed class DalamudVnavmeshBridge
 
         if (installed is null)
         {
+            await ActivateVariantStorageAsync(variant, cancellationToken).ConfigureAwait(false);
             await InvokeTaskAsync(installPluginMethod, pluginManager,
                 [remote.Manifest, false, installerLoadReason!]).ConfigureAwait(false);
             return;
@@ -488,6 +494,7 @@ internal sealed class DalamudVnavmeshBridge
 
         if (remote.Version is not null && (installed.Version is null || installed.Version < remote.Version))
         {
+            await ActivateVariantStorageAsync(variant, cancellationToken).ConfigureAwait(false);
             var updateMetadata = availablePluginUpdateCtor!.Invoke([installed.LocalPlugin, remote.Manifest, false]);
             await InvokeTaskAsync(updateSinglePluginMethod, pluginManager,
                 [updateMetadata, false, false]).ConfigureAwait(false);
