@@ -6,7 +6,7 @@ using OmenTools;
 using OmenTools.Extensions;
 using OmniToolbox.Notifications;
 using OmniToolbox.UI.Theme;
-using TreeToolKit;
+using TreeTools.UI;
 using static OmniToolbox.TreePublic.MitigationMonitor;
 
 namespace OmniToolbox.TreePublic;

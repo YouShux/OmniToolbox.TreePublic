@@ -1,14 +1,13 @@
 using Dalamud.Interface.ImGuiNotification;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Components;
+using AddonToolkit.BaseTypes;
+using AddonToolkit.Nodes;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
+using OmniToolbox.NativeUI;
 using OmniToolbox.Notifications;
 using OmniToolbox.UI.Theme;
-using TreeToolKit;
 
 namespace OmniToolbox.TreePublic;
 
@@ -210,11 +209,11 @@ public sealed unsafe partial class BetterGlamourManagement
         private readonly Func<bool>                               canImport;
         private readonly Action                                   onAbortImport;
         private TextNode?                                         presetLabel;
-        private SafeDropDownNode<BetterGlamourPreset>?            presetDropDown;
-        private TextButtonNode?                                   importButton;
+        private DropDownNode<BetterGlamourPreset>?                presetDropDown;
+        private ButtonNode?                                       importButton;
         private string?                                           displayedPresetName;
-        private TextButtonNode?                                   exportButton;
-        private TextButtonNode?                                   openManagerButton;
+        private ButtonNode?                                       exportButton;
+        private ButtonNode?                                       openManagerButton;
         private bool                                              selectedPresetHasItems;
         private Vector2                                           layoutSize;
         private Vector2                                           layoutStart;
@@ -239,7 +238,6 @@ public sealed unsafe partial class BetterGlamourManagement
             Size                   = new(260f, 230f);
             ContentPadding         = new(8f, 8f);
             RememberClosePosition  = false;
-            CreateWindowNode       = static () => new WindowNode { ShowCloseButton = false };
             EnableContextMenu      = false;
             RespectCloseAll        = false;
             DisableClose           = true;
@@ -260,6 +258,8 @@ public sealed unsafe partial class BetterGlamourManagement
             Span<AtkValue> atkValueSpan
         )
         {
+            if (WindowNode is not null)
+                WindowNode.ShowCloseButton = false;
             presetLabel = new()
             {
                 AlignmentType = AlignmentType.Left,
@@ -324,13 +324,13 @@ public sealed unsafe partial class BetterGlamourManagement
 
         protected override unsafe void OnHide(AtkUnitBase* addon)
         {
-            presetDropDown?.ClosePopup();
+            presetDropDown?.Collapse(false);
             onAbortImport();
         }
 
         protected override unsafe void OnFinalize(AtkUnitBase* addon)
         {
-            presetDropDown?.ClosePopup();
+            presetDropDown?.Collapse(false);
             onAbortImport();
             presetLabel            = null;
             presetDropDown         = null;

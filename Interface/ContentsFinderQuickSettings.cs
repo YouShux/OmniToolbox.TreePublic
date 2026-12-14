@@ -2,11 +2,9 @@ using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Enums;
-using KamiToolKit.Services.Timelines;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Components;
-using KamiToolKit.UI.Nodes.Layout;
+using AddonToolkit.Enums;
+using AddonToolkit.Nodes;
+using AddonToolkit.Timelines;
 using Lumina.Text.ReadOnly;
 using OmenTools;
 using OmenTools.Extensions;
@@ -16,7 +14,7 @@ using OmenTools.OmenService;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 using UIContentsFinder = FFXIVClientStructs.FFXIV.Client.Game.UI.ContentsFinder;
 
 namespace OmniToolbox.TreePublic;
@@ -44,9 +42,9 @@ public sealed unsafe class ContentsFinderQuickSettings : OmniModuleBase
     private          ApplySettingsDelegate? applySettings;
 
     private AddonEventRegistry?   addonEvents;
-    private HorizontalListNode?   settingsBar;
-    private IconButtonNode[]?     settingButtons;
-    private IconImageNode[]?      settingIcons;
+    private FlexLayoutNode?       settingsBar;
+    private ButtonNode[]?         settingButtons;
+    private ImageNode[]?          settingIcons;
     private ReadOnlySeString[]?   settingTooltips;
     private nint                  attachedAddon;
 
@@ -129,26 +127,29 @@ public sealed unsafe class ContentsFinderQuickSettings : OmniModuleBase
         if (settingsContainer == null || addon->GetNodeById(SETTINGS_PARENT_NODE_ID) == null)
             return;
 
-        var bar = new HorizontalListNode
+        var bar = new FlexLayoutNode
         {
+            Orientation = LayoutOrientation.Horizontal,
             Size        = new(settingsContainer->Width, settingsContainer->Height),
             Position    = new(settingsContainer->X - 5, settingsContainer->Y - 5),
             IsVisible   = true,
             ItemSpacing = 0
         };
 
-        var buttons  = new IconButtonNode[SETTINGS.Length];
-        var icons    = new IconImageNode[SETTINGS.Length];
+        var buttons  = new ButtonNode[SETTINGS.Length];
+        var icons    = new ImageNode[SETTINGS.Length];
         var tooltips = new ReadOnlySeString[SETTINGS.Length];
 
         for (var index = 0; index < SETTINGS.Length; index++)
         {
             var buttonIndex = index;
             var setting     = SETTINGS[index];
-            var button = new IconButtonNode
+            var button = new ButtonNode
             {
-                Size      = new(32),
-                IsVisible = true
+                ButtonStyle    = ButtonStyle.IconFrame,
+                ShowBackground = false,
+                Size           = new(32),
+                IsVisible      = true
             };
             button.OnClick = () =>
             {
@@ -207,7 +208,7 @@ public sealed unsafe class ContentsFinderQuickSettings : OmniModuleBase
             var button  = settingButtons[index];
             var icon    = settingIcons[index];
 
-            icon.IconId = setting == LOOT_RULE_SETTING_INDEX
+            icon.IconID = setting == LOOT_RULE_SETTING_INDEX
                 ? settings[LOOT_RULE_SETTING_INDEX] == 2 ? LOOT_MASTER_ICON_ID : LOOT_NORMAL_ICON_ID
                 : SETTING_ICONS[index];
 
@@ -296,17 +297,17 @@ public sealed unsafe class ContentsFinderQuickSettings : OmniModuleBase
         return true;
     }
 
-    private static IconImageNode CreateButtonIcon
+    private static ImageNode CreateButtonIcon
     (
-        IconButtonNode parent,
-        float          size
+        ButtonNode parent,
+        float      size
     )
     {
         parent.BackgroundNode.IsVisible = false;
         parent.ImageNode.IsVisible      = false;
 
         var position = (parent.Size - new Vector2(size)) / 2;
-        var icon = new IconImageNode
+        var icon = new ImageNode
         {
             Size       = new(size),
             Position   = position,

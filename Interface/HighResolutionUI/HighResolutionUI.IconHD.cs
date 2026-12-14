@@ -422,7 +422,7 @@ public sealed unsafe partial class HighResolutionUI
         ClearUldTraversalState();
         try
         {
-            foreach (var addonPtr in unitManager->AllLoadedUnitsList.Entries)
+            foreach (var addonPtr in GetActiveUnitEntries(&unitManager->AllLoadedUnitsList))
             {
                 CountAddonTextureHolders(addonPtr.Value);
             }

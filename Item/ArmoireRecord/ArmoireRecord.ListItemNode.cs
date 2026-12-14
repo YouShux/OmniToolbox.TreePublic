@@ -1,9 +1,6 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.Core.Interfaces;
-using KamiToolKit.UI.Nodes.Components;
+using AddonToolkit.Interfaces;
+using AddonToolkit.Nodes;
 
 namespace OmniToolbox.TreePublic;
 
@@ -22,7 +19,7 @@ public sealed partial class ArmoireRecord
         {
             iconNode = new()
             {
-                IconId = 60072
+                IconID = 60072
             };
             iconNode.CollisionNode.RemoveNodeFlags(NodeFlags.HasCollision);
             iconNode.AttachNode(this);
@@ -33,8 +30,8 @@ public sealed partial class ArmoireRecord
                 FontSize = 14,
                 LineSpacing = 14,
                 AlignmentType = AlignmentType.Left,
-                TextColor = ColorHelper.GetColor(8),
-                TextOutlineColor = ColorHelper.GetColor(7)
+                TextColorID = 8,
+                TextOutlineColorID = 7
             };
             nameNode.AttachNode(this);
 
@@ -44,7 +41,7 @@ public sealed partial class ArmoireRecord
                 FontSize = 12,
                 LineSpacing = 12,
                 AlignmentType = AlignmentType.Left,
-                TextColor = ColorHelper.GetColor(3)
+                TextColorID = 3
             };
             locationNode.AttachNode(this);
 
@@ -54,8 +51,8 @@ public sealed partial class ArmoireRecord
                 FontSize = 12,
                 LineSpacing = 12,
                 AlignmentType = AlignmentType.Right,
-                TextColor = ColorHelper.GetColor(3),
-                TextOutlineColor = ColorHelper.GetColor(7)
+                TextColorID = 3,
+                TextOutlineColorID = 7
             };
             statusNode.AttachNode(this);
             DisableInteractions();
@@ -81,14 +78,14 @@ public sealed partial class ArmoireRecord
 
         protected override void SetNodeData(ArmoireRecordItem itemData)
         {
-            iconNode.IconId = itemData.IconID;
+            iconNode.IconID = itemData.IconID;
             ItemIconDyeIndicators.Apply(iconNode, itemData.ItemID, itemData.Stain0, itemData.Stain1);
-            nameNode.String      = $"{itemData.Name} ×{itemData.Quantity}";
-            locationNode.String  = itemData.LocationsText;
-            statusNode.String    = OmniLoc.Get(itemData.CanDirectStore
+            nameNode.String        = $"{itemData.Name} ×{itemData.Quantity}";
+            locationNode.String    = itemData.LocationsText;
+            statusNode.String      = OmniLoc.Get(itemData.CanDirectStore
                 ? "Feature.ArmoireRecord.Status.DirectStore"
                 : "Feature.ArmoireRecord.Status.MoveToBackpack");
-            statusNode.TextColor = ColorHelper.GetColor(itemData.CanDirectStore ? 45u : 3u);
+            statusNode.TextColorID = itemData.CanDirectStore ? 45u : 3u;
             OnSizeChanged();
         }
     }

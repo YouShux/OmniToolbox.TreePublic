@@ -88,6 +88,10 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
     private bool     sawFontReloadInProgress;
     private DateTime pendingFontReloadMinReadyUTC = DateTime.MinValue;
     private DateTime pendingFontReloadDeadlineUTC = DateTime.MinValue;
+    private bool     postStopRefreshSubscribed;
+    private bool     postStopSawReloadInProgress;
+    private DateTime postStopMinReadyUTC = DateTime.MinValue;
+    private DateTime postStopDeadlineUTC = DateTime.MinValue;
 
     private bool IsFontReloadPending => fontLoader.IsReloading || pendingFontCacheRefresh;
 
@@ -135,6 +139,7 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
 
     protected override void OnStart(FeatureLifetime activation)
     {
+        CancelPostStopFontRefresh();
         lastFontOperationError  = string.Empty;
         pendingFontCacheRefresh = false;
         sawFontReloadInProgress = false;
@@ -176,10 +181,17 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
         StopTextHD(restoreNodes: !unloading);
         StopIconHD(restoreSystemConfig: !unloading);
         var fontReloadTriggered = fontLoader.Deactivate(triggerVanillaReload: !unloading);
-        if (!unloading && !fontReloadTriggered)
+        if (!unloading)
         {
-            InvalidateAllTextFontCaches();
-            RefreshAllLoadedAddonTextNodes(forceRebuildCache: true, sharpenText: false);
+            if (fontReloadTriggered)
+            {
+                StartPostStopFontRefresh();
+            }
+            else
+            {
+                InvalidateAllTextFontCaches();
+                RefreshAllLoadedAddonTextNodes(forceRebuildCache: true, sharpenText: false);
+            }
         }
 
         pendingFontCacheRefresh = false;
@@ -188,6 +200,7 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
 
     protected override void OnDestroy()
     {
+        CancelPostStopFontRefresh();
         CancelActiveFontDownload();
         StopSamplerCrisp();
         fontLoader.Dispose();
@@ -245,6 +258,59 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
                 InvalidateAllFontRendererCaches();
                 RefreshAllLoadedAddonTextNodes(forceRebuildCache: true, sharpenText: true);
             }
+        }
+    }
+
+    private void StartPostStopFontRefresh()
+    {
+        var now = DateTime.UtcNow;
+        postStopSawReloadInProgress = !IsFontManagerReady();
+        postStopMinReadyUTC         = now.AddMilliseconds(300d);
+        postStopDeadlineUTC         = now.AddSeconds(20d);
+        if (!postStopRefreshSubscribed)
+        {
+            DalamudServices.Framework.Update += OnPostStopFontReloadUpdate;
+            postStopRefreshSubscribed = true;
+        }
+    }
+
+    private void CancelPostStopFontRefresh()
+    {
+        if (postStopRefreshSubscribed)
+        {
+            DalamudServices.Framework.Update -= OnPostStopFontReloadUpdate;
+            postStopRefreshSubscribed = false;
+        }
+
+        postStopSawReloadInProgress = false;
+    }
+
+    private void OnPostStopFontReloadUpdate(IFramework _)
+    {
+        if (IsEnabled || DalamudServices.Framework.IsFrameworkUnloading)
+        {
+            CancelPostStopFontRefresh();
+            return;
+        }
+
+        var nowUTC = DateTime.UtcNow;
+        var fontReady = IsFontManagerReady();
+        if (!fontReady)
+        {
+            postStopSawReloadInProgress = true;
+        }
+
+        if (nowUTC > postStopDeadlineUTC)
+        {
+            CancelPostStopFontRefresh();
+            return;
+        }
+
+        if (fontReady && (postStopSawReloadInProgress || nowUTC >= postStopMinReadyUTC))
+        {
+            CancelPostStopFontRefresh();
+            InvalidateAllFontRendererCaches();
+            RefreshAllLoadedAddonTextNodes(forceRebuildCache: true, sharpenText: false);
         }
     }
 

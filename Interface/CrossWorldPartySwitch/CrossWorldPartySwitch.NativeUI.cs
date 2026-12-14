@@ -1,22 +1,19 @@
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Services.Controllers;
-using KamiToolKit.UI;
-using KamiToolKit.UI.Nodes.Components;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.Nodes;
 using Lumina.Text;
 using Lumina.Text.ReadOnly;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.OmenService;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
 public sealed unsafe partial class CrossWorldPartySwitch
 {
     private AddonController? addonController;
-    private TextButtonNode?  switchButton;
+    private ButtonNode?      switchButton;
     private nint             attachedAddonAddress;
     private nint             layoutAddonAddress;
     private bool             hasLayoutSnapshot;
@@ -190,9 +187,9 @@ public sealed unsafe partial class CrossWorldPartySwitch
         if (buttonTheme == theme)
             return;
 
-        ((SimpleNineGridNode)switchButton.BackgroundNode).TexturePath = "ui/uld/ButtonA.tex";
-        switchButton.LabelNode.TextColor                              = ColorHelper.GetColor(50);
-        switchButton.LabelNode.TextOutlineColor                       = ColorHelper.GetColor(7);
+        switchButton.BackgroundNode.TexturePath = "ui/uld/ButtonA.tex";
+        switchButton.LabelNode.TextColor        = stage->AtkUIColorHolder->GetColorVector4(50);
+        switchButton.LabelNode.TextOutlineColor = stage->AtkUIColorHolder->GetColorVector4(7);
         switchButton.LabelNode.TextFlags                              = theme == 0
             ? switchButton.LabelNode.TextFlags | TextFlags.Emboss
             : switchButton.LabelNode.TextFlags & ~TextFlags.Emboss;

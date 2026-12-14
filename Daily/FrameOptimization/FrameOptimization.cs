@@ -152,6 +152,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
             ["Feature.FrameOptimization.StatusXeSSDX12Downloading"] = "Feature.FrameOptimization.StatusXeSSDX12Downloading",
             ["Feature.FrameOptimization.StatusXeSSDX12NeedsRuntime"] = "Feature.FrameOptimization.StatusXeSSDX12NeedsRuntime",
             ["Feature.FrameOptimization.StatusDLSS12Waiting"] = "Feature.FrameOptimization.StatusDLSS12Waiting",
+            ["Feature.FrameOptimization.StatusDLSS11Error"] = "Feature.FrameOptimization.StatusDLSS11Error",
             ["Feature.FrameOptimization.StatusDLSS12Error"] = "Feature.FrameOptimization.StatusDLSS12Error",
             ["Feature.FrameOptimization.DLSS5.Enable"] = "Feature.FrameOptimization.DLSS5.Enable",
             ["Feature.FrameOptimization.DLSS5.Enable.Help"] = "Feature.FrameOptimization.DLSS5.Enable.Help",
@@ -200,9 +201,50 @@ public sealed partial class FrameOptimization : OmniModuleBase
             ["Feature.FrameOptimization.FrameGen.StatusReady"] = "Feature.FrameOptimization.FrameGen.StatusReady"
         });
 
-    private static int activeFrameMultiplier = 1;
+    internal enum TelemetryLatencyKind
+    {
+        Off,
+        ReflexOn,
+        ReflexBoost,
+        AntiLag2,
+        GenericCap
+    }
+
+    internal enum TelemetrySyncKind
+    {
+        FixedRefresh,
+        GSync,
+        FreeSync,
+        AdaptiveSync,
+        RefreshLock
+    }
+
+    internal sealed record PipelineTelemetrySnapshot
+    (
+        string               GPUName,
+        string               UpscalerShortName,
+        string               UpscalerLabel,
+        uint                 RenderWidth,
+        uint                 RenderHeight,
+        uint                 OutputWidth,
+        uint                 OutputHeight,
+        bool                 ResolutionStable,
+        int                  FrameMultiplier,
+        string               FrameGenLabel,
+        bool                 FrameGenKeepingUp,
+        TelemetryLatencyKind LatencyKind,
+        TelemetrySyncKind    SyncKind,
+        double               RefreshHz,
+        float                CapShownFPS,
+        bool                 CapAuto
+    );
+
+    private static int                        activeFrameMultiplier = 1;
+    private static PipelineTelemetrySnapshot? currentTelemetry;
 
     internal static int ActiveFrameMultiplier => Math.Max(1, Volatile.Read(ref activeFrameMultiplier));
+
+    internal static PipelineTelemetrySnapshot? CurrentTelemetry => Volatile.Read(ref currentTelemetry);
 
     private readonly Settings                config;
     private readonly Action                  saveConfig;
@@ -220,19 +262,14 @@ public sealed partial class FrameOptimization : OmniModuleBase
     private bool                      hardwareDeviceRefined;
     private string                    xessDX11Path     = string.Empty;
     private string                    xessDX12Path     = string.Empty;
-    private string                    xessDX11Version  = string.Empty;
-    private string                    xessDX12Version  = string.Empty;
     private string                    fsr4LoaderPath           = string.Empty;
     private string                    fsr4UpscalerPath         = string.Empty;
     private bool                      fsr4HasPartial;
-    private string                    fsr4FileVersion          = string.Empty;
     private long                      fsr4PendingDownloadBytes = FSR4RuntimeStore.PACKAGE_BYTES;
     private string                    fgLoaderPath             = string.Empty;
     private string                    fgDLLPath                = string.Empty;
     private bool                      fgHasPartial;
-    private string                    fgFileVersion            = string.Empty;
     private long                      fgPendingDownloadBytes   = FSRFrameGenRuntimeStore.PACKAGE_BYTES;
-    private string                    dlssgFileVersion         = string.Empty;
     private string                    dlss5Path        = string.Empty;
     private string                    dlss5FileVersion = string.Empty;
     private string                    xessImportError  = string.Empty;
@@ -249,8 +286,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
     private FrameGenController?       frameGenController;
     private FramePacingController?    pacingController;
     private DateTime                  nextFPSRolloverUTC;
-    private int                       frameCounter;
-    private int                       renderedFPS;
+    private long                      nextTelemetryPublishTick;
 
     public FrameOptimization
     (
@@ -278,9 +314,8 @@ public sealed partial class FrameOptimization : OmniModuleBase
             SyncBackendFromPreferences();
         }
 
-        frameCounter        = 0;
-        renderedFPS         = 0;
-        nextFPSRolloverUTC  = DateTime.UtcNow.AddSeconds(1d);
+        nextFPSRolloverUTC       = DateTime.UtcNow.AddSeconds(1d);
+        nextTelemetryPublishTick = 0L;
 
         try
         {
@@ -303,8 +338,8 @@ public sealed partial class FrameOptimization : OmniModuleBase
     protected override void OnStop()
     {
         Volatile.Write(ref activeFrameMultiplier, 1);
-        frameCounter = 0;
-        renderedFPS  = 0;
+        Volatile.Write(ref currentTelemetry, null);
+        nextTelemetryPublishTick = 0L;
     }
 
     protected override void OnDestroy()
@@ -385,8 +420,6 @@ public sealed partial class FrameOptimization : OmniModuleBase
         if (nowUTC >= nextFPSRolloverUTC)
         {
             nextFPSRolloverUTC = nowUTC.AddSeconds(1d);
-            renderedFPS        = frameCounter;
-            frameCounter       = 0;
             pacingController?.RefreshPresentMetrics();
         }
 
@@ -404,17 +437,17 @@ public sealed partial class FrameOptimization : OmniModuleBase
 
         pacing.FrameStart();
         pacing.Update(nowUTC);
-        Volatile.Write(ref activeFrameMultiplier, Math.Max(1, pacing.FrameMultiplier));
+        var multiplier = Math.Max(1, pacing.FrameMultiplier);
+        Volatile.Write(ref activeFrameMultiplier, multiplier);
         dlssController?.Update(nowUTC);
         temporalController?.Update(nowUTC);
+        PublishTelemetryIfNeeded(in currentProfile, pacing, multiplier);
 
         if (!transitioningTemporal && hardwareInfo is { } hw && gameSettings.Tick(nowUTC, currentProfile, hw, pacing))
         {
             dlssController?.OnSettingsChanged(rebuild: true);
             temporalController?.OnSettingsChanged(rebuild: true);
         }
-
-        frameCounter++;
     }
 
     private void InitializeControllers(FeatureLifetime activation)
@@ -621,16 +654,13 @@ public sealed partial class FrameOptimization : OmniModuleBase
 
     private void RefreshRuntimeVersions()
     {
-        xessDX11Path    = xessStore.TryResolveDLLPath(useD3D12: false, out var dx11) ? dx11 : string.Empty;
-        xessDX12Path    = xessStore.TryResolveDLLPath(useD3D12: true, out var dx12) ? dx12 : string.Empty;
-        xessDX11Version = xessDX11Path.Length > 0 ? PEBinaryValidator.ReadFileVersion(xessDX11Path) : string.Empty;
-        xessDX12Version = xessDX12Path.Length > 0 ? PEBinaryValidator.ReadFileVersion(xessDX12Path) : string.Empty;
+        xessDX11Path = xessStore.TryResolveDLLPath(useD3D12: false, out var dx11) ? dx11 : string.Empty;
+        xessDX12Path = xessStore.TryResolveDLLPath(useD3D12: true, out var dx12) ? dx12 : string.Empty;
 
         if (fsr4Store.TryResolvePaths(out var loader, out var upscaler))
         {
             fsr4LoaderPath           = loader;
             fsr4UpscalerPath         = upscaler;
-            fsr4FileVersion          = PEBinaryValidator.ReadFileVersion(upscaler);
             fsr4HasPartial           = false;
             fsr4PendingDownloadBytes = 0L;
         }
@@ -638,7 +668,6 @@ public sealed partial class FrameOptimization : OmniModuleBase
         {
             fsr4LoaderPath           = string.Empty;
             fsr4UpscalerPath         = string.Empty;
-            fsr4FileVersion          = string.Empty;
             fsr4HasPartial           = fsr4Store.HasLoaderOnly || fsr4Store.HasUpscalerOnly;
             fsr4PendingDownloadBytes = fsr4Store.GetPendingDownloadBytes();
         }
@@ -647,7 +676,6 @@ public sealed partial class FrameOptimization : OmniModuleBase
         {
             fgLoaderPath           = fgLoader;
             fgDLLPath              = fgDll;
-            fgFileVersion          = PEBinaryValidator.ReadFileVersion(fgDll);
             fgHasPartial           = false;
             fgPendingDownloadBytes = 0L;
         }
@@ -655,12 +683,10 @@ public sealed partial class FrameOptimization : OmniModuleBase
         {
             fgLoaderPath           = string.Empty;
             fgDLLPath              = string.Empty;
-            fgFileVersion          = string.Empty;
             fgHasPartial           = frameGenStore.HasLoaderOnly || frameGenStore.HasFrameGenOnly;
             fgPendingDownloadBytes = frameGenStore.GetPendingDownloadBytes();
         }
 
-        dlssgFileVersion = NvNgxD3D12Runtime.ResolveDLSSGVersion();
         dlss5Path        = dlss5Store.TryResolveDLLPath(out var nrPath) ? nrPath : string.Empty;
         dlss5FileVersion = dlss5Path.Length > 0 ? PEBinaryValidator.ReadFileVersion(dlss5Path) : string.Empty;
     }
@@ -762,9 +788,127 @@ public sealed partial class FrameOptimization : OmniModuleBase
         }).ConfigureAwait(false);
     }
 
+    private void PublishTelemetryIfNeeded
+    (
+        in EffectiveProfile   profile,
+        FramePacingController pacing,
+        int                   multiplier
+    )
+    {
+        var nowTick = Environment.TickCount64;
+        if (nowTick < nextTelemetryPublishTick)
+        {
+            return;
+        }
+
+        nextTelemetryPublishTick = nowTick + 250L;
+
+        var backend = selectedBackend;
+        var upscalerShort = string.Empty;
+        var upscalerLabel = string.Empty;
+        var renderW = 0U;
+        var renderH = 0U;
+        var outputW = 0U;
+        var outputH = 0U;
+        var stable = true;
+
+        if (profile.UsesTemporalShim)
+        {
+            if (temporalController is { } tc && tc.Backend == backend && tc.Status.OutputHeight != 0U)
+            {
+                renderW       = tc.Status.RenderWidth;
+                renderH       = tc.Status.RenderHeight;
+                outputW       = tc.Status.OutputWidth;
+                outputH       = tc.Status.OutputHeight;
+                stable        = tc.Status.Stable;
+                upscalerShort = backend switch
+                {
+                    UpscaleBackend.AmdFSR    => "FSR",
+                    UpscaleBackend.IntelXeSS => "XeSS",
+                    _                        => "DLSS"
+                };
+                var baseLabel = tc.ActiveRuntimeLabel.Length > 0 ? tc.ActiveRuntimeLabel : upscalerShort;
+                upscalerLabel = tc.ExecutionMode == TemporalExecutionMode.DLSSDX12 &&
+                                tc.NeuralStatusLabel.Length > 0 &&
+                                !tc.NeuralStatusLabel.Contains(':', StringComparison.Ordinal)
+                    ? $"{baseLabel} + NR"
+                    : baseLabel;
+            }
+        }
+        else if (dlssController is { } dc && dc.Status.OutputHeight != 0U)
+        {
+            renderW       = dc.Status.RenderWidth;
+            renderH       = dc.Status.RenderHeight;
+            outputW       = dc.Status.OutputWidth;
+            outputH       = dc.Status.OutputHeight;
+            stable        = dc.Status.Stable;
+            upscalerShort = "DLSS";
+            upscalerLabel = hardwareInfo is { DLSSFileVersion.Length: > 0 } hw
+                ? $"DLSS {hw.DLSSFileVersion}"
+                : "DLSS";
+        }
+
+        var fgLabel = string.Empty;
+        if (frameGenController is { IsGeneratingActive: true } fg)
+        {
+            fgLabel = fg.ActiveLabel.Length > 0 ? fg.ActiveLabel : "FG";
+        }
+        else if (multiplier > 1)
+        {
+            fgLabel = "Smooth Motion";
+        }
+
+        var capShown = pacing.GetCurrentCap().Shown;
+        var latencyKind = backend switch
+        {
+            UpscaleBackend.AmdFSR => pacing.AntiLag2Available && profile.AntiLag2
+                ? TelemetryLatencyKind.AntiLag2
+                : capShown > 0f ? TelemetryLatencyKind.GenericCap : TelemetryLatencyKind.Off,
+            UpscaleBackend.IntelXeSS => capShown > 0f ? TelemetryLatencyKind.GenericCap : TelemetryLatencyKind.Off,
+            _ => profile.Reflex switch
+            {
+                ReflexMode.Boost => TelemetryLatencyKind.ReflexBoost,
+                ReflexMode.On    => TelemetryLatencyKind.ReflexOn,
+                _                => TelemetryLatencyKind.Off
+            }
+        };
+
+        var syncKind = pacing.RefreshLockActive
+            ? TelemetrySyncKind.RefreshLock
+            : pacing.VRRForGame == true
+                ? hardwareInfo?.Vendor switch
+                {
+                    GPUVendor.Nvidia => TelemetrySyncKind.GSync,
+                    GPUVendor.Intel  => TelemetrySyncKind.AdaptiveSync,
+                    _                => TelemetrySyncKind.FreeSync
+                }
+                : TelemetrySyncKind.FixedRefresh;
+
+        Volatile.Write(
+            ref currentTelemetry,
+            new PipelineTelemetrySnapshot(
+                hardwareInfo?.GPUName ?? string.Empty,
+                upscalerShort,
+                upscalerLabel,
+                renderW,
+                renderH,
+                outputW,
+                outputH,
+                stable,
+                multiplier,
+                fgLabel,
+                pacing.FrameGenKeepingUp,
+                latencyKind,
+                syncKind,
+                pacing.RefreshHz,
+                capShown,
+                profile.FrameCapAuto));
+    }
+
     private void DisposeControllersImmediate()
     {
         Volatile.Write(ref activeFrameMultiplier, 1);
+        Volatile.Write(ref currentTelemetry, null);
         pacingController?.Dispose();
         pacingController = null;
         frameGenController?.Dispose();

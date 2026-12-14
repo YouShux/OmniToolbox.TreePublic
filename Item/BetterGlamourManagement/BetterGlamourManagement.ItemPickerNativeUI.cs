@@ -1,13 +1,13 @@
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.Core.Enums;
-using KamiToolKit.UI.Nodes.Components;
+using AddonToolkit.BaseTypes;
+using AddonToolkit.Enums;
+using AddonToolkit.Nodes;
 using Lumina.Excel.Sheets;
 using OmenTools.Interop.Game.Lumina;
 using OmniToolbox.Collections;
 using OmniToolbox.Items;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 using Item = Lumina.Excel.Sheets.Item;
 
 namespace OmniToolbox.TreePublic;
@@ -29,11 +29,11 @@ public sealed partial class BetterGlamourManagement
         private BetterGlamourItemSearchResult[]                                             candidates    = [];
         private List<BetterGlamourItemSearchResult>                                         results       = [];
         private Action<BetterGlamourItemSearchResult>?                                      onSelected;
-        private TextInputNode?                                                              searchNode;
-        private SafeDropDownNode<ItemSortMode>?                                             sortNode;
-        private SafeDropDownNode<int>?                                                      filterNode;
-        private CircleButtonNode?                                                           directionNode;
-        private SafeListNode<BetterGlamourItemSearchResult, BetterGlamourItemSearchResultNode>? resultsNode;
+        private TextInputNode?                                                            searchNode;
+        private DropDownNode<ItemSortMode>?                                               sortNode;
+        private DropDownNode<int>?                                                        filterNode;
+        private ButtonNode?                                                               directionNode;
+        private ListNode<BetterGlamourItemSearchResult, BetterGlamourItemSearchResultNode>? resultsNode;
         private ItemSortMode                                                                sortMode;
         private bool                                                                        descending;
         private uint                                                                        selectedID;
@@ -60,7 +60,6 @@ public sealed partial class BetterGlamourManagement
             Size                         = new(300f, 516f);
             ContentPadding               = new(10f, 8f);
             RememberClosePosition        = true;
-            CreateWindowNode             = static () => new WindowNode { ShowCloseButton = true };
         }
 
         public void OpenFor
@@ -194,7 +193,7 @@ public sealed partial class BetterGlamourManagement
             filterNode.AttachNode(this);
             directionNode = new()
             {
-                Icon = CircleButtonIcon.Sort,
+                CircleIcon = CircleButtonIcon.Sort,
                 OnClick = () =>
                 {
                     descending ^= true;
@@ -208,10 +207,10 @@ public sealed partial class BetterGlamourManagement
             resultsNode                          = new()
             {
                 ItemSpacing = 0f,
-                ShowPlaceholderString = true,
+                ShowNoResultsPlaceholder = true,
                 AutoResetScroll = true,
-                Options = results,
-                OnOptionSelected = SelectResult
+                OptionsList = results,
+                OnItemSelected = SelectResult
             };
             resultsNode.NoResultsTextNode.String = OmniLoc.Get("Feature.BetterGlamourManagement.ItemPicker.NoResults");
             resultsNode.AttachNode(this);
@@ -234,16 +233,16 @@ public sealed partial class BetterGlamourManagement
 
         protected override unsafe void OnHide(AtkUnitBase* addon)
         {
-            sortNode?.ClosePopup();
-            filterNode?.ClosePopup();
+            sortNode?.Collapse(false);
+            filterNode?.Collapse(false);
             resultsNode?.HideTooltip();
             onSelected = null;
         }
 
         protected override unsafe void OnFinalize(AtkUnitBase* addon)
         {
-            sortNode?.ClosePopup();
-            filterNode?.ClosePopup();
+            sortNode?.Collapse(false);
+            filterNode?.Collapse(false);
             searchNode    = null;
             sortNode      = null;
             filterNode    = null;
@@ -294,22 +293,22 @@ public sealed partial class BetterGlamourManagement
             resultsNode.NoResultsTextNode.String = OmniLoc.Get(sortMode is ItemSortMode.GlamourDresser or ItemSortMode.Armoire
                 ? "Feature.BetterGlamourManagement.ItemPicker.NoStoredResults"
                 : "Feature.BetterGlamourManagement.ItemPicker.NoResults");
-            resultsNode.Options                  = results;
-            UpdateScrollThumb();
-            resultsNode.ClearSelection();
+            resultsNode.OptionsList              = results;
             var selected = results.FindIndex(result => result.ItemID == selectedID);
             if (selected >= 0)
             {
-                resultsNode.SelectedOptions.Add(results[selected]);
+                resultsNode.SetSelectedItem(results[selected]);
                 if (revealSelection)
                 {
                     var visibleCount = resultsNode.OptionNodes.Count;
                     var firstVisible = Math.Clamp(selected - visibleCount / 2, 0, Math.Max(0, results.Count - visibleCount));
                     var position = (int)(firstVisible * (BetterGlamourItemSearchResultNode.ItemHeight + resultsNode.ItemSpacing));
                     resultsNode.ScrollBarNode.ScrollPosition = position;
-                    resultsNode.ScrollBarNode.OnScrollChanged?.Invoke(position);
+                    resultsNode.ScrollBarNode.OnValueChanged?.Invoke(position);
                 }
             }
+            else
+                resultsNode.ClearSelection();
         }
 
         private void SelectResult(BetterGlamourItemSearchResult result)
@@ -322,9 +321,10 @@ public sealed partial class BetterGlamourManagement
             selectedID = result.ItemID;
             if (resultsNode is not null)
             {
-                resultsNode.ClearSelection();
                 if (result.ItemID != 0)
-                    resultsNode.SelectedOptions.Add(result);
+                    resultsNode.SetSelectedItem(result);
+                else
+                    resultsNode.ClearSelection();
             }
         }
 
@@ -375,22 +375,6 @@ public sealed partial class BetterGlamourManagement
             }
             resultsNode.Position = listPosition;
             resultsNode.Size     = listSize;
-            UpdateScrollThumb();
-        }
-
-        private unsafe void UpdateScrollThumb()
-        {
-            if (resultsNode is null)
-                return;
-
-            var scrollBar = resultsNode.ScrollBarNode;
-            if (scrollBar.ScrollMaxPosition <= 0)
-                return;
-
-            var thumbHeight = MathF.Min(scrollBar.Height, MathF.Max(24f, scrollBar.ForegroundButtonNode.Height));
-            scrollBar.ForegroundButtonNode.Height = thumbHeight;
-            scrollBar.Component->EmptyLength      = scrollBar.Component->ScrollbarLength - (int)thumbHeight;
-            scrollBar.ScrollPosition              = scrollBar.ScrollPosition;
         }
 
         private enum ItemSortMode

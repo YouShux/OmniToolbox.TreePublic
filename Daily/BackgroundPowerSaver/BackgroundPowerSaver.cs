@@ -53,7 +53,34 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             ["Feature.BackgroundPowerSaver.DtrTooltip"] = "Feature.BackgroundPowerSaver.DtrTooltip",
             ["Feature.BackgroundPowerSaver.BannerText"] = "Feature.BackgroundPowerSaver.BannerText",
             ["Feature.BackgroundPowerSaver.NvidiaPreferMaxWarning"] = "Feature.BackgroundPowerSaver.NvidiaPreferMaxWarning",
-            ["Feature.BackgroundPowerSaver.NvidiaPowerRestartNotice"] = "Feature.BackgroundPowerSaver.NvidiaPowerRestartNotice"
+            ["Feature.BackgroundPowerSaver.NvidiaPowerRestartNotice"] = "Feature.BackgroundPowerSaver.NvidiaPowerRestartNotice",
+            ["Feature.BackgroundPowerSaver.LockMicroHud"] = "Feature.BackgroundPowerSaver.LockMicroHud",
+            ["Feature.BackgroundPowerSaver.LockMicroHud.Help"] = "Feature.BackgroundPowerSaver.LockMicroHud.Help",
+            ["Feature.BackgroundPowerSaver.Telemetry.PopupTitle"] = "Feature.BackgroundPowerSaver.Telemetry.PopupTitle",
+            ["Feature.BackgroundPowerSaver.Telemetry.NativeAndFrameGen"] = "Feature.BackgroundPowerSaver.Telemetry.NativeAndFrameGen",
+            ["Feature.BackgroundPowerSaver.Telemetry.NativeFPS"] = "Feature.BackgroundPowerSaver.Telemetry.NativeFPS",
+            ["Feature.BackgroundPowerSaver.Telemetry.FrameTime"] = "Feature.BackgroundPowerSaver.Telemetry.FrameTime",
+            ["Feature.BackgroundPowerSaver.Telemetry.Lows"] = "Feature.BackgroundPowerSaver.Telemetry.Lows",
+            ["Feature.BackgroundPowerSaver.Telemetry.LongestFrame"] = "Feature.BackgroundPowerSaver.Telemetry.LongestFrame",
+            ["Feature.BackgroundPowerSaver.Telemetry.UpscalerResolution"] = "Feature.BackgroundPowerSaver.Telemetry.UpscalerResolution",
+            ["Feature.BackgroundPowerSaver.Telemetry.NativeResolution"] = "Feature.BackgroundPowerSaver.Telemetry.NativeResolution",
+            ["Feature.BackgroundPowerSaver.Telemetry.LatencyAndSync"] = "Feature.BackgroundPowerSaver.Telemetry.LatencyAndSync",
+            ["Feature.BackgroundPowerSaver.Telemetry.Gpu3D"] = "Feature.BackgroundPowerSaver.Telemetry.Gpu3D",
+            ["Feature.BackgroundPowerSaver.Telemetry.Gpu3DAndTemp"] = "Feature.BackgroundPowerSaver.Telemetry.Gpu3DAndTemp",
+            ["Feature.BackgroundPowerSaver.Telemetry.CpuAndThread"] = "Feature.BackgroundPowerSaver.Telemetry.CpuAndThread",
+            ["Feature.BackgroundPowerSaver.Telemetry.Ram"] = "Feature.BackgroundPowerSaver.Telemetry.Ram",
+            ["Feature.BackgroundPowerSaver.Telemetry.VramBudget"] = "Feature.BackgroundPowerSaver.Telemetry.VramBudget",
+            ["Feature.BackgroundPowerSaver.Telemetry.SharedVram"] = "Feature.BackgroundPowerSaver.Telemetry.SharedVram",
+            ["Feature.BackgroundPowerSaver.Telemetry.NativeTag"] = "Feature.BackgroundPowerSaver.Telemetry.NativeTag",
+            ["Feature.BackgroundPowerSaver.Telemetry.FrameGenTag"] = "Feature.BackgroundPowerSaver.Telemetry.FrameGenTag",
+            ["Feature.BackgroundPowerSaver.Telemetry.ThreadTag"] = "Feature.BackgroundPowerSaver.Telemetry.ThreadTag",
+            ["Feature.BackgroundPowerSaver.Telemetry.PcTotal"] = "Feature.BackgroundPowerSaver.Telemetry.PcTotal",
+            ["Feature.BackgroundPowerSaver.Telemetry.CapFormat"] = "Feature.BackgroundPowerSaver.Telemetry.CapFormat",
+            ["Feature.BackgroundPowerSaver.Telemetry.CapUnlimited"] = "Feature.BackgroundPowerSaver.Telemetry.CapUnlimited",
+            ["Feature.BackgroundPowerSaver.Telemetry.LatencyOff"] = "Feature.BackgroundPowerSaver.Telemetry.LatencyOff",
+            ["Feature.BackgroundPowerSaver.Telemetry.LatencyAntiLag"] = "Feature.BackgroundPowerSaver.Telemetry.LatencyAntiLag",
+            ["Feature.BackgroundPowerSaver.Telemetry.LatencyGeneric"] = "Feature.BackgroundPowerSaver.Telemetry.LatencyGeneric",
+            ["Feature.BackgroundPowerSaver.Telemetry.SyncRefreshLock"] = "Feature.BackgroundPowerSaver.Telemetry.SyncRefreshLock"
         });
 
     internal enum NvidiaPowerWarningKind
@@ -71,6 +98,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     private static volatile bool seenPreferMaxPowerInProcess;
 
     private readonly Stopwatch frameTimer = new();
+    private TelemetrySampler?  telemetry;
     private SafeWaitHandle?    frameWaitHandle;
 
     private HashSet<uint>? renderDisableRequests;
@@ -112,6 +140,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
                 throw new Win32Exception(Marshal.GetLastPInvokeError());
             }
 
+            telemetry = new();
             AcquireSharedRenderData();
             InitializeDtrEntry();
 
@@ -127,6 +156,8 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         catch
         {
             DisposeDtrEntry();
+            telemetry?.Dispose();
+            telemetry = null;
             Release3DRenderSuppression();
             ReleaseSharedRenderData();
             frameWaitHandle?.Dispose();
@@ -144,6 +175,8 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         backgroundEnteredTick      = null;
 
         DisposeDtrEntry();
+        telemetry?.Dispose();
+        telemetry = null;
         Release3DRenderSuppression();
         ReleaseSharedRenderData();
 
@@ -170,6 +203,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     private void OnDraw()
     {
         DrawBlackScreenNotice();
+        DrawMicroHud();
         DrawDtrPopup();
     }
 
@@ -340,6 +374,23 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         if (!IsEnabled || Activation.IsStopping)
         {
             return;
+        }
+
+        if (telemetry is { } sampler)
+        {
+            if (config.ShowDtrBar || config.ShowMicroHud || dtrPopupOpen)
+            {
+                sampler.RecordFrame(Stopwatch.GetTimestamp());
+            }
+
+            if (dtrPopupOpen || config.ShowMicroHud)
+            {
+                sampler.RefreshIfNeeded(
+                    Environment.TickCount64,
+                    true,
+                    FrameOptimization.ActiveFrameMultiplier,
+                    Activation);
+            }
         }
 
         SyncDtrEntry(force: false);

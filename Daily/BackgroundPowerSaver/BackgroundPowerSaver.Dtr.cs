@@ -2,7 +2,7 @@ using System.Globalization;
 using Dalamud.Game.Gui.Dtr;
 using OmniToolbox.UI.Theme;
 using OmniToolbox.UI.Widgets;
-using TreeToolKit;
+using TreeTools.UI;
 using ClientFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
 
 namespace OmniToolbox.TreePublic;
@@ -11,7 +11,7 @@ public sealed unsafe partial class BackgroundPowerSaver
 {
     private IDtrBarEntry? dtrEntry;
     private bool?         lastDtrShown;
-    private int           lastDisplayedFPS = -1;
+    private string        lastDisplayedDtrText = string.Empty;
     private long          nextDtrUpdateTick;
     private long          lastTooltipRevision = -1;
     private PowerSaveMode lastTooltipMode;
@@ -39,7 +39,7 @@ public sealed unsafe partial class BackgroundPowerSaver
         dtrEntry?.Remove();
         dtrEntry             = null;
         lastDtrShown         = null;
-        lastDisplayedFPS     = -1;
+        lastDisplayedDtrText = string.Empty;
         nextDtrUpdateTick    = 0L;
         lastTooltipRevision  = -1;
         lastTooltipTargetFPS = -1;
@@ -73,14 +73,16 @@ public sealed unsafe partial class BackgroundPowerSaver
 
         SyncDtrTooltip();
         nextDtrUpdateTick = now + DTR_UPDATE_INTERVAL_MS;
-        var fps = ReadCurrentFPS();
-        if (!force && fps == lastDisplayedFPS)
+        var nativeFPS = ReadNativeFPS();
+        var multiplier = FrameOptimization.ActiveFrameMultiplier;
+        var text = FormatDtrFPSText(nativeFPS, multiplier);
+        if (!force && string.Equals(text, lastDisplayedDtrText, StringComparison.Ordinal))
         {
             return;
         }
 
-        lastDisplayedFPS = fps;
-        dtrEntry.Text    = FormatDtrFPSText(fps);
+        lastDisplayedDtrText = text;
+        dtrEntry.Text        = text;
     }
 
     private void SyncDtrTooltip()
@@ -109,8 +111,28 @@ public sealed unsafe partial class BackgroundPowerSaver
 
     private void OnDtrClick(DtrInteractionEvent interaction)
     {
-        if (!IsEnabled || Activation.IsStopping || !config.ShowDtrBar ||
-            interaction.ClickType != MouseClickType.Left)
+        if (!IsEnabled || Activation.IsStopping || !config.ShowDtrBar)
+        {
+            return;
+        }
+
+        if (interaction.ClickType == MouseClickType.Right)
+        {
+            config.ShowMicroHud = !config.ShowMicroHud;
+            if (config.ShowMicroHud && telemetry is { } sampler)
+            {
+                sampler.RefreshIfNeeded(
+                    Environment.TickCount64,
+                    true,
+                    FrameOptimization.ActiveFrameMultiplier,
+                    Activation);
+            }
+
+            SaveHostConfig?.Invoke();
+            return;
+        }
+
+        if (interaction.ClickType != MouseClickType.Left)
         {
             return;
         }
@@ -130,6 +152,11 @@ public sealed unsafe partial class BackgroundPowerSaver
         CaptureDtrPopupAnchor(interaction);
         dtrPopupOpen            = true;
         dtrPopupOpenedThisFrame = true;
+        telemetry?.RefreshIfNeeded(
+            Environment.TickCount64,
+            true,
+            FrameOptimization.ActiveFrameMultiplier,
+            Activation);
     }
 
     private void CloseDtrPopup()
@@ -224,31 +251,46 @@ public sealed unsafe partial class BackgroundPowerSaver
         using var font = Fonts.GetUIFont().Push();
         using var theme = new OmniStyleScope();
 
+        var tokens = OmniTheme.Tokens;
         var helpSpacing = OmniTheme.Scale(4f);
         var helpSize = OmniControls.HelpIconSize();
         var popupPadding = OmniTheme.PopupPadding();
-        var headerGap = OmniTheme.Scale(16f);
+        var columnGap = OmniTheme.Scale(10f);
+        var cardPadX = OmniTheme.Scale(11f);
+        var cardPadY = OmniTheme.Scale(9f);
+
+        var stats = telemetry?.LatestFrameStats ?? default;
+        var hw = telemetry?.LatestHardware ?? default;
+        var pipeline = FrameOptimization.CurrentTelemetry;
 
         var disable3DLabel = Text("Mode.Disable3DRender");
         var frameLimitLabel = Text("Mode.FrameLimitOnly");
-        var modeSectionLabel = Text("ModeSection");
         var fgFPSLabel = Text("ForegroundTargetFPS");
         var fpsLabel = Text("TargetFPS");
         var delayLabel = Text("BackgroundDelay");
-        var currentFPSText = FormatDtrFPSText(ReadCurrentFPS());
+        var lockHudLabel = Text("LockMicroHud");
 
-        var headerWidth = OmniTextMeasurements.Measure(Title).X + headerGap +
-            MathF.Max(OmniTextMeasurements.Measure("999 FPS").X, OmniTextMeasurements.Measure(currentFPSText).X);
-        var disable3DWidth = OmniControls.MeasureCheckbox(disable3DLabel).X + helpSpacing + helpSize.X;
-        var frameLimitWidth = OmniControls.MeasureCheckbox(frameLimitLabel).X + helpSpacing + helpSize.X;
-        var fgFPSHeaderWidth = OmniTextMeasurements.Measure(fgFPSLabel).X + helpSpacing + helpSize.X;
-        var fpsHeaderWidth = OmniTextMeasurements.Measure(fpsLabel).X + helpSpacing + helpSize.X;
-        var delayHeaderWidth = OmniTextMeasurements.Measure(delayLabel).X + helpSpacing + helpSize.X;
-        var desiredContentWidth = MathF.Ceiling(MathF.Max(
-            MathF.Max(OmniTheme.Scale(220f), headerWidth),
+        var rightInnerWidth = MathF.Ceiling(MathF.Max(
+            OmniTheme.Scale(210f),
             MathF.Max(
-                MathF.Max(disable3DWidth, frameLimitWidth),
-                MathF.Max(MathF.Max(fgFPSHeaderWidth, fpsHeaderWidth), delayHeaderWidth))));
+                MathF.Max(
+                    OmniControls.MeasureCheckbox(disable3DLabel).X + helpSpacing + helpSize.X,
+                    OmniControls.MeasureCheckbox(frameLimitLabel).X + helpSpacing + helpSize.X),
+                MathF.Max(
+                    OmniControls.MeasureCheckbox(lockHudLabel).X + helpSpacing + helpSize.X,
+                    MathF.Max(
+                        OmniTextMeasurements.Measure(fgFPSLabel).X + helpSpacing + helpSize.X,
+                        MathF.Max(
+                            OmniTextMeasurements.Measure(fpsLabel).X + helpSpacing + helpSize.X,
+                            OmniTextMeasurements.Measure(delayLabel).X + helpSpacing + helpSize.X))))));
+
+        var leftInnerWidth = MathF.Ceiling(MathF.Max(
+            OmniTheme.Scale(272f),
+            MeasureTelemetryCardMinWidth(in stats, in hw, pipeline)));
+
+        var leftCardWidth = leftInnerWidth + cardPadX * 2f;
+        var rightCardWidth = rightInnerWidth + cardPadX * 2f;
+        var desiredContentWidth = leftCardWidth + columnGap + rightCardWidth;
 
         var anchorQueryPoint = dtrPopupHasAnchorRect
             ? (dtrPopupAnchorMin + dtrPopupAnchorMax) * 0.5f
@@ -260,10 +302,9 @@ public sealed unsafe partial class BackgroundPowerSaver
             ? dtrPopupLastSize.Y
             : MathF.Ceiling(
                 popupPadding.Y * 2f +
-                ImGui.GetTextLineHeight() * 5f +
-                ImGui.GetFrameHeight() * 5f +
-                ImGui.GetStyle().ItemSpacing.Y * 8f +
-                OmniTheme.Scale(20f));
+                ImGui.GetTextLineHeight() * 14f +
+                ImGui.GetStyle().ItemSpacing.Y * 14f +
+                OmniTheme.Scale(42f));
         var popupSize = new Vector2(popupWidth, MathF.Min(estimatedHeight, MathF.Max(1f, workArea.Size.Y)));
         var popupPos = ComputePopupPosition(
             dtrPopupAnchorMin,
@@ -330,61 +371,52 @@ public sealed unsafe partial class BackgroundPowerSaver
             var closeOnBlur = !dtrPopupOpenedThisFrame && !hasFocus && !isHovered && !anyItemActive && !IsMouseHoveringDtrAnchor();
 
             var contentWidth = MathF.Max(1f, ImGui.GetContentRegionAvail().X);
-
-            var rowStartX = ImGui.GetCursorPosX();
-            var titleWidth = OmniTextMeasurements.Measure(Title).X;
-            var fpsTextWidth = OmniTextMeasurements.Measure(currentFPSText).X;
-            ImGui.TextUnformatted(Title);
-            ImGui.SameLine(MathF.Max(rowStartX + titleWidth + headerGap, rowStartX + contentWidth - fpsTextWidth));
-            using (ImRaii.PushColor(ImGuiCol.Text, OmniTheme.ControlAccent))
-            {
-                ImGui.TextUnformatted(currentFPSText);
-            }
-
+            DrawDtrPopupHeader(contentWidth, in stats, in hw, pipeline, in tokens);
             DrawDtrPopupDivider(contentWidth);
 
-            ImGui.TextDisabled(modeSectionLabel);
-            DrawDtrModeRadio(PowerSaveMode.Disable3DRender, "Mode.Disable3DRender", helpSpacing);
-            DrawDtrModeRadio(PowerSaveMode.FrameLimitOnly, "Mode.FrameLimitOnly", helpSpacing);
-
-            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + OmniTheme.Scale(4f));
-
-            ImGui.TextUnformatted(fgFPSLabel);
-            ImGui.SameLine(0f, helpSpacing);
-            OmniControls.HelpIcon(Text("ForegroundTargetFPS.Help"), referenceText: fgFPSLabel);
-
-            if (DrawForegroundTargetFPSSlider("##bgPowerSaverDtrForegroundTargetFPS", contentWidth))
+            // 若窄屏幕放不下双栏，按比例收敛两栏宽度确保不溢出窗口边界。
+            var actualLeftCardWidth = leftCardWidth;
+            var actualRightCardWidth = rightCardWidth;
+            if (actualLeftCardWidth + columnGap + actualRightCardWidth > contentWidth)
             {
-                SaveHostConfig?.Invoke();
+                var usable = MathF.Max(1f, contentWidth - columnGap);
+                var ratio = leftCardWidth / MathF.Max(1f, leftCardWidth + rightCardWidth);
+                actualLeftCardWidth  = MathF.Floor(usable * ratio);
+                actualRightCardWidth = MathF.Max(1f, usable - actualLeftCardWidth);
             }
 
-            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + OmniTheme.Scale(2f));
+            var cardsOrigin = ImGui.GetCursorScreenPos();
+            var drawList = ImGui.GetWindowDrawList();
+            drawList.ChannelsSplit(2);
+            drawList.ChannelsSetCurrent(1);
 
-            ImGui.TextUnformatted(fpsLabel);
-            ImGui.SameLine(0f, helpSpacing);
-            OmniControls.HelpIcon(Text("TargetFPS.Help"), referenceText: fpsLabel);
+            // 左栏：完整性能与硬件遥测
+            var leftContentPos = cardsOrigin + new Vector2(cardPadX, cardPadY);
+            var leftBottomY = DrawTelemetryColumn(
+                leftContentPos,
+                MathF.Max(1f, actualLeftCardWidth - cardPadX * 2f),
+                in stats,
+                in hw,
+                pipeline,
+                in tokens);
 
-            var targetFPS = config.ResolveTargetFPS();
-            if (OmniControls.SliderInt("##bgPowerSaverDtrTargetFPS", ref targetFPS, MIN_TARGET_FPS, MAX_TARGET_FPS, "%d FPS", contentWidth))
-            {
-                ApplyTargetFPS(targetFPS);
-            }
+            // 右栏：后台省电快控与微 HUD 穿透锁
+            var rightCardX = cardsOrigin.X + actualLeftCardWidth + columnGap;
+            var rightContentPos = new Vector2(rightCardX + cardPadX, cardsOrigin.Y + cardPadY);
+            var rightBottomY = DrawPowerSaverControlColumn(
+                rightContentPos,
+                MathF.Max(1f, actualRightCardWidth - cardPadX * 2f),
+                helpSpacing);
 
-            if (ImGui.IsItemDeactivatedAfterEdit())
-            {
-                SaveHostConfig?.Invoke();
-            }
+            var cardHeight = MathF.Ceiling(MathF.Max(leftBottomY, rightBottomY) - cardsOrigin.Y + cardPadY);
 
-            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + OmniTheme.Scale(2f));
+            drawList.ChannelsSetCurrent(0);
+            DrawInsetCardSurface(drawList, cardsOrigin, new Vector2(actualLeftCardWidth, cardHeight), in tokens);
+            DrawInsetCardSurface(drawList, new Vector2(rightCardX, cardsOrigin.Y), new Vector2(actualRightCardWidth, cardHeight), in tokens);
+            drawList.ChannelsMerge();
 
-            ImGui.TextUnformatted(delayLabel);
-            ImGui.SameLine(0f, helpSpacing);
-            OmniControls.HelpIcon(Text("BackgroundDelay.Help"), referenceText: delayLabel);
-
-            if (DrawBackgroundDelaySlider("##bgPowerSaverDtrBackgroundDelay", contentWidth))
-            {
-                SaveHostConfig?.Invoke();
-            }
+            ImGui.SetCursorScreenPos(cardsOrigin);
+            ImGui.Dummy(new Vector2(contentWidth, cardHeight));
 
             if (closeOnBlur)
             {
@@ -397,6 +429,646 @@ public sealed unsafe partial class BackgroundPowerSaver
             ImGui.End();
             dtrPopupOpenedThisFrame = false;
         }
+    }
+
+    private void DrawDtrPopupHeader
+    (
+        float                                     contentWidth,
+        in FrameStatsSnapshot                     stats,
+        in HardwareTelemetrySnapshot              hw,
+        FrameOptimization.PipelineTelemetrySnapshot? pipeline,
+        in ThemeTokens                            tokens
+    )
+    {
+        var drawList = ImGui.GetWindowDrawList();
+        var startScreen = ImGui.GetCursorScreenPos();
+        var lineHeight = ImGui.GetTextLineHeight();
+        var chipPadX = OmniTheme.Scale(7f);
+        var chipPadY = OmniTheme.Scale(2f);
+        var chipGap = OmniTheme.Scale(6f);
+        var chipRadius = OmniTheme.Scale(MathF.Min(tokens.ButtonRadius, 5f));
+        var rowHeight = MathF.Max(lineHeight, lineHeight + chipPadY * 2f);
+
+        var syncBadgeText = FormatRefreshBadge(pipeline);
+        var syncBadgeWidth = syncBadgeText.Length > 0
+            ? OmniTextMeasurements.Measure(syncBadgeText).X + chipPadX * 2f
+            : 0f;
+        var rightEdge = startScreen.X + contentWidth;
+        var leftLimit = syncBadgeWidth > 0f ? rightEdge - syncBadgeWidth - chipGap : rightEdge;
+
+        var titleText = Text("Telemetry.PopupTitle");
+        var titleSize = OmniTextMeasurements.Measure(titleText);
+        var cursorX = startScreen.X;
+        var textY = startScreen.Y + (rowHeight - lineHeight) * 0.5f;
+        drawList.AddText(new Vector2(cursorX, textY), OmniTheme.Color(tokens.Text), titleText);
+        cursorX += titleSize.X + chipGap * 1.3f;
+
+        if (stats.FrameMultiplier > 1)
+        {
+            var fgName = pipeline is { FrameGenLabel.Length: > 0 } ? pipeline.FrameGenLabel : "FG";
+            var fgBadge = $"{fgName} ×{stats.FrameMultiplier}";
+            var fgColor = pipeline is { FrameGenKeepingUp: false } ? tokens.Warning : tokens.Success;
+            var fgFill = fgColor with { W = OmniTheme.UsesDarkPalette ? 0.14f : 0.18f };
+            var fgBorder = fgColor with { W = 0.42f };
+            cursorX = TryDrawHeaderChip(
+                drawList,
+                fgBadge,
+                cursorX,
+                startScreen.Y,
+                rowHeight,
+                chipPadX,
+                chipRadius,
+                leftLimit,
+                fgFill,
+                fgBorder,
+                fgColor) + chipGap;
+        }
+
+        var gpuName = !string.IsNullOrEmpty(pipeline?.GPUName) ? pipeline.GPUName : hw.GPUName;
+        var shortGpu = FormatShortGPUName(gpuName);
+        if (shortGpu.Length > 0)
+        {
+            _ = TryDrawHeaderChip(
+                drawList,
+                shortGpu,
+                cursorX,
+                startScreen.Y,
+                rowHeight,
+                chipPadX,
+                chipRadius,
+                leftLimit,
+                OmniTheme.InputBackground,
+                tokens.Border,
+                tokens.Text with { W = 0.82f });
+        }
+
+        if (syncBadgeText.Length > 0)
+        {
+            var syncX = rightEdge - syncBadgeWidth;
+            DrawHeaderChipUnchecked(
+                drawList,
+                syncBadgeText,
+                syncX,
+                startScreen.Y,
+                syncBadgeWidth,
+                rowHeight,
+                chipPadX,
+                chipRadius,
+                OmniTheme.InputBackground,
+                tokens.Border,
+                tokens.Text with { W = 0.82f });
+        }
+
+        ImGui.Dummy(new Vector2(contentWidth, rowHeight));
+    }
+
+    private float DrawTelemetryColumn
+    (
+        Vector2                                   origin,
+        float                                     width,
+        in FrameStatsSnapshot                     stats,
+        in HardwareTelemetrySnapshot              hw,
+        FrameOptimization.PipelineTelemetrySnapshot? pipeline,
+        in ThemeTokens                            tokens
+    )
+    {
+        var drawList = ImGui.GetWindowDrawList();
+        var mutedColor = tokens.Text with { W = 0.58f };
+        var valueColor = tokens.Text;
+        var accentValue = OmniTheme.ControlAccent;
+        var lineHeight = ImGui.GetTextLineHeight();
+        var rowStep = lineHeight + OmniTheme.Scale(3.5f);
+        var sectionGap = OmniTheme.Scale(5f);
+        var y = origin.Y;
+
+        // 1. 帧率与帧时间
+        if (stats.FrameMultiplier > 1)
+        {
+            var nativeVal = stats.NativeFPS > 0.5f ? $"{stats.NativeFPS:0}" : "-";
+            var presentedVal = stats.PresentedFPS > 0.5f ? $"{stats.PresentedFPS:0} FPS" : "-";
+            var genSuffix = stats.GeneratedPerSecond > 0.5f ? $" (+{stats.GeneratedPerSecond:0}/s)" : string.Empty;
+            DrawTelemetrySegmentsRow(
+                drawList,
+                origin.X,
+                y,
+                width,
+                Text("Telemetry.NativeAndFrameGen"),
+                mutedColor,
+                [
+                    (nativeVal, tokens.Success),
+                    (" → ", mutedColor),
+                    (presentedVal, accentValue),
+                    (genSuffix, mutedColor)
+                ]);
+        }
+        else
+        {
+            var fpsVal = stats.NativeFPS > 0.5f ? $"{stats.NativeFPS:0} FPS" : $"{ReadNativeFPS()} FPS";
+            DrawTelemetryRow(drawList, origin.X, y, width, Text("Telemetry.NativeFPS"), mutedColor, fpsVal, tokens.Success);
+        }
+
+        y += rowStep;
+
+        var frameTimeText = stats.AverageFrameTimeMS > 0.01f
+            ? stats.HasLows
+                ? $"{stats.FrameTimeP50MS:0.0} / {OmniNumberFormatter.FormatMilliseconds(stats.FrameTimeP99MS, "0.0")}"
+                : OmniNumberFormatter.FormatMilliseconds(stats.AverageFrameTimeMS, "0.0")
+            : "-";
+        DrawTelemetryRow(drawList, origin.X, y, width, Text("Telemetry.FrameTime"), mutedColor, frameTimeText, valueColor);
+        y += rowStep;
+
+        var lowsText = stats.HasLows
+            ? $"{stats.OnePercentLowFPS:0} / {stats.PointOnePercentLowFPS:0} FPS"
+            : "-";
+        DrawTelemetryRow(drawList, origin.X, y, width, Text("Telemetry.Lows"), mutedColor, lowsText, valueColor);
+        y += rowStep;
+
+        var longestText = stats.HasLows
+            ? $"{OmniNumberFormatter.FormatMilliseconds(stats.LongestMS, "0.0")} ({stats.LongestFPS:0} FPS)"
+            : "-";
+        var longestWarn = stats.HasLows && stats.LongestMS > MathF.Max(40f, stats.FrameTimeP50MS * 2f);
+        DrawTelemetryRow(
+            drawList,
+            origin.X,
+            y,
+            width,
+            Text("Telemetry.LongestFrame"),
+            mutedColor,
+            longestText,
+            longestWarn ? tokens.Warning : valueColor);
+        y += rowStep;
+
+        // 2. 渲染与同步管线
+        y = DrawInsetDivider(drawList, origin.X, y, width, sectionGap, in tokens);
+
+        var hasUpscaler = pipeline is { OutputHeight: > 0U, RenderHeight: > 0U };
+        string resLabel;
+        string resValue;
+        if (hasUpscaler)
+        {
+            resLabel = Text("Telemetry.UpscalerResolution");
+            resValue = $"{pipeline!.RenderWidth}×{pipeline.RenderHeight} → {pipeline.OutputWidth}×{pipeline.OutputHeight}";
+        }
+        else
+        {
+            resLabel = Text("Telemetry.NativeResolution");
+            resValue = hw.OutputWidth > 0U && hw.OutputHeight > 0U
+                ? $"{hw.OutputWidth}×{hw.OutputHeight} {Text("Telemetry.NativeTag")}"
+                : "-";
+        }
+
+        DrawTelemetryRow(drawList, origin.X, y, width, resLabel, mutedColor, resValue, valueColor);
+        y += rowStep;
+
+        var latencySyncText = FormatLatencyAndCapSummary(pipeline);
+        DrawTelemetryRow(drawList, origin.X, y, width, Text("Telemetry.LatencyAndSync"), mutedColor, latencySyncText, valueColor);
+        y += rowStep;
+
+        // 3. 硬件负载与显存
+        y = DrawInsetDivider(drawList, origin.X, y, width, sectionGap, in tokens);
+
+        var gpuLabel = hw.HasGPUTemperature ? Text("Telemetry.Gpu3DAndTemp") : Text("Telemetry.Gpu3D");
+        var gpuValue = hw.HasGPUUtilization
+            ? hw.HasGPUTemperature
+                ? $"{hw.GPUUtilizationPercent:0}% · {hw.GPUTemperatureC}°C"
+                : $"{hw.GPUUtilizationPercent:0}%"
+            : "-";
+        DrawTelemetryRow(drawList, origin.X, y, width, gpuLabel, mutedColor, gpuValue, valueColor);
+        y += rowStep;
+
+        if (hw.HasCPU)
+        {
+            var cpuPrefix = $"{hw.ProcessCPUPercent:0}% ({Text("Telemetry.PcTotal")} {hw.TotalCPUPercent:0}%)";
+            if (hw.HasBusiestThread)
+            {
+                var threadColor = hw.BusiestThreadPercent >= BUSIEST_THREAD_WARN_PCT ? tokens.Warning : valueColor;
+                DrawTelemetrySegmentsRow(
+                    drawList,
+                    origin.X,
+                    y,
+                    width,
+                    Text("Telemetry.CpuAndThread"),
+                    mutedColor,
+                    [
+                        (cpuPrefix, valueColor),
+                        (" · ", mutedColor),
+                        ($"{hw.BusiestThreadPercent:0}%", threadColor)
+                    ]);
+            }
+            else
+            {
+                DrawTelemetryRow(drawList, origin.X, y, width, Text("Telemetry.CpuAndThread"), mutedColor, cpuPrefix, valueColor);
+            }
+        }
+        else
+        {
+            DrawTelemetryRow(drawList, origin.X, y, width, Text("Telemetry.CpuAndThread"), mutedColor, "-", mutedColor);
+        }
+
+        y += rowStep;
+
+        var ramText = hw.HasRAM
+            ? $"{FormatGB(hw.ProcessWorkingSetBytes)} · {FormatGB(hw.ManagedHeapBytes)}"
+            : "-";
+        DrawTelemetryRow(drawList, origin.X, y, width, Text("Telemetry.Ram"), mutedColor, ramText, valueColor);
+        y += rowStep;
+
+        var vramOverBudget = hw.HasVRAM && hw.LocalVRAMBudgetBytes > 0UL && hw.LocalVRAMUsageBytes > hw.LocalVRAMBudgetBytes;
+        var vramText = hw.HasVRAM
+            ? hw.LocalVRAMBudgetBytes > 0UL
+                ? $"{FormatGB(hw.LocalVRAMUsageBytes)} / {FormatGB(hw.LocalVRAMBudgetBytes)}"
+                : FormatGB(hw.LocalVRAMUsageBytes)
+            : "-";
+        DrawTelemetryRow(
+            drawList,
+            origin.X,
+            y,
+            width,
+            Text("Telemetry.VramBudget"),
+            mutedColor,
+            vramText,
+            vramOverBudget ? tokens.Error : valueColor);
+        y += lineHeight + OmniTheme.Scale(4f);
+
+        // DXGI 显存分段条（本地 + 共享 + 预算刻度线）
+        var barHeight = OmniTheme.Scale(5f);
+        DrawVramBudgetBar(drawList, new Vector2(origin.X, y), width, barHeight, in hw, in tokens);
+        y += barHeight + OmniTheme.Scale(6f);
+
+        var sharedOver = hw.HasVRAM && hw.SharedVRAMBudgetBytes > 0UL && hw.SharedVRAMUsageBytes > hw.SharedVRAMBudgetBytes;
+        var sharedText = hw.HasVRAM
+            ? hw.SharedVRAMBudgetBytes > 0UL
+                ? $"{FormatGB(hw.SharedVRAMUsageBytes)} / {FormatGB(hw.SharedVRAMBudgetBytes)}"
+                : FormatGB(hw.SharedVRAMUsageBytes)
+            : "-";
+        DrawTelemetryRow(
+            drawList,
+            origin.X,
+            y,
+            width,
+            Text("Telemetry.SharedVram"),
+            mutedColor,
+            sharedText,
+            sharedOver ? tokens.Warning : valueColor);
+        y += lineHeight;
+
+        return y;
+    }
+
+    private float DrawPowerSaverControlColumn
+    (
+        Vector2 origin,
+        float   width,
+        float   helpSpacing
+    )
+    {
+        var savedCursor = ImGui.GetCursorScreenPos();
+        ImGui.SetCursorScreenPos(origin);
+        using (ImRaii.Group())
+        {
+            ImGui.TextDisabled(Text("ModeSection"));
+            DrawDtrModeRadio(PowerSaveMode.Disable3DRender, "Mode.Disable3DRender", helpSpacing);
+            DrawDtrModeRadio(PowerSaveMode.FrameLimitOnly, "Mode.FrameLimitOnly", helpSpacing);
+
+            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + OmniTheme.Scale(4f));
+
+            var fgFPSLabel = Text("ForegroundTargetFPS");
+            ImGui.TextUnformatted(fgFPSLabel);
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(Text("ForegroundTargetFPS.Help"), referenceText: fgFPSLabel);
+            if (DrawForegroundTargetFPSSlider("##bgPowerSaverDtrForegroundTargetFPS", width))
+            {
+                SaveHostConfig?.Invoke();
+            }
+
+            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + OmniTheme.Scale(2f));
+
+            var fpsLabel = Text("TargetFPS");
+            ImGui.TextUnformatted(fpsLabel);
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(Text("TargetFPS.Help"), referenceText: fpsLabel);
+            var targetFPS = config.ResolveTargetFPS();
+            if (OmniControls.SliderInt("##bgPowerSaverDtrTargetFPS", ref targetFPS, MIN_TARGET_FPS, MAX_TARGET_FPS, "%d FPS", width))
+            {
+                ApplyTargetFPS(targetFPS);
+            }
+
+            if (ImGui.IsItemDeactivatedAfterEdit())
+            {
+                SaveHostConfig?.Invoke();
+            }
+
+            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + OmniTheme.Scale(2f));
+
+            var delayLabel = Text("BackgroundDelay");
+            ImGui.TextUnformatted(delayLabel);
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(Text("BackgroundDelay.Help"), referenceText: delayLabel);
+            if (DrawBackgroundDelaySlider("##bgPowerSaverDtrBackgroundDelay", width))
+            {
+                SaveHostConfig?.Invoke();
+            }
+
+            // 仅保留微 HUD 锁定穿透项；显隐由右键 DTR 切换并在悬停提示中说明。
+            var divY = ImGui.GetCursorScreenPos().Y + OmniTheme.Scale(4f);
+            ImGui.GetWindowDrawList().AddLine(
+                new Vector2(origin.X, divY),
+                new Vector2(origin.X + width, divY),
+                OmniTheme.Color(OmniTheme.Tokens.Border),
+                OmniTheme.BorderThickness());
+            ImGui.SetCursorScreenPos(new Vector2(origin.X, divY + OmniTheme.Scale(7f)));
+
+            var lockHudLabel = Text("LockMicroHud");
+            if (OmniControls.Checkbox($"{lockHudLabel}##bgPowerSaverDtrLockMicroHud", ref config.LockMicroHud))
+            {
+                SaveHostConfig?.Invoke();
+            }
+
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(Text("LockMicroHud.Help"), referenceText: lockHudLabel);
+        }
+
+        var bottomY = ImGui.GetItemRectMax().Y;
+        ImGui.SetCursorScreenPos(savedCursor);
+        return bottomY;
+    }
+
+    private float MeasureTelemetryCardMinWidth
+    (
+        in FrameStatsSnapshot                     stats,
+        in HardwareTelemetrySnapshot              hw,
+        FrameOptimization.PipelineTelemetrySnapshot? pipeline
+    )
+    {
+        var gap = OmniTheme.Scale(14f);
+        var minW = 0f;
+
+        void Consider(string label, string sampleValue) =>
+            minW = MathF.Max(minW, OmniTextMeasurements.Measure(label).X + gap + OmniTextMeasurements.Measure(sampleValue).X);
+
+        Consider(Text("Telemetry.NativeAndFrameGen"), "144 → 432 FPS (+288/s)");
+        Consider(Text("Telemetry.LongestFrame"), $"{OmniNumberFormatter.FormatMilliseconds(52.6f, "0.0")} (19 FPS)");
+        Consider(Text("Telemetry.UpscalerResolution"), "2560×1440 → 3840×2160");
+        Consider(Text("Telemetry.LatencyAndSync"), FormatLatencyAndCapSummary(pipeline));
+        Consider(Text("Telemetry.CpuAndThread"), $"100% ({Text("Telemetry.PcTotal")} 100%) · 100%");
+        Consider(Text("Telemetry.Ram"), "16.0 GB · 1.5 GB");
+        Consider(Text("Telemetry.VramBudget"), "16.0 GB / 24.0 GB");
+        if (hw.HasGPUTemperature)
+        {
+            Consider(Text("Telemetry.Gpu3DAndTemp"), "100% · 85°C");
+        }
+
+        if (stats.FrameMultiplier > 1)
+        {
+            Consider(Text("Telemetry.FrameTime"), $"19.9 / {OmniNumberFormatter.FormatMilliseconds(23.4f, "0.0")}");
+        }
+
+        return minW;
+    }
+
+    private string FormatRefreshBadge(FrameOptimization.PipelineTelemetrySnapshot? pipeline)
+    {
+        var hz = pipeline is { RefreshHz: >= 24.0 } ? pipeline.RefreshHz : GetMonitorRefreshHz();
+        var hzText = hz > 0.0 ? $"{Math.Round(hz):0} Hz" : string.Empty;
+        if (hzText.Length == 0 || pipeline is null)
+        {
+            return hzText;
+        }
+
+        return pipeline.SyncKind switch
+        {
+            FrameOptimization.TelemetrySyncKind.GSync        => $"{hzText} G-Sync",
+            FrameOptimization.TelemetrySyncKind.FreeSync     => $"{hzText} FreeSync",
+            FrameOptimization.TelemetrySyncKind.AdaptiveSync => $"{hzText} VRR",
+            FrameOptimization.TelemetrySyncKind.RefreshLock  => $"{hzText} {Text("Telemetry.SyncRefreshLock")}",
+            _                                                => hzText
+        };
+    }
+
+    private string FormatLatencyAndCapSummary(FrameOptimization.PipelineTelemetrySnapshot? pipeline)
+    {
+        var latency = FormatLatencyShort(pipeline);
+        var cap = pipeline is { CapShownFPS: > 0f }
+            ? string.Format(CultureInfo.CurrentCulture, Text("Telemetry.CapFormat"), pipeline.CapShownFPS)
+            : config.ResolveEffectiveForegroundFPS(GetMonitorRefreshHz()) is > 0 and var fgCap
+                ? string.Format(CultureInfo.CurrentCulture, Text("Telemetry.CapFormat"), fgCap)
+                : Text("Telemetry.CapUnlimited");
+
+        return $"{latency} · {cap}";
+    }
+
+    private string FormatLatencyShort(FrameOptimization.PipelineTelemetrySnapshot? pipeline) => pipeline?.LatencyKind switch
+    {
+        FrameOptimization.TelemetryLatencyKind.ReflexBoost => "Reflex Boost",
+        FrameOptimization.TelemetryLatencyKind.ReflexOn    => "Reflex",
+        FrameOptimization.TelemetryLatencyKind.AntiLag2    => Text("Telemetry.LatencyAntiLag"),
+        FrameOptimization.TelemetryLatencyKind.GenericCap  => Text("Telemetry.LatencyGeneric"),
+        _                                                  => Text("Telemetry.LatencyOff")
+    };
+
+    private static void DrawInsetCardSurface
+    (
+        ImDrawListPtr  drawList,
+        Vector2        pos,
+        Vector2        size,
+        in ThemeTokens tokens
+    )
+    {
+        var radius = OmniTheme.Scale(MathF.Max(4f, tokens.BorderRadius - 2f));
+        var fill = OmniTheme.IsGlass
+            ? tokens.Background with { W = MathF.Min(0.45f, tokens.Background.W) }
+            : OmniTheme.UsesDarkPalette
+                ? Vector4.Lerp(tokens.Background, tokens.Surface, 0.72f) with { W = 1f }
+                : Vector4.Lerp(tokens.Background, tokens.Surface, 0.55f) with { W = 1f };
+
+        drawList.AddRectFilled(pos, pos + size, OmniTheme.Color(fill), radius, ImDrawFlags.RoundCornersAll);
+        drawList.AddRect(pos, pos + size, OmniTheme.Color(tokens.Border), radius, ImDrawFlags.RoundCornersAll, OmniTheme.BorderThickness());
+    }
+
+    private static float DrawInsetDivider
+    (
+        ImDrawListPtr  drawList,
+        float          x,
+        float          y,
+        float          width,
+        float          gap,
+        in ThemeTokens tokens
+    )
+    {
+        var lineY = y + gap * 0.4f;
+        drawList.AddLine(
+            new Vector2(x, lineY),
+            new Vector2(x + width, lineY),
+            OmniTheme.Color(tokens.Border),
+            OmniTheme.BorderThickness());
+        return y + gap * 1.6f;
+    }
+
+    private static void DrawTelemetryRow
+    (
+        ImDrawListPtr drawList,
+        float         x,
+        float         y,
+        float         width,
+        string        label,
+        Vector4       labelColor,
+        string        value,
+        Vector4       valueColor
+    )
+    {
+        drawList.AddText(new Vector2(x, y), OmniTheme.Color(labelColor), label);
+        var valWidth = OmniTextMeasurements.Measure(value).X;
+        drawList.AddText(new Vector2(x + MathF.Max(0f, width - valWidth), y), OmniTheme.Color(valueColor), value);
+    }
+
+    private static void DrawTelemetrySegmentsRow
+    (
+        ImDrawListPtr                                 drawList,
+        float                                         x,
+        float                                         y,
+        float                                         width,
+        string                                        label,
+        Vector4                                       labelColor,
+        ReadOnlySpan<(string Text, Vector4 Color)>    segments
+    )
+    {
+        drawList.AddText(new Vector2(x, y), OmniTheme.Color(labelColor), label);
+        var totalValueWidth = 0f;
+        for (var i = 0; i < segments.Length; i++)
+        {
+            if (segments[i].Text.Length > 0)
+            {
+                totalValueWidth += OmniTextMeasurements.Measure(segments[i].Text).X;
+            }
+        }
+
+        var cursorX = x + MathF.Max(0f, width - totalValueWidth);
+        for (var i = 0; i < segments.Length; i++)
+        {
+            if (segments[i].Text.Length == 0)
+            {
+                continue;
+            }
+
+            drawList.AddText(new Vector2(cursorX, y), OmniTheme.Color(segments[i].Color), segments[i].Text);
+            cursorX += OmniTextMeasurements.Measure(segments[i].Text).X;
+        }
+    }
+
+    private static void DrawVramBudgetBar
+    (
+        ImDrawListPtr                drawList,
+        Vector2                      pos,
+        float                        width,
+        float                        height,
+        in HardwareTelemetrySnapshot hw,
+        in ThemeTokens               tokens
+    )
+    {
+        var radius = height * 0.5f;
+        var trackColor = OmniTheme.UsesDarkPalette
+            ? tokens.Background with { W = 0.92f }
+            : tokens.Border with { W = 0.25f };
+        drawList.AddRectFilled(pos, pos + new Vector2(width, height), OmniTheme.Color(trackColor), radius, ImDrawFlags.RoundCornersAll);
+
+        if (!hw.HasVRAM)
+        {
+            return;
+        }
+
+        var totalUsed = hw.LocalVRAMUsageBytes + hw.SharedVRAMUsageBytes;
+        var scaleMax = Math.Max(1UL, Math.Max(hw.LocalVRAMBudgetBytes, totalUsed));
+        // 若显存尚在预算内，预留 18% 空间让白色预算刻度线清晰可见。
+        if (hw.LocalVRAMBudgetBytes > 0UL && scaleMax == hw.LocalVRAMBudgetBytes)
+        {
+            scaleMax = (ulong)(hw.LocalVRAMBudgetBytes * 1.18);
+        }
+
+        var localRatio = Math.Clamp((float)((double)hw.LocalVRAMUsageBytes / scaleMax), 0f, 1f);
+        var sharedRatio = Math.Clamp((float)((double)hw.SharedVRAMUsageBytes / scaleMax), 0f, 1f - localRatio);
+        var overBudget = hw.LocalVRAMBudgetBytes > 0UL && hw.LocalVRAMUsageBytes > hw.LocalVRAMBudgetBytes;
+
+        var localWidth = width * localRatio;
+        if (localWidth >= 1f)
+        {
+            var localColor = overBudget ? tokens.Error : tokens.Success;
+            drawList.AddRectFilled(
+                pos,
+                pos + new Vector2(localWidth, height),
+                OmniTheme.Color(localColor),
+                radius,
+                sharedRatio > 0.005f ? ImDrawFlags.RoundCornersLeft : ImDrawFlags.RoundCornersAll);
+        }
+
+        var sharedWidth = width * sharedRatio;
+        if (sharedWidth >= 1f)
+        {
+            drawList.AddRectFilled(
+                pos + new Vector2(localWidth, 0f),
+                pos + new Vector2(MathF.Min(width, localWidth + sharedWidth), height),
+                OmniTheme.Color(OmniTheme.ControlAccent),
+                radius,
+                localWidth >= 1f ? ImDrawFlags.RoundCornersRight : ImDrawFlags.RoundCornersAll);
+        }
+
+        if (hw.LocalVRAMBudgetBytes > 0UL)
+        {
+            var tickX = pos.X + width * Math.Clamp((float)((double)hw.LocalVRAMBudgetBytes / scaleMax), 0f, 1f);
+            var tickExtend = OmniTheme.Scale(1.5f);
+            drawList.AddLine(
+                new Vector2(tickX, pos.Y - tickExtend),
+                new Vector2(tickX, pos.Y + height + tickExtend),
+                OmniTheme.Color(tokens.Text),
+                MathF.Max(1.5f, OmniTheme.Scale(1.5f)));
+        }
+    }
+
+    private static float TryDrawHeaderChip
+    (
+        ImDrawListPtr drawList,
+        string        text,
+        float         x,
+        float         y,
+        float         height,
+        float         padX,
+        float         radius,
+        float         maxRightX,
+        Vector4       fill,
+        Vector4       border,
+        Vector4       textColor
+    )
+    {
+        var width = OmniTextMeasurements.Measure(text).X + padX * 2f;
+        if (x + width > maxRightX)
+        {
+            return x;
+        }
+
+        DrawHeaderChipUnchecked(drawList, text, x, y, width, height, padX, radius, fill, border, textColor);
+        return x + width;
+    }
+
+    private static void DrawHeaderChipUnchecked
+    (
+        ImDrawListPtr drawList,
+        string        text,
+        float         x,
+        float         y,
+        float         width,
+        float         height,
+        float         padX,
+        float         radius,
+        Vector4       fill,
+        Vector4       border,
+        Vector4       textColor
+    )
+    {
+        var min = new Vector2(x, y);
+        var max = new Vector2(x + width, y + height);
+        drawList.AddRectFilled(min, max, OmniTheme.Color(fill), radius, ImDrawFlags.RoundCornersAll);
+        drawList.AddRect(min, max, OmniTheme.Color(border), radius, ImDrawFlags.RoundCornersAll, OmniTheme.BorderThickness());
+        var textY = y + (height - ImGui.GetTextLineHeight()) * 0.5f;
+        drawList.AddText(new Vector2(x + padX, textY), OmniTheme.Color(textColor), text);
     }
 
     private static void DrawDtrPopupBackground()
@@ -455,10 +1127,16 @@ public sealed unsafe partial class BackgroundPowerSaver
         _                            => "Mode.Disable3DRender"
     };
 
-    private static int ReadCurrentFPS()
+    private int ReadNativeFPS()
     {
+        var sampled = telemetry?.ReadQuickNativeFPS() ?? 0;
+        if (sampled > 0)
+        {
+            return Math.Clamp(sampled, 0, MAX_DISPLAY_FPS);
+        }
+
         var framework = ClientFramework.Instance();
-        return framework == null ? 0 : ResolveDisplayFPS(framework->FrameRate, FrameOptimization.ActiveFrameMultiplier);
+        return framework == null ? 0 : ResolveDisplayFPS(framework->FrameRate, 1);
     }
 
     internal static int ResolveDisplayFPS
@@ -469,8 +1147,22 @@ public sealed unsafe partial class BackgroundPowerSaver
         ? 0
         : Math.Clamp((int)MathF.Round(rawFrameRate * Math.Max(1, frameMultiplier)), 0, MAX_DISPLAY_FPS);
 
-    internal static string FormatDtrFPSText(int fps) =>
-        $"{Math.Clamp(fps, 0, MAX_DISPLAY_FPS)} FPS";
+    internal static string FormatDtrFPSText
+    (
+        int nativeFPS,
+        int frameMultiplier = 1
+    )
+    {
+        var safeNative = Math.Clamp(nativeFPS, 0, MAX_DISPLAY_FPS);
+        var safeMult = Math.Max(1, frameMultiplier);
+        if (safeMult > 1 && safeNative > 0)
+        {
+            var presented = Math.Clamp(safeNative * safeMult, 0, MAX_DISPLAY_FPS);
+            return $"{safeNative} ({presented}) FPS";
+        }
+
+        return $"{safeNative} FPS";
+    }
 
     internal static Vector2 ComputePopupPosition
     (

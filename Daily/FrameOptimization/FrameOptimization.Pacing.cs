@@ -124,7 +124,7 @@ public sealed partial class FrameOptimization
         private readonly float[]                  sortScratch      = new float[MAX_PRESENT_SAMPLES];
         private int                               presentSampleCount;
         private long                              lastPresentQPC;
-        private long                              lastPresentEndQPC;
+        private long                              lastFGRealPresentStartQPC;
         private ID3D11Texture2D*                  fgHeldBackBuffer;
         private readonly bool[]                   fgLateWindow = new bool[60];
         private int                               fgLateIndex;
@@ -200,6 +200,9 @@ public sealed partial class FrameOptimization
 
         private bool SeparateRenderThread =>
             presentThreadID != 0 && mainThreadID != 0 && presentThreadID != mainThreadID;
+
+        private bool FrameGenPacingActive =>
+            frameGenProvider() is { IsGeneratingActive: true };
 
         public FramePacingController
         (
@@ -349,7 +352,7 @@ public sealed partial class FrameOptimization
 
         private void FrameStartAMD(in EffectiveProfile profile)
         {
-            var renderedCap = GetCurrentCap().Rendered;
+            var renderedCap = FrameGenPacingActive ? 0f : GetCurrentCap().Rendered;
             var al2 = antiLagLive ? antiLag2 : null;
             if (al2 is not null)
             {
@@ -391,7 +394,7 @@ public sealed partial class FrameOptimization
 
         private void FrameStartGeneric()
         {
-            var renderedCap = GetCurrentCap().Rendered;
+            var renderedCap = FrameGenPacingActive ? 0f : GetCurrentCap().Rendered;
             if (RefreshLockActive)
             {
                 lastCPUCapTargetQPC = 0L;
@@ -513,7 +516,7 @@ public sealed partial class FrameOptimization
             in EffectiveProfile profile
         )
         {
-            var renderedCap = GetCurrentCap().Rendered;
+            var renderedCap = FrameGenPacingActive ? 0f : GetCurrentCap().Rendered;
             var shouldUseDriver = profile.AntiLag2 && AmdAntiLag2Session.IsDriverEntryPresent();
             if (shouldUseDriver &&
                 antiLag2 is null &&
@@ -556,7 +559,8 @@ public sealed partial class FrameOptimization
             in EffectiveProfile profile
         )
         {
-            var renderedCap = GetCurrentCap().Rendered;
+            // 帧生成激活时由渲染线程 PresentWithFrameGen 统一节拍；取消主线程 IntervalUS 避免双限帧相位错位。
+            var renderedCap = FrameGenPacingActive ? 0f : GetCurrentCap().Rendered;
             var shouldRun = profile.Reflex != ReflexMode.Off || renderedCap > 0f;
 
             if (shouldRun && reflex is null && reflexInitAttempts < MAX_REFLEX_INIT_ATTEMPTS && nowUTC >= nextReflexInitUTC)
@@ -1082,43 +1086,83 @@ public sealed partial class FrameOptimization
 
                     session.Marker(frameID, NvReflexSession.MARKER_RENDER_SUBMIT_START);
                     session.Marker(frameID, NvReflexSession.MARKER_RENDER_SUBMIT_END);
-                    session.Marker(frameID, NvReflexSession.MARKER_PRESENT_START);
                 }
             }
 
-            long afterQPC;
             var device = Device.Instance();
             var isGameSwapChain = device != null && swapChain == device->SwapChain;
             var fg = isGameSwapChain ? frameGenProvider() : null;
             if (fg is { IsEnabledForPresent: true })
             {
-                afterQPC = PresentWithFrameGen(device, swapChain, fg, beforeQPC);
+                PresentWithFrameGen(device, swapChain, fg, beforeQPC, session, frameID);
             }
             else
             {
                 fg?.DiscardRegenerated();
                 ResetFGHeadroom();
+                if (session is not null && frameID != 0UL)
+                {
+                    session.Marker(frameID, NvReflexSession.MARKER_PRESENT_START);
+                }
+
                 presentHook!.Original(swapChain);
-                afterQPC = Stopwatch.GetTimestamp();
+                var afterQPC = Stopwatch.GetTimestamp();
+                if (session is not null && frameID != 0UL)
+                {
+                    session.Marker(frameID, NvReflexSession.MARKER_PRESENT_END);
+                }
+
                 RecordPresentSampleAndPhase(beforeQPC, afterQPC);
-            }
-
-            lastPresentEndQPC = afterQPC;
-
-            if (session is not null && frameID != 0UL)
-            {
-                session.Marker(frameID, NvReflexSession.MARKER_PRESENT_END);
             }
 
             presentThreadID = Environment.CurrentManagedThreadId;
         }
 
-        private long PresentWithFrameGen
+        internal static (long TargetQPC, long OverrunTicks) ComputeFGFirstPresentTarget
+        (
+            long beforeQPC,
+            long lastRealPresentStartQPC,
+            long stepTicks
+        )
+        {
+            if (stepTicks <= 0L ||
+                lastRealPresentStartQPC == 0L ||
+                beforeQPC < lastRealPresentStartQPC ||
+                beforeQPC - lastRealPresentStartQPC > stepTicks * 6L)
+            {
+                return (beforeQPC, 0L);
+            }
+
+            var desired = lastRealPresentStartQPC + stepTicks;
+            return beforeQPC < desired
+                ? (desired, 0L)
+                : (beforeQPC, beforeQPC - desired);
+        }
+
+        internal static bool IsFGFrameLate
+        (
+            long overrunTicks,
+            long stepTicks,
+            long frequency
+        )
+        {
+            if (overrunTicks <= 0L)
+            {
+                return false;
+            }
+
+            var tolerance = Math.Max(frequency / 1000L, stepTicks / 3L);
+            return overrunTicks > tolerance;
+        }
+
+        private void PresentWithFrameGen
         (
             Device*            device,
             SwapChain*         swapChain,
             FrameGenController fg,
-            long               beforeQPC
+            long               beforeQPC,
+            NvReflexSession?   session,
+            ulong              frameID
         )
         {
             var shownCap = GetCurrentCap().Shown;
@@ -1128,8 +1172,8 @@ public sealed partial class FrameOptimization
             }
 
             var stepTicks = (long)Math.Round(Stopwatch.Frequency / Math.Clamp((double)shownCap, 40.0, 1000.0));
-            var workTicks = lastPresentEndQPC != 0L && beforeQPC > lastPresentEndQPC ? beforeQPC - lastPresentEndQPC : 0L;
-            TrackFGHeadroom(workTicks > stepTicks + Stopwatch.Frequency / 2000L);
+            var (firstTarget, overrunTicks) = ComputeFGFirstPresentTarget(beforeQPC, lastFGRealPresentStartQPC, stepTicks);
+            TrackFGHeadroom(IsFGFrameLate(overrunTicks, stepTicks, Stopwatch.Frequency));
 
             var savedPreset = device->FrameRateLimitPresetPresent;
             var savedCap = device->FrameRateLimitPresent;
@@ -1143,24 +1187,47 @@ public sealed partial class FrameOptimization
                 if (context == null || backBuffer == null)
                 {
                     fg.DiscardRegenerated();
+                    lastFGRealPresentStartQPC = 0L;
+                    if (session is not null && frameID != 0UL)
+                    {
+                        session.Marker(frameID, NvReflexSession.MARKER_PRESENT_START);
+                    }
+
                     presentHook!.Original(swapChain);
                     var fallbackAfter = Stopwatch.GetTimestamp();
+                    if (session is not null && frameID != 0UL)
+                    {
+                        session.Marker(frameID, NvReflexSession.MARKER_PRESENT_END);
+                    }
+
                     RecordPresentSampleAndPhase(beforeQPC, fallbackAfter);
-                    return fallbackAfter;
+                    return;
                 }
 
                 var genCount = fg.TakeReadyCount();
                 if (genCount <= 0)
                 {
+                    lastFGRealPresentStartQPC = 0L;
+                    if (session is not null && frameID != 0UL)
+                    {
+                        session.Marker(frameID, NvReflexSession.MARKER_PRESENT_START);
+                    }
+
                     presentHook!.Original(swapChain);
                     var singleAfter = Stopwatch.GetTimestamp();
+                    if (session is not null && frameID != 0UL)
+                    {
+                        session.Marker(frameID, NvReflexSession.MARKER_PRESENT_END);
+                    }
+
                     RecordPresentSampleAndPhase(beforeQPC, singleAfter);
-                    return singleAfter;
+                    return;
                 }
 
                 EnsureFGHeldBackBuffer(context, backBuffer);
                 context->CopyResource((ID3D11Resource*)fgHeldBackBuffer, (ID3D11Resource*)backBuffer);
 
+                var baseQPC = beforeQPC;
                 var presentedGenerated = 0;
                 for (var index = 0; index < genCount; index++)
                 {
@@ -1172,11 +1239,17 @@ public sealed partial class FrameOptimization
                     long presentStart;
                     if (presentedGenerated == 0)
                     {
-                        presentStart = beforeQPC;
+                        if (firstTarget > Stopwatch.GetTimestamp())
+                        {
+                            WaitUntilQPC(firstTarget);
+                        }
+
+                        baseQPC      = Stopwatch.GetTimestamp();
+                        presentStart = baseQPC;
                     }
                     else
                     {
-                        var target = beforeQPC + stepTicks * presentedGenerated;
+                        var target = baseQPC + stepTicks * presentedGenerated;
                         if (target > Stopwatch.GetTimestamp())
                         {
                             WaitUntilQPC(target);
@@ -1193,7 +1266,7 @@ public sealed partial class FrameOptimization
                 context->CopyResource((ID3D11Resource*)backBuffer, (ID3D11Resource*)fgHeldBackBuffer);
                 if (presentedGenerated > 0)
                 {
-                    var realTarget = beforeQPC + stepTicks * presentedGenerated;
+                    var realTarget = baseQPC + stepTicks * presentedGenerated;
                     if (realTarget > Stopwatch.GetTimestamp())
                     {
                         WaitUntilQPC(realTarget);
@@ -1201,10 +1274,20 @@ public sealed partial class FrameOptimization
                 }
 
                 var beforeReal = presentedGenerated > 0 ? Stopwatch.GetTimestamp() : beforeQPC;
+                if (session is not null && frameID != 0UL)
+                {
+                    session.Marker(frameID, NvReflexSession.MARKER_PRESENT_START);
+                }
+
                 presentHook!.Original(swapChain);
                 var afterReal = Stopwatch.GetTimestamp();
+                if (session is not null && frameID != 0UL)
+                {
+                    session.Marker(frameID, NvReflexSession.MARKER_PRESENT_END);
+                }
+
+                lastFGRealPresentStartQPC = beforeReal;
                 RecordPresentSampleAndPhase(beforeReal, afterReal);
-                return afterReal;
             }
             finally
             {
@@ -1275,6 +1358,7 @@ public sealed partial class FrameOptimization
 
         private void ResetFGHeadroom()
         {
+            lastFGRealPresentStartQPC = 0L;
             if (fgLateCount == 0 && FrameGenKeepingUp)
             {
                 return;

@@ -17,6 +17,9 @@ public sealed partial class BackgroundPowerSaver
         public bool          PauseDuringLoading     = true;
         public bool          ShowBlackScreenNotice  = true;
         public bool          ShowDtrBar             = true;
+        public bool          ShowMicroHud           = false;
+        public bool          LockMicroHud           = false;
+        public Vector2       MicroHudPosition       = new(-1f, -1f);
 
         internal int ResolveTargetFPS() => ClampTargetFPS(TargetFPS);
 
@@ -52,6 +55,9 @@ public sealed partial class BackgroundPowerSaver
             PauseDuringLoading     = true;
             ShowBlackScreenNotice  = true;
             ShowDtrBar             = true;
+            ShowMicroHud           = false;
+            LockMicroHud           = false;
+            MicroHudPosition       = new(-1f, -1f);
         }
     }
 

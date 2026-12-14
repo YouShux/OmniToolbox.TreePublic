@@ -1,6 +1,6 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes.Components;
+using AddonToolkit.BaseTypes;
+using AddonToolkit.Nodes;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
 
@@ -15,11 +15,11 @@ public sealed partial class BetterGlamourManagement
         private readonly Action onExport;
         private readonly Action onManager;
         private readonly Action onClear;
-        private TextButtonNode? tryOnAllButton;
-        private TextButtonNode? saveButton;
-        private TextButtonNode? exportButton;
-        private TextButtonNode? managerButton;
-        private TextButtonNode? clearButton;
+        private ButtonNode?     tryOnAllButton;
+        private ButtonNode?     saveButton;
+        private ButtonNode?     exportButton;
+        private ButtonNode?     managerButton;
+        private ButtonNode?     clearButton;
         private Vector2         layoutSize;
         private Vector2         layoutStart;
 
@@ -39,7 +39,6 @@ public sealed partial class BetterGlamourManagement
             Size                  = new(300f, 168f);
             ContentPadding        = new(8f, 8f);
             RememberClosePosition = false;
-            CreateWindowNode      = static () => new WindowNode { ShowCloseButton = false };
             EnableContextMenu     = false;
             RespectCloseAll       = false;
             DisableClose          = true;
@@ -56,6 +55,8 @@ public sealed partial class BetterGlamourManagement
             Span<AtkValue> atkValueSpan
         )
         {
+            if (WindowNode is not null)
+                WindowNode.ShowCloseButton = false;
             if (AddonHelper.TryGetByName("CharacterInspect", out var inspectAddon) && inspectAddon->WindowNode != null)
                 addon->SetScale(inspectAddon->WindowNode->GetScale().X / AtkUnitBase.GetGlobalUIScale(), true);
             tryOnAllButton = CreateButton("Feature.BetterGlamourManagement.TryOnAll", onTryOnAll);
@@ -81,13 +82,13 @@ public sealed partial class BetterGlamourManagement
             layoutStart    = Vector2.Zero;
         }
 
-        private TextButtonNode CreateButton
+        private ButtonNode CreateButton
         (
             string textKey,
             Action onClick
         )
         {
-            var button = new TextButtonNode
+            var button = new ButtonNode
             {
                 String = OmniLoc.Get(textKey),
                 OnClick = onClick
@@ -117,10 +118,10 @@ public sealed partial class BetterGlamourManagement
 
         private static void PositionButton
         (
-            TextButtonNode? button,
-            float           x,
-            float           y,
-            float           width
+            ButtonNode? button,
+            float       x,
+            float       y,
+            float       width
         )
         {
             if (button is null)

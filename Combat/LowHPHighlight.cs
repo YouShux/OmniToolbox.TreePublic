@@ -4,18 +4,17 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Arrays;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using FFXIVClientStructs.Interop;
-using KamiToolKit.Core.Enums;
-using KamiToolKit.Services.Controllers;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Parts;
+using AddonToolkit.Classes;
+using AddonToolkit.Enums;
+using AddonToolkit.Nodes;
 using OmenTools;
 using OmenTools.Extensions;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
+using OmniToolbox.NativeUI;
 using OmniToolbox.UI.Theme;
 using OmniToolbox.UI.Widgets;
-using TreeToolKit;
 
 namespace OmniToolbox.TreePublic;
 
@@ -656,9 +655,9 @@ public sealed unsafe class LowHPHighlight(LowHPHighlight.Settings config) : Omni
             node.Scale = scale;
         }
 
-        if (node.PartId != partID)
+        if (node.PartID != partID)
         {
-            node.PartId = partID;
+            node.PartID = partID;
             resNode->DrawFlags |= 1;
         }
 

@@ -2,11 +2,11 @@ using System.Globalization;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.Graphics;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.Core.Enums;
+using AddonToolkit.BaseTypes;
+using AddonToolkit.Enums;
+using AddonToolkit.Nodes;
 using OmniToolbox.Config;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 using static OmniToolbox.TreePublic.BetterCharacterPanelState;
 
 namespace OmniToolbox.TreePublic;

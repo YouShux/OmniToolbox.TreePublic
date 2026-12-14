@@ -1,0 +1,653 @@
+using System.Diagnostics;
+using Dalamud.Interface.ManagedFontAtlas;
+using OmniToolbox.UI.Theme;
+using OmniToolbox.UI.Widgets;
+using TreeTools.UI;
+
+namespace OmniToolbox.TreePublic;
+
+public sealed unsafe partial class BackgroundPowerSaver
+{
+    private readonly float[]                    microHudGraphBuffer  = new float[GRAPH_CAPACITY];
+    private readonly Vector2[]                  microHudLinePoints   = new Vector2[GRAPH_CAPACITY + 1];
+    private readonly (string Text, Vector4 Color)[] microHudFooterParts = new (string, Vector4)[8];
+    private Vector2                             microHudLastPosition = new(-1f, -1f);
+    private bool                                microHudWasDragging;
+    private float                               microHudSmoothTopMS;
+    private long                                microHudLastDrawQPC;
+
+    private void DrawMicroHud()
+    {
+        if (!IsEnabled || !config.ShowMicroHud)
+        {
+            microHudWasDragging = false;
+            microHudSmoothTopMS = 0f;
+            microHudLastDrawQPC = 0L;
+            return;
+        }
+
+        var sampler = telemetry;
+        if (sampler is null)
+        {
+            return;
+        }
+
+        using var placement = new OmniWindowPlacement.WindowScope(MICRO_HUD_WINDOW_ID);
+        using var uiFont = Fonts.GetUIFont().Push();
+
+        var nowQPC = Stopwatch.GetTimestamp();
+        var drawDeltaSec = microHudLastDrawQPC != 0L && nowQPC > microHudLastDrawQPC
+            ? (float)((nowQPC - microHudLastDrawQPC) / (double)Stopwatch.Frequency)
+            : 0f;
+        microHudLastDrawQPC = nowQPC;
+
+        var stats = sampler.LatestFrameStats;
+        var hw = sampler.LatestHardware;
+        var pipeline = FrameOptimization.CurrentTelemetry;
+        var sampleCount = sampler.CopyLiveGraph(
+            microHudGraphBuffer,
+            nowQPC,
+            out var subBucketProgress,
+            out var liveTipMS,
+            out var livePeakMS);
+        var baselineMedianMS = stats.GraphMedianMS > 0.1f ? stats.GraphMedianMS : stats.AverageFrameTimeMS;
+        var targetTopMS = ComputeOscilloscopeTargetTopMS(baselineMedianMS, livePeakMS);
+        microHudSmoothTopMS = sampleCount == 0
+            ? targetTopMS
+            : StepSmoothOscilloscopeTopMS(microHudSmoothTopMS, targetTopMS, drawDeltaSec);
+
+        var hasFrameGen = stats.FrameMultiplier > 1;
+        var padX = OmniTheme.Scale(13f);
+        var padY = OmniTheme.Scale(10f);
+        var rowGap = OmniTheme.Scale(4f);
+        var chartGap = OmniTheme.Scale(6f);
+        var chartHeight = OmniTheme.Scale(hasFrameGen ? 30f : 24f);
+        var lineHeight = ImGui.GetTextLineHeight();
+        var heroFontHandle = Fonts.GetUIFont(1.22f);
+        var heroHeight = lineHeight * 1.22f;
+
+        var topLeftWidth = MeasureMicroHudHeroWidth(in stats, hasFrameGen, heroFontHandle);
+        var topRightText = BuildMicroHudTopRightText(in stats, out var msText, out var p99Text);
+        var topRowMinWidth = topLeftWidth + OmniTheme.Scale(18f) + OmniTextMeasurements.Measure(topRightText).X;
+
+        var subLeftText = hasFrameGen ? BuildMicroHudPipelineText(in stats, pipeline) : string.Empty;
+        var subRightText = hasFrameGen && stats.HasLows ? $"1% Low {stats.OnePercentLowFPS:0}" : string.Empty;
+        var subRowMinWidth = hasFrameGen
+            ? OmniTextMeasurements.Measure(subLeftText).X + OmniTheme.Scale(16f) + OmniTextMeasurements.Measure(subRightText).X
+            : 0f;
+
+        var footerLeftText = BuildMicroHudFooterLeft(hasFrameGen, in hw, pipeline);
+        var footerRightWidth = MeasureMicroHudFooterRight(in hw);
+        var footerMinWidth = OmniTextMeasurements.Measure(footerLeftText).X + OmniTheme.Scale(16f) + footerRightWidth;
+
+        var innerWidth = MathF.Ceiling(MathF.Max(
+            OmniTheme.Scale(392f),
+            MathF.Max(topRowMinWidth, MathF.Max(subRowMinWidth, footerMinWidth))));
+
+        var totalHeight = MathF.Ceiling(
+            padY * 2f +
+            heroHeight +
+            (hasFrameGen ? rowGap + lineHeight : 0f) +
+            chartGap + chartHeight + chartGap +
+            lineHeight);
+
+        var hudSize = new Vector2(innerWidth + padX * 2f, totalHeight);
+        var viewport = ImGui.GetMainViewport();
+        var savedPos = config.MicroHudPosition;
+        var hasSavedPos = IsFiniteVector(savedPos) && savedPos.X >= 0f && savedPos.Y >= 0f;
+        var initialPos = hasSavedPos
+            ? savedPos
+            : viewport.WorkPos + OmniTheme.Scale(new Vector2(18f, 44f));
+
+        var workArea = OmniWindowPlacement.GetWorkAreaAt(initialPos);
+        var clampedPos = new Vector2(
+            Math.Clamp(MathF.Floor(initialPos.X), workArea.Position.X, MathF.Max(workArea.Position.X, workArea.Position.X + workArea.Size.X - hudSize.X)),
+            Math.Clamp(MathF.Floor(initialPos.Y), workArea.Position.Y, MathF.Max(workArea.Position.Y, workArea.Position.Y + workArea.Size.Y - hudSize.Y)));
+
+        if (!OmniWindowPlacement.IsMultiMonitorActive)
+        {
+            ImGui.SetNextWindowViewport(viewport.ID);
+        }
+
+        // 锁定状态固定位置；未锁定状态首次出现时定位，随后允许用户自由拖拽。
+        ImGui.SetNextWindowPos(clampedPos, config.LockMicroHud ? ImGuiCond.Always : ImGuiCond.Appearing);
+        ImGui.SetNextWindowSize(hudSize, ImGuiCond.Always);
+
+        using var padStyle = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, Vector2.Zero)
+            .Push(ImGuiStyleVar.WindowBorderSize, 0f);
+        using var bgColor = ImRaii.PushColor(ImGuiCol.WindowBg, Vector4.Zero);
+
+        var flags =
+            ImGuiWindowFlags.NoDecoration |
+            ImGuiWindowFlags.NoSavedSettings |
+            ImGuiWindowFlags.NoFocusOnAppearing |
+            ImGuiWindowFlags.NoNav |
+            ImGuiWindowFlags.NoDocking |
+            ImGuiWindowFlags.NoBackground;
+        if (config.LockMicroHud)
+        {
+            flags |= ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoMove;
+        }
+
+        try
+        {
+            if (!ImGui.Begin(MICRO_HUD_WINDOW_ID, flags))
+            {
+                return;
+            }
+
+            var winPos = ImGui.GetWindowPos();
+            var winSize = ImGui.GetWindowSize();
+            TrackMicroHudDrag(winPos);
+
+            var drawList = ImGui.GetWindowDrawList();
+            var cornerRadius = OmniTheme.Scale(9f);
+
+            // 深色高对比常驻仪表面板，确保在明亮游戏场景（雪地、天空）上依然清晰可读。
+            drawList.AddRectFilled(
+                winPos,
+                winPos + winSize,
+                ImGui.ColorConvertFloat4ToU32(HUD_BG_COLOR),
+                cornerRadius,
+                ImDrawFlags.RoundCornersAll);
+            drawList.AddRect(
+                winPos,
+                winPos + winSize,
+                ImGui.ColorConvertFloat4ToU32(HUD_BORDER_COLOR),
+                cornerRadius,
+                ImDrawFlags.RoundCornersAll,
+                MathF.Max(1f, OmniTheme.Scale(1f)));
+
+            var leftX = winPos.X + padX;
+            var rightX = winPos.X + winSize.X - padX;
+            var y = winPos.Y + padY;
+
+            // Row 1：原生 / 补帧大字焦点 + 右侧帧时间与 P99
+            DrawMicroHudHeroRow(drawList, leftX, rightX, y, heroHeight, lineHeight, in stats, hasFrameGen, heroFontHandle, msText, p99Text);
+            y += heroHeight;
+
+            // Row 2（补帧态）：超分分辨率与每秒补帧数 + 右侧 1% Low
+            if (hasFrameGen)
+            {
+                y += rowGap;
+                drawList.AddText(new Vector2(leftX, y), ImGui.ColorConvertFloat4ToU32(HUD_MUTED_COLOR), subLeftText);
+                if (subRightText.Length > 0)
+                {
+                    var w = OmniTextMeasurements.Measure(subRightText).X;
+                    drawList.AddText(new Vector2(rightX - w, y), ImGui.ColorConvertFloat4ToU32(HUD_SILVER_COLOR), subRightText);
+                }
+
+                y += lineHeight;
+            }
+
+            // Row 3：青翠示波帧时间曲线 + 黄色毛刺针
+            y += chartGap;
+            DrawOscilloscopeChart(
+                drawList,
+                new Vector2(leftX, y),
+                new Vector2(innerWidth, chartHeight),
+                microHudGraphBuffer.AsSpan(0, sampleCount),
+                subBucketProgress,
+                liveTipMS,
+                baselineMedianMS,
+                microHudSmoothTopMS);
+            y += chartHeight + chartGap;
+
+            // Row 4：同步/渲染摘要 + 硬件负载（GPU / 最忙线程 / VRAM）
+            drawList.AddText(new Vector2(leftX, y), ImGui.ColorConvertFloat4ToU32(HUD_SILVER_COLOR), footerLeftText);
+            DrawMicroHudFooterRight(drawList, rightX, y, in hw);
+        }
+        finally
+        {
+            ImGui.End();
+        }
+    }
+
+    private void TrackMicroHudDrag(Vector2 currentPos)
+    {
+        if (config.LockMicroHud)
+        {
+            microHudWasDragging = false;
+            return;
+        }
+
+        if (IsFiniteVector(microHudLastPosition) &&
+            microHudLastPosition.X >= 0f &&
+            Vector2.DistanceSquared(currentPos, microHudLastPosition) > 0.25f)
+        {
+            microHudWasDragging = true;
+        }
+
+        microHudLastPosition = currentPos;
+
+        if (microHudWasDragging && !ImGui.IsMouseDown(ImGuiMouseButton.Left))
+        {
+            microHudWasDragging     = false;
+            config.MicroHudPosition = currentPos;
+            SaveHostConfig?.Invoke();
+        }
+    }
+
+    private void DrawMicroHudHeroRow
+    (
+        ImDrawListPtr       drawList,
+        float               leftX,
+        float               rightX,
+        float               y,
+        float               heroHeight,
+        float               lineHeight,
+        in FrameStatsSnapshot stats,
+        bool                hasFrameGen,
+        IFontHandle         heroFontHandle,
+        string              msText,
+        string              p99Text
+    )
+    {
+        var baselineOffset = heroHeight - lineHeight;
+        var normalY = y + baselineOffset * 0.82f;
+        var gap = OmniTheme.Scale(5f);
+        var x = leftX;
+
+        var nativeFPSInt = stats.NativeFPS > 0.5f ? (int)MathF.Round(stats.NativeFPS) : ReadNativeFPS();
+        var nativeStr = nativeFPSInt > 0 ? nativeFPSInt.ToString() : "-";
+
+        if (hasFrameGen)
+        {
+            var nativeTag = Text("Telemetry.NativeTag");
+            drawList.AddText(new Vector2(x, normalY), ImGui.ColorConvertFloat4ToU32(HUD_MUTED_COLOR), nativeTag);
+            x += OmniTextMeasurements.Measure(nativeTag).X + gap;
+
+            x = DrawHeroDigits(drawList, heroFontHandle, nativeStr, x, y, HUD_EMERALD_COLOR) + gap;
+
+            drawList.AddText(new Vector2(x, normalY), ImGui.ColorConvertFloat4ToU32(HUD_SEP_COLOR), "·");
+            x += OmniTextMeasurements.Measure("·").X + gap;
+
+            var fgTag = Text("Telemetry.FrameGenTag");
+            drawList.AddText(new Vector2(x, normalY), ImGui.ColorConvertFloat4ToU32(HUD_MUTED_COLOR), fgTag);
+            x += OmniTextMeasurements.Measure(fgTag).X + gap;
+
+            var fgStr = stats.PresentedFPS > 0.5f
+                ? ((int)MathF.Round(stats.PresentedFPS)).ToString()
+                : (nativeFPSInt * stats.FrameMultiplier).ToString();
+            x = DrawHeroDigits(drawList, heroFontHandle, fgStr, x, y, HUD_CYAN_COLOR) + gap;
+
+            drawList.AddText(new Vector2(x, normalY), ImGui.ColorConvertFloat4ToU32(HUD_MUTED_COLOR), "FPS");
+            x += OmniTextMeasurements.Measure("FPS").X + gap;
+
+            var multText = $"×{stats.FrameMultiplier}";
+            var multPadX = OmniTheme.Scale(5f);
+            var multPadY = OmniTheme.Scale(1f);
+            var multW = OmniTextMeasurements.Measure(multText).X + multPadX * 2f;
+            var multH = lineHeight + multPadY * 2f;
+            var multMin = new Vector2(x, normalY - multPadY);
+            var multMax = new Vector2(x + multW, multMin.Y + multH);
+            var multRadius = OmniTheme.Scale(4f);
+            drawList.AddRectFilled(multMin, multMax, ImGui.ColorConvertFloat4ToU32(HUD_MULT_BG_COLOR), multRadius, ImDrawFlags.RoundCornersAll);
+            drawList.AddRect(multMin, multMax, ImGui.ColorConvertFloat4ToU32(HUD_MULT_BORDER_COLOR), multRadius, ImDrawFlags.RoundCornersAll, 1f);
+            drawList.AddText(new Vector2(x + multPadX, normalY), ImGui.ColorConvertFloat4ToU32(HUD_MULT_TEXT_COLOR), multText);
+        }
+        else
+        {
+            x = DrawHeroDigits(drawList, heroFontHandle, nativeStr, x, y, HUD_EMERALD_COLOR) + gap;
+            drawList.AddText(new Vector2(x, normalY), ImGui.ColorConvertFloat4ToU32(HUD_MUTED_COLOR), "FPS");
+            x += OmniTextMeasurements.Measure("FPS").X + gap;
+
+            if (stats.HasLows)
+            {
+                drawList.AddText(new Vector2(x, normalY), ImGui.ColorConvertFloat4ToU32(HUD_SEP_COLOR), "·");
+                x += OmniTextMeasurements.Measure("·").X + gap;
+                var lowLabel = "1% Low ";
+                drawList.AddText(new Vector2(x, normalY), ImGui.ColorConvertFloat4ToU32(HUD_MUTED_COLOR), lowLabel);
+                x += OmniTextMeasurements.Measure(lowLabel).X;
+                drawList.AddText(new Vector2(x, normalY), ImGui.ColorConvertFloat4ToU32(HUD_BRIGHT_COLOR), $"{stats.OnePercentLowFPS:0}");
+            }
+        }
+
+        // 右侧：当前帧时间 + P99
+        var p99Width = p99Text.Length > 0 ? OmniTextMeasurements.Measure(p99Text).X : 0f;
+        var msGap = p99Width > 0f ? OmniTheme.Scale(7f) : 0f;
+        var msWidth = OmniTextMeasurements.Measure(msText).X;
+        var msX = rightX - p99Width - msGap - msWidth;
+        drawList.AddText(new Vector2(msX, normalY), ImGui.ColorConvertFloat4ToU32(HUD_BRIGHT_COLOR), msText);
+        if (p99Text.Length > 0)
+        {
+            drawList.AddText(new Vector2(rightX - p99Width, normalY), ImGui.ColorConvertFloat4ToU32(HUD_MUTED_COLOR), p99Text);
+        }
+    }
+
+    private static float DrawHeroDigits
+    (
+        ImDrawListPtr drawList,
+        IFontHandle   heroFontHandle,
+        string        text,
+        float         x,
+        float         y,
+        Vector4       color
+    )
+    {
+        using var pushed = heroFontHandle.Push();
+        var size = ImGui.CalcTextSize(text);
+        drawList.AddText(new Vector2(x, y), ImGui.ColorConvertFloat4ToU32(color), text);
+        return x + size.X;
+    }
+
+    private float MeasureMicroHudHeroWidth
+    (
+        in FrameStatsSnapshot stats,
+        bool                  hasFrameGen,
+        IFontHandle           heroFontHandle
+    )
+    {
+        var gap = OmniTheme.Scale(5f);
+        float heroWidth;
+        using (heroFontHandle.Push())
+        {
+            heroWidth = hasFrameGen
+                ? ImGui.CalcTextSize("999").X * 2f
+                : ImGui.CalcTextSize("999").X;
+        }
+
+        if (hasFrameGen)
+        {
+            return OmniTextMeasurements.Measure(Text("Telemetry.NativeTag")).X +
+                   OmniTextMeasurements.Measure(Text("Telemetry.FrameGenTag")).X +
+                   OmniTextMeasurements.Measure("·FPS×6").X +
+                   heroWidth +
+                   gap * 6f +
+                   OmniTheme.Scale(10f);
+        }
+
+        return heroWidth +
+               OmniTextMeasurements.Measure("FPS · 1% Low 999").X +
+               gap * 3f;
+    }
+
+    private static string BuildMicroHudTopRightText
+    (
+        in FrameStatsSnapshot stats,
+        out string            msText,
+        out string            p99Text
+    )
+    {
+        msText = stats.AverageFrameTimeMS > 0.01f
+            ? OmniNumberFormatter.FormatMilliseconds(stats.AverageFrameTimeMS, "0.0")
+            : "-";
+        p99Text = stats.HasLows
+            ? $"P99 {stats.FrameTimeP99MS:0.0}"
+            : string.Empty;
+        return p99Text.Length > 0 ? $"{msText}  {p99Text}" : msText;
+    }
+
+    private string BuildMicroHudPipelineText
+    (
+        in FrameStatsSnapshot                        stats,
+        FrameOptimization.PipelineTelemetrySnapshot? pipeline
+    )
+    {
+        var genText = stats.GeneratedPerSecond > 0.5f ? $"+{stats.GeneratedPerSecond:0}/s" : string.Empty;
+        if (pipeline is { OutputHeight: > 0U, RenderHeight: > 0U })
+        {
+            var pct = (int)Math.Round(100.0 * pipeline.RenderHeight / pipeline.OutputHeight);
+            var outShort = FormatCompactOutputResolution(pipeline.OutputWidth, pipeline.OutputHeight);
+            var core = $"{pipeline.UpscalerShortName} {pipeline.RenderWidth}×{pipeline.RenderHeight} → {outShort} ({pct}%)";
+            return genText.Length > 0 ? $"{core} · {genText}" : core;
+        }
+
+        var fgName = pipeline is { FrameGenLabel.Length: > 0 } ? pipeline.FrameGenLabel : "FG";
+        return genText.Length > 0 ? $"{fgName} ×{stats.FrameMultiplier} · {genText}" : $"{fgName} ×{stats.FrameMultiplier}";
+    }
+
+    private string BuildMicroHudFooterLeft
+    (
+        bool                                         hasFrameGen,
+        in HardwareTelemetrySnapshot                 hw,
+        FrameOptimization.PipelineTelemetrySnapshot? pipeline
+    )
+    {
+        var hz = pipeline is { RefreshHz: >= 24.0 } ? (int)Math.Round(pipeline.RefreshHz) : GetMonitorRefreshHz();
+        var hzText = hz > 0 ? $"{hz}Hz" : string.Empty;
+
+        if (hasFrameGen)
+        {
+            var latency = FormatLatencyShort(pipeline);
+            return hzText.Length > 0 ? $"{latency} · {hzText}" : latency;
+        }
+
+        if (pipeline is { OutputHeight: > 0U, RenderHeight: > 0U })
+        {
+            var pct = (int)Math.Round(100.0 * pipeline.RenderHeight / pipeline.OutputHeight);
+            var core = $"{pipeline.UpscalerShortName} {pct}%";
+            return hzText.Length > 0 ? $"{core} · {hzText}" : core;
+        }
+
+        if (hw.OutputWidth > 0U && hw.OutputHeight > 0U)
+        {
+            var core = $"{hw.OutputWidth}×{hw.OutputHeight} {Text("Telemetry.NativeTag")}";
+            return hzText.Length > 0 ? $"{core} · {hzText}" : core;
+        }
+
+        return hzText;
+    }
+
+    private float MeasureMicroHudFooterRight(in HardwareTelemetrySnapshot hw)
+    {
+        var sample = hw.HasGPUUtilization
+            ? $"GPU 100% · {Text("Telemetry.ThreadTag")} 100% · VRAM 24.0/24.0G"
+            : $"{Text("Telemetry.ThreadTag")} 100% · VRAM 24.0/24.0G";
+        return OmniTextMeasurements.Measure(sample).X;
+    }
+
+    private void DrawMicroHudFooterRight
+    (
+        ImDrawListPtr                drawList,
+        float                        rightX,
+        float                        y,
+        in HardwareTelemetrySnapshot hw
+    )
+    {
+        var parts = microHudFooterParts;
+        var count = 0;
+
+        if (hw.HasGPUUtilization)
+        {
+            parts[count++] = ($"GPU {hw.GPUUtilizationPercent:0}%", HUD_SILVER_COLOR);
+        }
+
+        if (hw.HasBusiestThread)
+        {
+            if (count > 0)
+            {
+                parts[count++] = (" · ", HUD_SEP_COLOR);
+            }
+
+            parts[count++] = ($"{Text("Telemetry.ThreadTag")} ", HUD_SILVER_COLOR);
+            var threadColor = hw.BusiestThreadPercent >= BUSIEST_THREAD_WARN_PCT ? HUD_AMBER_COLOR : HUD_SILVER_COLOR;
+            parts[count++] = ($"{hw.BusiestThreadPercent:0}%", threadColor);
+        }
+
+        if (hw.HasVRAM)
+        {
+            if (count > 0)
+            {
+                parts[count++] = (" · ", HUD_SEP_COLOR);
+            }
+
+            var vramStr = hw.LocalVRAMBudgetBytes > 0UL
+                ? $"VRAM {FormatCompactGB(hw.LocalVRAMUsageBytes)}/{FormatCompactGB(hw.LocalVRAMBudgetBytes)}"
+                : $"VRAM {FormatCompactGB(hw.LocalVRAMUsageBytes)}";
+            var over = hw.LocalVRAMBudgetBytes > 0UL && hw.LocalVRAMUsageBytes > hw.LocalVRAMBudgetBytes;
+            parts[count++] = (vramStr, over ? HUD_DANGER_COLOR : HUD_SILVER_COLOR);
+        }
+
+        if (count == 0)
+        {
+            return;
+        }
+
+        var totalW = 0f;
+        for (var i = 0; i < count; i++)
+        {
+            totalW += OmniTextMeasurements.Measure(parts[i].Text).X;
+        }
+
+        var cursorX = rightX - totalW;
+        for (var i = 0; i < count; i++)
+        {
+            drawList.AddText(new Vector2(cursorX, y), ImGui.ColorConvertFloat4ToU32(parts[i].Color), parts[i].Text);
+            cursorX += OmniTextMeasurements.Measure(parts[i].Text).X;
+        }
+    }
+
+    private void DrawOscilloscopeChart
+    (
+        ImDrawListPtr       drawList,
+        Vector2             pos,
+        Vector2             size,
+        ReadOnlySpan<float> samples,
+        float               subBucketProgress,
+        float               liveTipMS,
+        float               medianMS,
+        float               topMS
+    )
+    {
+        var boxRadius = OmniTheme.Scale(5f);
+        drawList.AddRectFilled(pos, pos + size, ImGui.ColorConvertFloat4ToU32(HUD_CHART_BG_COLOR), boxRadius, ImDrawFlags.RoundCornersAll);
+        drawList.AddRect(pos, pos + size, ImGui.ColorConvertFloat4ToU32(HUD_CHART_BORDER_COLOR), boxRadius, ImDrawFlags.RoundCornersAll, 1f);
+
+        var insetX = OmniTheme.Scale(3f);
+        var insetTop = OmniTheme.Scale(3f);
+        var insetBottom = OmniTheme.Scale(2f);
+        var plotMin = pos + new Vector2(insetX, insetTop);
+        var plotW = MathF.Max(1f, size.X - insetX * 2f);
+        var plotH = MathF.Max(1f, size.Y - insetTop - insetBottom);
+        var plotMaxX = plotMin.X + plotW;
+        var baseY = plotMin.Y + plotH;
+
+        var effectiveTopMS = float.IsFinite(topMS) && topMS >= GRAPH_MIN_TOP_MS ? topMS : GRAPH_MIN_TOP_MS;
+
+        // 按当前纵轴量程选用 30 / 60 / 120 FPS 参考虚线
+        var refMS = effectiveTopMS > 42f ? 33.33f : effectiveTopMS > 22f ? 16.67f : 8.33f;
+        var refY = baseY - Math.Clamp(refMS / effectiveTopMS, 0f, 1f) * plotH;
+        var dashColor = ImGui.ColorConvertFloat4ToU32(HUD_CHART_GRID_COLOR);
+        var dashStep = OmniTheme.Scale(5f);
+        var dashLen = OmniTheme.Scale(2.5f);
+        for (var dx = plotMin.X; dx < plotMaxX; dx += dashStep)
+        {
+            drawList.AddLine(new Vector2(dx, refY), new Vector2(MathF.Min(dx + dashLen, plotMaxX), refY), dashColor, 1f);
+        }
+
+        // 基线
+        drawList.AddLine(
+            new Vector2(plotMin.X, baseY),
+            new Vector2(plotMaxX, baseY),
+            ImGui.ColorConvertFloat4ToU32(HUD_CHART_BASE_COLOR),
+            1f);
+
+        if (samples.Length >= 2)
+        {
+            var scaleStr = OmniNumberFormatter.FormatMilliseconds(MathF.Ceiling(effectiveTopMS), "0");
+            var sw = OmniTextMeasurements.Measure(scaleStr).X;
+            drawList.AddText(
+                new Vector2(pos.X + size.X - sw - OmniTheme.Scale(5f), pos.Y + OmniTheme.Scale(1f)),
+                ImGui.ColorConvertFloat4ToU32(HUD_CHART_SCALE_COLOR),
+                scaleStr);
+
+            var count = Math.Min(samples.Length, GRAPH_CAPACITY);
+            var stepX = plotW / Math.Max(1, GRAPH_CAPACITY - 1);
+            var frac = Math.Clamp(subBucketProgress, 0f, 1f);
+            var fillColorTop = ImGui.ColorConvertFloat4ToU32(HUD_WAVE_FILL_COLOR);
+            var hitchColor = ImGui.ColorConvertFloat4ToU32(HUD_AMBER_COLOR);
+            var hitchThreshold = medianMS > 0.1f
+                ? MathF.Max(medianMS * HITCH_MEDIAN_MULTIPLIER, medianMS + HITCH_MIN_EXCESS_MS)
+                : float.MaxValue;
+            var needleThickness = MathF.Max(1.5f, OmniTheme.Scale(1.8f));
+
+            for (var i = 0; i < count; i++)
+            {
+                var ms = samples[i];
+                var norm = float.IsFinite(ms) && ms > 0f ? Math.Clamp(ms / effectiveTopMS, 0f, 1f) : 0f;
+                var x = plotMaxX - (count - 1 - i + frac) * stepX;
+                microHudLinePoints[i] = new Vector2(x, baseY - norm * plotH);
+            }
+
+            var pointCount = count;
+            if (frac > 0.001f && float.IsFinite(liveTipMS) && liveTipMS > 0f)
+            {
+                var tipNorm = Math.Clamp(liveTipMS / effectiveTopMS, 0f, 1f);
+                microHudLinePoints[count] = new Vector2(plotMaxX, baseY - tipNorm * plotH);
+                pointCount                = count + 1;
+            }
+
+            drawList.PushClipRect(plotMin, new Vector2(plotMaxX, baseY + 1f), true);
+            try
+            {
+                // 曲线下方半透明青翠面积填充
+                for (var i = 0; i < pointCount - 1; i++)
+                {
+                    var p0 = microHudLinePoints[i];
+                    var p1 = microHudLinePoints[i + 1];
+                    drawList.AddQuadFilled(
+                        p0,
+                        p1,
+                        new Vector2(p1.X, baseY),
+                        new Vector2(p0.X, baseY),
+                        fillColorTop);
+                }
+
+                // 连续波形主线
+                var lineColor = ImGui.ColorConvertFloat4ToU32(HUD_EMERALD_COLOR);
+                var lineThickness = MathF.Max(1.3f, OmniTheme.Scale(1.5f));
+                for (var i = 0; i < pointCount - 1; i++)
+                {
+                    drawList.AddLine(microHudLinePoints[i], microHudLinePoints[i + 1], lineColor, lineThickness);
+                }
+
+                // 超中位数卡顿阈值的毛刺针（琥珀黄竖线）
+                for (var i = 0; i < count; i++)
+                {
+                    if (samples[i] > hitchThreshold)
+                    {
+                        var p = microHudLinePoints[i];
+                        drawList.AddLine(new Vector2(p.X, p.Y), new Vector2(p.X, baseY), hitchColor, needleThickness);
+                    }
+                }
+
+                if (pointCount > count && liveTipMS > hitchThreshold)
+                {
+                    var p = microHudLinePoints[count];
+                    drawList.AddLine(new Vector2(p.X, p.Y), new Vector2(p.X, baseY), hitchColor, needleThickness);
+                }
+            }
+            finally
+            {
+                drawList.PopClipRect();
+            }
+        }
+    }
+
+    #region 微 HUD 常量与调色板
+
+    private const string MICRO_HUD_WINDOW_ID = "###OmniBackgroundPowerSaverMicroHud";
+
+    private static readonly Vector4 HUD_BG_COLOR          = new(0.039f, 0.051f, 0.078f, 0.90f);
+    private static readonly Vector4 HUD_BORDER_COLOR      = new(0.490f, 0.745f, 0.824f, 0.24f);
+    private static readonly Vector4 HUD_EMERALD_COLOR     = new(0.431f, 0.906f, 0.718f, 1.00f);
+    private static readonly Vector4 HUD_CYAN_COLOR        = new(0.220f, 0.741f, 0.973f, 1.00f);
+    private static readonly Vector4 HUD_BRIGHT_COLOR      = new(0.945f, 0.961f, 0.976f, 1.00f);
+    private static readonly Vector4 HUD_SILVER_COLOR      = new(0.796f, 0.835f, 0.882f, 1.00f);
+    private static readonly Vector4 HUD_MUTED_COLOR       = new(0.580f, 0.639f, 0.722f, 1.00f);
+    private static readonly Vector4 HUD_SEP_COLOR         = new(0.392f, 0.455f, 0.545f, 0.85f);
+    private static readonly Vector4 HUD_AMBER_COLOR       = new(0.984f, 0.749f, 0.141f, 1.00f);
+    private static readonly Vector4 HUD_DANGER_COLOR      = new(0.973f, 0.443f, 0.443f, 1.00f);
+    private static readonly Vector4 HUD_MULT_BG_COLOR     = new(0.220f, 0.741f, 0.973f, 0.14f);
+    private static readonly Vector4 HUD_MULT_BORDER_COLOR = new(0.220f, 0.741f, 0.973f, 0.36f);
+    private static readonly Vector4 HUD_MULT_TEXT_COLOR   = new(0.490f, 0.827f, 0.988f, 1.00f);
+    private static readonly Vector4 HUD_CHART_BG_COLOR    = new(1.000f, 1.000f, 1.000f, 0.03f);
+    private static readonly Vector4 HUD_CHART_BORDER_COLOR = new(1.000f, 1.000f, 1.000f, 0.06f);
+    private static readonly Vector4 HUD_CHART_GRID_COLOR  = new(1.000f, 1.000f, 1.000f, 0.08f);
+    private static readonly Vector4 HUD_CHART_BASE_COLOR  = new(1.000f, 1.000f, 1.000f, 0.14f);
+    private static readonly Vector4 HUD_WAVE_FILL_COLOR   = new(0.431f, 0.906f, 0.718f, 0.13f);
+    private static readonly Vector4 HUD_CHART_SCALE_COLOR = new(0.580f, 0.639f, 0.722f, 0.68f);
+
+    #endregion
+}

@@ -108,15 +108,8 @@ public sealed partial class FrameOptimization
         private uint minHeight = uint.MaxValue;
         private uint maxWidth;
         private uint maxHeight;
-        private long lastEvalQPC;
-        private volatile float cameraNear = 0.1f;
-        private volatile float cameraFar  = 1000.0f;
-        private volatile float cameraFov  = 1.0f;
-        private volatile bool  infiniteFar;
-        private Vector3        cameraPosition;
-        private Vector3        cameraUp;
-        private Vector3        cameraRight;
-        private Vector3        cameraForward;
+        private long                    lastEvalQPC;
+        private volatile CameraSnapshot camera = CameraSnapshot.Default;
 
         public bool HooksReady { get; }
 
@@ -205,24 +198,9 @@ public sealed partial class FrameOptimization
         public void Update(DateTime nowUTC)
         {
             if (frameGenMailbox is { Wanted: true } &&
-                FrameGenFrameMailbox.TrySampleCamera(
-                    out var fov,
-                    out var near,
-                    out var far,
-                    out var infFar,
-                    out var pos,
-                    out var up,
-                    out var right,
-                    out var forward))
+                FrameGenFrameMailbox.TrySampleCamera(out var sampledCamera))
             {
-                cameraFov      = fov;
-                cameraNear     = near;
-                cameraFar      = far;
-                infiniteFar    = infFar;
-                cameraPosition = pos;
-                cameraUp       = up;
-                cameraRight    = right;
-                cameraForward  = forward;
+                camera = sampledCamera;
             }
 
             var graphicsConfig = GraphicsConfig.Instance();
@@ -741,6 +719,7 @@ public sealed partial class FrameOptimization
 
                         if (subW != 0U && subH != 0U)
                         {
+                            var cam = camera;
                             mailbox.Publish(new FrameGenFrameInputs
                             {
                                 Depth              = (ID3D11Texture2D*)depthPtr,
@@ -752,15 +731,18 @@ public sealed partial class FrameOptimization
                                 MotionVectorScaleX = mvScaleX == 0f ? 1f : mvScaleX,
                                 MotionVectorScaleY = mvScaleY == 0f ? 1f : mvScaleY,
                                 FrameTimeMS        = dtMS,
-                                CameraNear         = cameraNear,
-                                CameraFar          = cameraFar,
-                                CameraFovY         = cameraFov,
-                                InfiniteFar        = infiniteFar,
+                                CameraNear         = cam.NearPlane,
+                                CameraFar          = cam.FarPlane,
+                                CameraFovY         = cam.FovY,
+                                InfiniteFar        = cam.InfiniteFar,
                                 Reset              = resetVal != 0,
-                                CameraPosition     = cameraPosition,
-                                CameraUp           = cameraUp,
-                                CameraRight        = cameraRight,
-                                CameraForward      = cameraForward
+                                CameraPosition     = cam.Position,
+                                CameraUp           = cam.Up,
+                                CameraRight        = cam.Right,
+                                CameraForward      = cam.Forward,
+                                ViewMatrix         = cam.ViewMatrix,
+                                ProjectionMatrix   = cam.ProjectionMatrix,
+                                HasCameraMatrices  = cam.HasMatrices
                             });
                         }
                     }

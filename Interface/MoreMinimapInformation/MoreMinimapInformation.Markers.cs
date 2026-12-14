@@ -8,14 +8,14 @@ using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
-using KamiToolKit.UI.Overlays.MapOverlay;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.MapOverlay;
+using AddonToolkit.Nodes;
 using Lumina.Excel.Sheets;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
+using OmniToolbox.NativeUI;
 using TreeTools.Threading;
-using TreeToolKit;
 using BattleNpcSubKind = Dalamud.Game.ClientState.Objects.Enums.BattleNpcSubKind;
 using ObjectKind = FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectKind;
 
@@ -123,17 +123,17 @@ public sealed partial class MoreMinimapInformation
             }
 
             var objectID = obj->GetGameObjectId();
-            if (marker.ObjectID != objectID || marker.MapId != currentMapID)
+            if (marker.ObjectID != objectID || marker.MapID != currentMapID)
             {
                 marker.ObjectID    = objectID;
                 marker.TextTooltip = obj->NameString;
             }
 
-            marker.MapId    = currentMapID;
+            marker.MapID    = currentMapID;
             marker.Position = new Vector2(obj->Position.X, obj->Position.Z);
             marker.Size     = new Vector2(size);
-            if (!isPlayer && marker.IconId != iconID)
-                marker.IconId = iconID;
+            if (!isPlayer && marker.IconID != iconID)
+                marker.IconID = iconID;
             if (marker.MultiplyColor != markerColor)
                 marker.MultiplyColor = markerColor;
             marker.IsVisible     = true;
@@ -258,7 +258,7 @@ public sealed partial class MoreMinimapInformation
         for (var index = aetherCurrentMarkers.Count - 1; index >= 0; index--)
         {
             var marker = aetherCurrentMarkers[index];
-            if (marker.MapId == currentMapID || marker.MapId == selectedMapID)
+            if (marker.MapID == currentMapID || marker.MapID == selectedMapID)
                 continue;
             NativeNodeDetach.DetachAndDispose(marker.MinimapIcon);
             marker.MinimapIcon = null;
@@ -274,9 +274,9 @@ public sealed partial class MoreMinimapInformation
                 continue;
             var marker = new Marker
             {
-                MapId = location.MapID,
+                MapID = location.MapID,
                 Position = location.Position,
-                IconId = 60653,
+                IconID = 60653,
                 Size = new Vector2(24f),
                 TextTooltip = tooltip,
                 IsVisible = false
@@ -317,6 +317,6 @@ public sealed partial class MoreMinimapInformation
     {
         public bool             IsPlayer;
         public GameObjectId     ObjectID;
-        public SimpleImageNode? MinimapIcon;
+        public ImageNode?       MinimapIcon;
     }
 }

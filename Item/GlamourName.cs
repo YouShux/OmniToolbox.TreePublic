@@ -5,15 +5,15 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using InteropGenerator.Runtime;
-using KamiToolKit.Core.Enums;
-using KamiToolKit.UI.Nodes;
+using AddonToolkit.Enums;
+using AddonToolkit.Nodes;
 using Lumina.Text.ReadOnly;
 using OmenTools.Extensions;
 using OmenTools.Info.Game.Data;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 using TreeTools.Tooltips;
 
 namespace OmniToolbox.TreePublic;

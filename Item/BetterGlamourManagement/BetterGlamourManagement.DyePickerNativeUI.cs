@@ -2,16 +2,14 @@ using Dalamud.Game.ClientState.Keys;
 using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.Core.Enums;
-using KamiToolKit.UI.Nodes.Components;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.BaseTypes;
+using AddonToolkit.Classes;
+using AddonToolkit.Enums;
+using AddonToolkit.Nodes;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
 using OmenTools.OmenService;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 using Item = Lumina.Excel.Sheets.Item;
 using Stain = Lumina.Excel.Sheets.Stain;
 
@@ -49,8 +47,8 @@ public sealed partial class BetterGlamourManagement
         private readonly DyeChannelNode?[]                 channelNodes          = new DyeChannelNode?[2];
         private readonly DyeColorPreviewNode?[,]           previews              = new DyeColorPreviewNode?[2, 2];
         private readonly TextNode?[,]                      previewLabels         = new TextNode?[2, 2];
-        private readonly SimpleNineGridNode?[]             comparisonBackgrounds = new SimpleNineGridNode?[2];
-        private readonly TextureButtonNode?[]              comparisonButtons     = new TextureButtonNode?[2];
+        private readonly NineGridNode?[]                   comparisonBackgrounds = new NineGridNode?[2];
+        private readonly ButtonNode?[]                     comparisonButtons     = new ButtonNode?[2];
         private readonly TextNode?[]                       comparisonTitles      = new TextNode?[2];
         private readonly DyeSourceNode?[]                  dyeSources            = new DyeSourceNode?[2];
         private readonly byte[]                            originalStains        = new byte[2];
@@ -61,23 +59,23 @@ public sealed partial class BetterGlamourManagement
         private Action?                                    onSwap;
         private Func<int, bool>?                           canUndo;
         private TextNode?                                  equipmentLabel;
-        private SimpleNineGridNode?                        equipmentBackground;
-        private SimpleNineGridNode?                        paletteBackground;
-        private SimpleNineGridNode?                        selectionBackground;
-        private SimpleNineGridNode?                        categoryBackground;
-        private SimpleNineGridNode?                        channelFrame;
-        private SimpleNineGridNode?                        categoryLine;
-        private SimpleNineGridNode?                        channelIndicator;
+        private NineGridNode?                              equipmentBackground;
+        private NineGridNode?                              paletteBackground;
+        private NineGridNode?                              selectionBackground;
+        private NineGridNode?                              categoryBackground;
+        private NineGridNode?                              channelFrame;
+        private NineGridNode?                              categoryLine;
+        private NineGridNode?                              channelIndicator;
         private BetterGlamourItemIconNode?                 equipmentIcon;
         private TextNode?                                  equipmentName;
         private TextNode?                                  categoryLabel;
         private TextNode?                                  colorLabel;
         private TextNode?                                  sourceLabel;
-        private HorizontalLineNode?                        footerLine;
-        private TextButtonNode?                            backButton;
-        private TextureButtonNode?                         undoButton;
-        private TextureButtonNode?                         redoButton;
-        private TextureButtonNode?                         swapButton;
+        private SeparatorNode?                             footerLine;
+        private ButtonNode?                                backButton;
+        private ButtonNode?                                undoButton;
+        private ButtonNode?                                redoButton;
+        private ButtonNode?                                swapButton;
         private byte?                                      redoStain;
         private int                                        redoChannel;
         private int                                        selectedStain;
@@ -96,7 +94,6 @@ public sealed partial class BetterGlamourManagement
             Size                  = new(416f, 700f);
             ContentPadding        = new(12f, 8f);
             RememberClosePosition = true;
-            CreateWindowNode      = static () => new WindowNode { ShowCloseButton = true };
         }
 
         public void OpenFor
@@ -220,16 +217,16 @@ public sealed partial class BetterGlamourManagement
                     var channel = index;
                     var preview = new DyeColorPreviewNode();
                     preview.CollisionNode.ShowClickableCursor = true;
-                    preview.CollisionNode.AddEvent(AtkEventType.MouseClick, (_, _, _, _, eventData) =>
+                    preview.CollisionNode.AddEvent(AtkEventType.MouseClick, args =>
                     {
-                        if (eventData is null || channel >= dyeCount)
+                        if (channel >= dyeCount)
                             return;
-                        if (eventData->IsRightClick)
+                        if (args.IsRightClick)
                         {
                             if (DalamudServices.KeyState[VirtualKey.CONTROL])
                                 Undo(channel);
                         }
-                        else if (eventData->IsLeftClick)
+                        else if (args.IsLeftClick)
                         {
                             onSelected?.Invoke(channel, original ? originalStains[channel] : candidateStains[channel]);
                             SelectStain(channel);
@@ -602,14 +599,14 @@ public sealed partial class BetterGlamourManagement
             {
                 String = text,
                 FontSize = size,
-                TextColor = ColorHelper.GetColor(color),
+                TextColorID = color,
                 TextFlags = TextFlags.Ellipsis | TextFlags.Emboss
             };
             node.AttachNode(this);
             return node;
         }
 
-        private SimpleNineGridNode CreateBackground
+        private NineGridNode CreateBackground
         (
             string  path,
             Vector2 coordinates,
@@ -617,7 +614,7 @@ public sealed partial class BetterGlamourManagement
             float   inset
         )
         {
-            var node = new SimpleNineGridNode
+            var node = new NineGridNode
             {
                 TexturePath = path,
                 TextureCoordinates = coordinates,
@@ -631,18 +628,17 @@ public sealed partial class BetterGlamourManagement
             return node;
         }
 
-        private TextureButtonNode CreateTextureButton
+        private ButtonNode CreateTextureButton
         (
             float  u,
             string tooltip,
             Action clicked
         )
         {
-            var node = new TextureButtonNode
+            var node = new ButtonNode
             {
-                TexturePath = "ui/uld/ColorantButton.tex",
-                TextureCoordinates = new(u, 0f),
-                TextureSize = new(36f),
+                ButtonStyle = ButtonStyle.None,
+                Texture = new TextureSlice("ui/uld/ColorantButton.tex", new(u, 0f), new(36f)),
                 TextTooltip = tooltip,
                 OnClick = clicked
             };
@@ -653,14 +649,14 @@ public sealed partial class BetterGlamourManagement
         private static int GetCategory(byte stainID) =>
             LuminaGetter.TryGetRow<Stain>(stainID, out var stain) && stain.Shade is >= 4 and <= 10 ? stain.Shade - 3 : 0;
 
-        private sealed class DyeCategoryNode : SimpleComponentNode
+        private sealed class DyeCategoryNode : CustomComponentNode
         {
-            private readonly SimpleImageNode fill;
-            private readonly SimpleImageNode frame;
-            private readonly SimpleImageNode selectedFrame;
-            private readonly SimpleImageNode selectedCheck;
+            private readonly ImageNode fill;
+            private readonly ImageNode frame;
+            private readonly ImageNode selectedFrame;
+            private readonly ImageNode selectedCheck;
 
-            public unsafe DyeCategoryNode
+            public DyeCategoryNode
             (
                 Vector4? color,
                 Action   selected
@@ -674,9 +670,9 @@ public sealed partial class BetterGlamourManagement
                 selectedCheck                     = CreateImage(new(120f, 64f), new(16f));
                 selectedCheck.Position            = new(29f, 4f);
                 CollisionNode.ShowClickableCursor = true;
-                CollisionNode.AddEvent(AtkEventType.MouseClick, (_, _, _, _, eventData) =>
+                CollisionNode.AddEvent(AtkEventType.MouseClick, args =>
                 {
-                    if (eventData is not null && eventData->IsLeftClick)
+                    if (args.IsLeftClick)
                         selected();
                 });
             }
@@ -697,13 +693,13 @@ public sealed partial class BetterGlamourManagement
                 fill.Size = frame.Size = selectedFrame.Size = Size;
             }
 
-            private SimpleImageNode CreateImage
+            private ImageNode CreateImage
             (
                 Vector2 coordinates,
                 Vector2 size
             )
             {
-                var node = new SimpleImageNode
+                var node = new ImageNode
                 {
                     TexturePath = "ui/uld/ListColorChooser.tex",
                     TextureCoordinates = coordinates,
@@ -716,7 +712,7 @@ public sealed partial class BetterGlamourManagement
             }
         }
 
-        private sealed class DyeColorPreviewNode : SimpleComponentNode
+        private sealed class DyeColorPreviewNode : CustomComponentNode
         {
             private readonly bool                       isChannel;
             private readonly BetterGlamourDyeSwatchNode swatch;
@@ -751,17 +747,17 @@ public sealed partial class BetterGlamourManagement
             }
         }
 
-        private sealed class DyeChannelNode : SimpleComponentNode
+        private sealed class DyeChannelNode : CustomComponentNode
         {
             private readonly int                 channel;
-            private readonly SimpleNineGridNode  background;
-            private readonly SimpleImageNode     bucket;
+            private readonly NineGridNode        background;
+            private readonly ImageNode           bucket;
             private readonly TextNode            label;
             private readonly DyeColorPreviewNode originalPreview;
-            private readonly SimpleImageNode     changeArrow;
+            private readonly ImageNode           changeArrow;
             private readonly DyeColorPreviewNode preview;
 
-            public unsafe DyeChannelNode
+            public DyeChannelNode
             (
                 int    channel,
                 Action selected
@@ -794,7 +790,7 @@ public sealed partial class BetterGlamourManagement
                     String = LuminaWrapper.GetAddonText(channel == 0 ? 15970U : 15971U),
                     Position = new(28f, 6f),
                     FontSize = 12,
-                    TextColor = ColorHelper.GetColor(50)
+                    TextColorID = 50
                 };
                 label.AttachNode(this);
                 originalPreview = new(true);
@@ -812,9 +808,9 @@ public sealed partial class BetterGlamourManagement
                 preview = new(true);
                 preview.AttachNode(this);
                 CollisionNode.ShowClickableCursor = true;
-                CollisionNode.AddEvent(AtkEventType.MouseClick, (_, _, _, _, eventData) =>
+                CollisionNode.AddEvent(AtkEventType.MouseClick, args =>
                 {
-                    if (eventData is not null && eventData->IsLeftClick)
+                    if (args.IsLeftClick)
                         selected();
                 });
             }
@@ -854,11 +850,11 @@ public sealed partial class BetterGlamourManagement
             }
         }
 
-        private sealed class DyeSourceNode : SimpleComponentNode
+        private sealed class DyeSourceNode : CustomComponentNode
         {
-            private readonly SimpleNineGridNode        background;
+            private readonly NineGridNode              background;
             private readonly BetterGlamourItemIconNode icon;
-            private readonly SimpleImageNode           emptySlot;
+            private readonly ImageNode                 emptySlot;
             private readonly TextNode                  name;
             private readonly TextNode                  count;
 
@@ -914,14 +910,14 @@ public sealed partial class BetterGlamourManagement
                 if (!hasItem)
                     return;
                 icon.SetItem(itemID);
-                name.String    = GetItemName(itemID);
-                name.TextColor = ColorHelper.GetColor(ItemUtil.GetItemRarityColorType(itemID));
+                name.String      = GetItemName(itemID);
+                name.TextColorID = ItemUtil.GetItemRarityColorType(itemID);
                 var inventory = InventoryManager.Instance();
                 var quantity = inventory == null ? 0 : inventory->GetInventoryItemCount(itemID, checkEquipped: false, checkArmory: false);
-                count.String    = quantity == 0
+                count.String      = quantity == 0
                     ? OmniLoc.Get("Feature.BetterGlamourManagement.DyePicker.MissingDye")
                     : string.Format(OmniLoc.Get("Feature.BetterGlamourManagement.DyePicker.Quantity"), quantity);
-                count.TextColor = quantity == 0 ? ColorHelper.GetColor(15) : ColorHelper.GetColor(2);
+                count.TextColorID = quantity == 0 ? 15U : 2U;
             }
 
             protected override void OnSizeChanged()

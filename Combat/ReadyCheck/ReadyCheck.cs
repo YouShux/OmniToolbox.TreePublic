@@ -15,7 +15,7 @@ using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.UI.Theme;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 using ContentFinderCondition = Lumina.Excel.Sheets.ContentFinderCondition;
 
 namespace OmniToolbox.TreePublic;

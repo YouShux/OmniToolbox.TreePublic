@@ -5,14 +5,9 @@ using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.Services.Controllers;
-using KamiToolKit.UI;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.Core.Enums;
-using KamiToolKit.UI.Nodes.Components;
-using KamiToolKit.UI.Nodes.Simplified;
-using KamiToolKit.UI.Overlays.UiOverlay;
+using AddonToolkit.Enums;
+using AddonToolkit.Nodes;
+using AddonToolkit.Overlay;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
@@ -22,7 +17,7 @@ using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.Items;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 using ContentFinderConditionSheet = Lumina.Excel.Sheets.ContentFinderCondition;
 using InstanceContentSheet = Lumina.Excel.Sheets.InstanceContent;
 
@@ -61,7 +56,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
     private readonly System.Action      saveConfig;
     private readonly ItemPreviewService itemPreviewService;
     private LootWindow?                 window;
-    private NativeOverlayController?    overlayController;
+    private OverlayScope?               overlayScope;
     private DutyLootTodoOverlayNode?    todoOverlayNode;
     private uint                        activeDutyID;
     private bool                        exchangeDataPending;
@@ -104,15 +99,15 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
             window = null;
         });
 
-        overlayController = new();
-        todoOverlayNode   = new(this);
-        overlayController.AddNode(todoOverlayNode);
+        overlayScope    = new();
+        todoOverlayNode = new(this);
+        overlayScope.Add(todoOverlayNode);
         lifetime.Add(() =>
         {
             todoOverlayNode?.HideButtonNow();
             todoOverlayNode = null;
-            overlayController?.Dispose();
-            overlayController = null;
+            overlayScope?.Dispose();
+            overlayScope = null;
         });
 
         InitializeFinderButtons(lifetime);
@@ -231,27 +226,28 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
     // 该图层原生位于所有普通窗口（DepthLayer 4+）之下，遮挡时由游戏原生像素级裁剪且自动拦截点击。
     private sealed class DutyLootTodoOverlayNode : OverlayNode
     {
-        private readonly IconButtonNode todoButton;
-        private uint                    cachedDutyConditionID;
-        private byte[]                  cachedDutyNameUTF8 = [];
+        private readonly ButtonNode todoButton;
+        private uint                cachedDutyConditionID;
+        private byte[]              cachedDutyNameUTF8 = [];
 
         public DutyLootTodoOverlayNode(DutyLootPreview module)
         {
             todoButton = new()
             {
-                IconId = DUTY_LOOT_ICON_ID,
+                ButtonStyle = ButtonStyle.IconFrame,
+                ShowBackground = false,
+                IconID = DUTY_LOOT_ICON_ID,
                 Size = new(44f, 44f),
                 OnClick = module.ToggleWindow,
                 IsVisible = false
             };
-            todoButton.BackgroundNode.IsVisible = false;
             todoButton.SetTextTooltip(OmniLoc.Get("Feature.DutyLootPreview.ButtonTooltip"));
             todoButton.AttachNode(this);
         }
 
-        public override OverlayLayer OverlayLayer => OverlayLayer.BehindUserInterface;
+        public override OverlayLayer Layer => OverlayLayer.BehindUserInterface;
 
-        public override bool HideWithNativeUi => false;
+        public override OverlayVisibility Visibility { get; set; } = OverlayVisibility.Always;
 
         public void HideButtonNow()
         {
@@ -394,7 +390,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
         Func<bool>                         hasSelectedDuty
     )
     {
-        TextButtonNode? button = null;
+        ButtonNode? button = null;
         var buttonTheme = -1;
         var controller = new AddonController
         {
@@ -442,9 +438,9 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                     var theme = (int)AtkStage.Instance()->AtkUIColorHolder->ActiveColorThemeType;
                     if (buttonTheme != theme)
                     {
-                        ((SimpleNineGridNode)button.BackgroundNode).TexturePath = "ui/uld/ButtonA.tex";
-                        button.LabelNode.TextColor                              = ColorHelper.GetColor(50);
-                        button.LabelNode.TextOutlineColor                       = ColorHelper.GetColor(7);
+                        button.BackgroundNode.TexturePath       = "ui/uld/ButtonA.tex";
+                        button.LabelNode.TextColorID            = 50;
+                        button.LabelNode.TextOutlineColorID     = 7;
                         button.LabelNode.TextFlags                              = theme == 0
                             ? button.LabelNode.TextFlags | TextFlags.Emboss
                             : button.LabelNode.TextFlags & ~TextFlags.Emboss;

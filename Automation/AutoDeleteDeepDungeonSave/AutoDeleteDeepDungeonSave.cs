@@ -8,7 +8,7 @@ using OmenTools.Interop.Game.Helpers;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 using TreeTools.Threading;
 
 namespace OmniToolbox.TreePublic;

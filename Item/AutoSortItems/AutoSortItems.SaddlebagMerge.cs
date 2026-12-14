@@ -5,19 +5,15 @@ using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Services.Controllers;
-using KamiToolKit.UI;
-using KamiToolKit.UI.Nodes.Components;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.Nodes;
 using Lumina.Excel.Sheets;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
 using OmenTools.OmenService;
+using OmniToolbox.NativeUI;
 using OmniToolbox.Notifications;
-using TreeToolKit;
 using TreeTools.Threading;
-using ByteColorExtensions = KamiToolKit.Core.Extensions.ByteColorExtensions;
 
 namespace OmniToolbox.TreePublic;
 
@@ -43,7 +39,7 @@ public sealed unsafe partial class AutoSortItems
         string          addonName
     )
     {
-        TextButtonNode? button = null;
+        ButtonNode? button = null;
         var attachedAddonAddress = nint.Zero;
         var appliedTheme = -1;
         var appliedTextureResource = nint.Zero;
@@ -671,7 +667,7 @@ public sealed unsafe partial class AutoSortItems
 
     private static void ApplySaddlebagButtonStyle
     (
-        TextButtonNode      button,
+        ButtonNode          button,
         AtkUnitBase*        addon,
         AtkComponentButton* nativeButton,
         int                 theme
@@ -723,19 +719,19 @@ public sealed unsafe partial class AutoSortItems
             button.LabelNode.FontSize         = label->FontSize;
             button.LabelNode.AlignmentType    = label->AlignmentType;
             button.LabelNode.TextFlags        = label->TextFlags;
-            button.LabelNode.TextColor        = ByteColorExtensions.ToVector4(label->TextColor);
-            button.LabelNode.TextOutlineColor = ByteColorExtensions.ToVector4(label->EdgeColor);
+            button.LabelNode.TextColor        = label->TextColor.ToVector4();
+            button.LabelNode.TextOutlineColor = label->EdgeColor.ToVector4();
         }
         else
         {
-            button.LabelNode.TextColor        = ColorHelper.GetColor(50);
-            button.LabelNode.TextOutlineColor = ColorHelper.GetColor(7);
-            button.LabelNode.TextFlags        = theme == 0
+            button.LabelNode.TextColorID        = 50;
+            button.LabelNode.TextOutlineColorID = 7;
+            button.LabelNode.TextFlags          = theme == 0
                 ? button.LabelNode.TextFlags | TextFlags.Emboss
                 : button.LabelNode.TextFlags & ~TextFlags.Emboss;
         }
 
-        if (button.BackgroundNode is SimpleNineGridNode texture)
+        if (button.BackgroundNode is { } texture)
         {
             var background = GetButtonBackgroundNode(nativeButton);
             var grid = background is null ? null : background->GetAsAtkNineGridNode();
@@ -748,13 +744,13 @@ public sealed unsafe partial class AutoSortItems
                 var path = part.LoadedPath;
                 if (path.Length > 0)
                 {
-                    texture.PartsList[0]->LoadTexture(path, resolveTheme: false);
+                    texture.LoadTexture(path, resolveTheme: false);
                     texture.TextureCoordinates = new(part.U, part.V);
                     texture.TextureSize        = new(part.Width, part.Height);
                     texture.Offsets            = new(grid->TopOffset, grid->BottomOffset, grid->LeftOffset, grid->RightOffset);
                     texture.BlendMode          = grid->BlendMode;
                     texture.PartsRenderType    = grid->PartsTypeRenderType;
-                    texture.Color              = ByteColorExtensions.ToVector4(background->Color);
+                    texture.Color              = background->Color.ToVector4();
                     return;
                 }
             }

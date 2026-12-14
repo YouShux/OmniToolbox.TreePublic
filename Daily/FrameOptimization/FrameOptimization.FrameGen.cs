@@ -64,6 +64,50 @@ public sealed partial class FrameOptimization
         public Vector3          CameraUp;
         public Vector3          CameraRight;
         public Vector3          CameraForward;
+        public Matrix4x4        ViewMatrix;
+        public Matrix4x4        ProjectionMatrix;
+        public bool             HasCameraMatrices;
+    }
+
+    internal sealed class CameraSnapshot
+    (
+        float     fovY,
+        float     nearPlane,
+        float     farPlane,
+        bool      infiniteFar,
+        Vector3   position,
+        Vector3   up,
+        Vector3   right,
+        Vector3   forward,
+        Matrix4x4 viewMatrix,
+        Matrix4x4 projectionMatrix,
+        bool      hasMatrices
+    )
+    {
+        public static readonly CameraSnapshot Default = new(
+            1.0f,
+            0.1f,
+            1000.0f,
+            false,
+            Vector3.Zero,
+            Vector3.UnitY,
+            Vector3.UnitX,
+            -Vector3.UnitZ,
+            Matrix4x4.Identity,
+            Matrix4x4.Identity,
+            hasMatrices: false);
+
+        public float     FovY             { get; } = fovY;
+        public float     NearPlane        { get; } = nearPlane;
+        public float     FarPlane         { get; } = farPlane;
+        public bool      InfiniteFar      { get; } = infiniteFar;
+        public Vector3   Position         { get; } = position;
+        public Vector3   Up               { get; } = up;
+        public Vector3   Right            { get; } = right;
+        public Vector3   Forward          { get; } = forward;
+        public Matrix4x4 ViewMatrix       { get; } = viewMatrix;
+        public Matrix4x4 ProjectionMatrix { get; } = projectionMatrix;
+        public bool      HasMatrices      { get; } = hasMatrices;
     }
 
     internal sealed unsafe class FrameGenFrameMailbox
@@ -125,26 +169,9 @@ public sealed partial class FrameOptimization
             }
         }
 
-        public static bool TrySampleCamera
-        (
-            out float   fovY,
-            out float   nearPlane,
-            out float   farPlane,
-            out bool    infiniteFar,
-            out Vector3 position,
-            out Vector3 up,
-            out Vector3 right,
-            out Vector3 forward
-        )
+        public static bool TrySampleCamera(out CameraSnapshot snapshot)
         {
-            fovY        = 1.0f;
-            nearPlane   = 0.1f;
-            farPlane    = 1000.0f;
-            infiniteFar = false;
-            position    = Vector3.Zero;
-            up          = Vector3.UnitY;
-            right       = Vector3.UnitX;
-            forward     = Vector3.UnitZ;
+            snapshot = CameraSnapshot.Default;
 
             var camMgr = CameraManager.Instance();
             var sceneCam = camMgr != null ? camMgr->CurrentCamera : null;
@@ -154,27 +181,48 @@ public sealed partial class FrameOptimization
                 return false;
             }
 
-            fovY        = renderCam->FoV;
-            nearPlane   = renderCam->NearPlane;
-            farPlane    = renderCam->FarPlane;
-            infiniteFar = !renderCam->FiniteFarPlane;
+            var fovY = renderCam->FoV;
+            var nearPlane = renderCam->NearPlane;
+            var farPlane = renderCam->FarPlane;
+            var infiniteFar = !renderCam->FiniteFarPlane;
 
-            var view = renderCam->ViewMatrix;
+            var view = (Matrix4x4)renderCam->ViewMatrix;
+            var proj = (Matrix4x4)renderCam->ProjectionMatrix;
             var origin = (Vector3)renderCam->Origin;
             var rVec = SafeNormalize(new Vector3(view.M11, view.M21, view.M31), Vector3.UnitX);
             var uVec = SafeNormalize(new Vector3(view.M12, view.M22, view.M32), Vector3.UnitY);
-            var fVec = SafeNormalize(new Vector3(view.M13, view.M23, view.M33), Vector3.UnitZ);
+            var fVec = SafeNormalize(new Vector3(view.M13, view.M23, view.M33), -Vector3.UnitZ);
             if (Vector3.Dot(fVec, (Vector3)sceneCam->LookAtVector - origin) < 0f)
             {
                 fVec = -fVec;
             }
 
-            position = origin;
-            right    = rVec;
-            up       = uVec;
-            forward  = fVec;
+            var hasMatrices = IsFiniteMatrix(in view) &&
+                IsFiniteMatrix(in proj) &&
+                MathF.Abs(proj.M11) > 1e-4f &&
+                MathF.Abs(proj.M22) > 1e-4f &&
+                MathF.Abs(proj.M34) > 0.5f;
+
+            snapshot = new(
+                fovY,
+                nearPlane,
+                farPlane,
+                infiniteFar,
+                origin,
+                uVec,
+                rVec,
+                fVec,
+                hasMatrices ? view : Matrix4x4.Identity,
+                hasMatrices ? proj : Matrix4x4.Identity,
+                hasMatrices);
             return true;
         }
+
+        internal static bool IsFiniteMatrix(in Matrix4x4 matrix) =>
+            float.IsFinite(matrix.M11) && float.IsFinite(matrix.M12) && float.IsFinite(matrix.M13) && float.IsFinite(matrix.M14) &&
+            float.IsFinite(matrix.M21) && float.IsFinite(matrix.M22) && float.IsFinite(matrix.M23) && float.IsFinite(matrix.M24) &&
+            float.IsFinite(matrix.M31) && float.IsFinite(matrix.M32) && float.IsFinite(matrix.M33) && float.IsFinite(matrix.M34) &&
+            float.IsFinite(matrix.M41) && float.IsFinite(matrix.M42) && float.IsFinite(matrix.M43) && float.IsFinite(matrix.M44);
 
         private static Vector3 SafeNormalize
         (
@@ -1004,6 +1052,10 @@ public sealed partial class FrameOptimization
         private nint          featureHandle;
         private ulong         frameID;
         private bool          firstFrame = true;
+        private bool          hasPreviousCamera;
+        private Matrix4x4     previousViewMatrix = Matrix4x4.Identity;
+        private Vector3       previousCameraOrigin;
+        private Matrix4x4     previousProjectionMatrix = Matrix4x4.Identity;
         private Matrix4x4*    matrixBuffer;
         private D3D12Twin?    sceneTwin;
         private D3D12Twin?    depthTwin;
@@ -1052,10 +1104,12 @@ public sealed partial class FrameOptimization
             bridge = new(device11);
             try
             {
-                matrixBuffer    = (Matrix4x4*)NativeMemory.Alloc((nuint)(3 * sizeof(Matrix4x4)));
+                matrixBuffer    = (Matrix4x4*)NativeMemory.Alloc((nuint)(5 * sizeof(Matrix4x4)));
                 matrixBuffer[0] = Matrix4x4.Identity;
                 matrixBuffer[1] = Matrix4x4.Identity;
                 matrixBuffer[2] = Matrix4x4.Identity;
+                matrixBuffer[3] = Matrix4x4.Identity;
+                matrixBuffer[4] = Matrix4x4.Identity;
 
                 runtime.AcquireSession(bridge.Device12, []);
                 sessionAcquired = true;
@@ -1169,17 +1223,103 @@ public sealed partial class FrameOptimization
 
             var ys = 1f / MathF.Tan(safeFov * 0.5f);
             var xs = ys / safeAspect;
-            var a = useInfinite ? 0f : -safeNear / (safeFar - safeNear);
+            var a = useInfinite ? 0f : safeNear / (safeFar - safeNear);
             var b = useInfinite ? safeNear : safeFar * safeNear / (safeFar - safeNear);
 
+            // FFXIV 使用右手系反向深度投影（M34 = -1，近平面映射到 1，远平面映射到 0）。
             projMat = new Matrix4x4(
                 xs, 0f, 0f, 0f,
                 0f, ys, 0f, 0f,
-                0f, 0f, a,  1f,
+                0f, 0f, a,  -1f,
                 0f, 0f, b,  0f);
             if (!Matrix4x4.Invert(projMat, out invProj))
             {
                 invProj = Matrix4x4.Identity;
+            }
+        }
+
+        // 以当前相机原点为中心求 View_curr -> View_prev，避免大世界坐标直接求逆产生的 FP32 精度损失。
+        internal static Matrix4x4 ComputeViewToPrevView
+        (
+            in Matrix4x4 currentView,
+            in Vector3   currentOrigin,
+            in Matrix4x4 previousView,
+            in Vector3   previousOrigin
+        )
+        {
+            var currRotT = new Matrix4x4(
+                currentView.M11, currentView.M21, currentView.M31, 0f,
+                currentView.M12, currentView.M22, currentView.M32, 0f,
+                currentView.M13, currentView.M23, currentView.M33, 0f,
+                0f,              0f,              0f,              1f);
+            var prevRot = new Matrix4x4(
+                previousView.M11, previousView.M12, previousView.M13, 0f,
+                previousView.M21, previousView.M22, previousView.M23, 0f,
+                previousView.M31, previousView.M32, previousView.M33, 0f,
+                0f,               0f,               0f,               1f);
+            var delta = currRotT * prevRot;
+            var translation = Vector3.TransformNormal(currentOrigin - previousOrigin, prevRot);
+            delta.M41 = translation.X;
+            delta.M42 = translation.Y;
+            delta.M43 = translation.Z;
+            delta.M44 = 1f;
+            return delta;
+        }
+
+        internal static void BuildFrameMatrices
+        (
+            in FrameGenFrameInputs frame,
+            float                  aspect,
+            bool                   reset,
+            bool                   hasPrevious,
+            in Matrix4x4           prevView,
+            in Vector3             prevOrigin,
+            in Matrix4x4           prevProj,
+            out Matrix4x4          viewToClip,
+            out Matrix4x4          clipToView,
+            out Matrix4x4          clipToPrevClip,
+            out Matrix4x4          prevClipToClip,
+            out float              safeFov,
+            out float              safeNear,
+            out float              safeFar
+        )
+        {
+            BuildReverseZProjection(
+                frame.CameraFovY,
+                aspect,
+                frame.CameraNear,
+                frame.CameraFar,
+                frame.InfiniteFar,
+                out viewToClip,
+                out clipToView,
+                out safeFov,
+                out safeNear,
+                out safeFar);
+
+            if (frame.HasCameraMatrices &&
+                FrameGenFrameMailbox.IsFiniteMatrix(in frame.ProjectionMatrix) &&
+                Matrix4x4.Invert(frame.ProjectionMatrix, out var invertedProj) &&
+                FrameGenFrameMailbox.IsFiniteMatrix(in invertedProj))
+            {
+                viewToClip = frame.ProjectionMatrix;
+                clipToView = invertedProj;
+            }
+
+            clipToPrevClip = Matrix4x4.Identity;
+            prevClipToClip = Matrix4x4.Identity;
+            if (reset || !hasPrevious || !frame.HasCameraMatrices)
+            {
+                return;
+            }
+
+            var viewToPrevView = ComputeViewToPrevView(in frame.ViewMatrix, in frame.CameraPosition, in prevView, in prevOrigin);
+            var candidate = clipToView * viewToPrevView * prevProj;
+            if (FrameGenFrameMailbox.IsFiniteMatrix(in candidate) &&
+                Matrix4x4.Invert(candidate, out var candidateInverse) &&
+                FrameGenFrameMailbox.IsFiniteMatrix(in candidateInverse))
+            {
+                clipToPrevClip = candidate;
+                prevClipToClip = candidateInverse;
             }
         }
 
@@ -1269,17 +1409,33 @@ public sealed partial class FrameOptimization
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
             var aspect = (float)width / Math.Max(1U, height);
-            BuildReverseZProjection(
-                frame.CameraFovY,
+            BuildFrameMatrices(
+                in frame,
                 aspect,
-                frame.CameraNear,
-                frame.CameraFar,
-                frame.InfiniteFar,
+                reset,
+                hasPreviousCamera,
+                in previousViewMatrix,
+                in previousCameraOrigin,
+                in previousProjectionMatrix,
                 out matrixBuffer[0],
                 out matrixBuffer[1],
+                out matrixBuffer[3],
+                out matrixBuffer[4],
                 out var safeFov,
                 out var safeNear,
                 out var safeFar);
+
+            if (frame.HasCameraMatrices)
+            {
+                previousViewMatrix       = frame.ViewMatrix;
+                previousCameraOrigin     = frame.CameraPosition;
+                previousProjectionMatrix = matrixBuffer[0];
+                hasPreviousCamera        = true;
+            }
+            else
+            {
+                hasPreviousCamera = false;
+            }
 
             NvNgxParameterProxy.SetD3D12Resource(evalParams, "DLSSG.Backbuffer\0"u8, scene.Resource);
             NvNgxParameterProxy.SetD3D12Resource(evalParams, "DLSSG.MVecs\0"u8, motionVectors.Resource);
@@ -1292,8 +1448,8 @@ public sealed partial class FrameOptimization
             NvNgxParameterProxy.SetVoidPointer(evalParams, "DLSSG.CameraViewToClip\0"u8, &matrixBuffer[0]);
             NvNgxParameterProxy.SetVoidPointer(evalParams, "DLSSG.ClipToCameraView\0"u8, &matrixBuffer[1]);
             NvNgxParameterProxy.SetVoidPointer(evalParams, "DLSSG.ClipToLensClip\0"u8, &matrixBuffer[2]);
-            NvNgxParameterProxy.SetVoidPointer(evalParams, "DLSSG.ClipToPrevClip\0"u8, &matrixBuffer[2]);
-            NvNgxParameterProxy.SetVoidPointer(evalParams, "DLSSG.PrevClipToClip\0"u8, &matrixBuffer[2]);
+            NvNgxParameterProxy.SetVoidPointer(evalParams, "DLSSG.ClipToPrevClip\0"u8, &matrixBuffer[3]);
+            NvNgxParameterProxy.SetVoidPointer(evalParams, "DLSSG.PrevClipToClip\0"u8, &matrixBuffer[4]);
 
             NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.JitterOffsetX\0"u8, frame.JitterX);
             NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.JitterOffsetY\0"u8, frame.JitterY);
@@ -1326,7 +1482,8 @@ public sealed partial class FrameOptimization
             NvNgxParameterProxy.SetUInt(evalParams, "DLSSG.AutomodeOverrideReset\0"u8, 0U);
             NvNgxParameterProxy.SetUInt(evalParams, "DLSSG.NotRenderingGameFrames\0"u8, 0U);
             NvNgxParameterProxy.SetUInt(evalParams, "DLSSG.OrthoProjection\0"u8, 0U);
-            NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.MvecInvalidValue\0"u8, 0f);
+            // Streamline sl::INVALID_FLOAT 语义，避免与静止像素的 0 运动矢量冲突。
+            NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.MvecInvalidValue\0"u8, float.MaxValue);
             NvNgxParameterProxy.SetUInt(evalParams, "DLSSG.MvecDilated\0"u8, 0U);
             NvNgxParameterProxy.SetUInt(evalParams, "DLSSG.MenuDetectionEnabled\0"u8, 0U);
             NvNgxParameterProxy.SetUInt(evalParams, "DLSSG.EnableInterp\0"u8, 1U);

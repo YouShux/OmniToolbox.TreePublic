@@ -1,8 +1,6 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.Core.Interfaces;
-using KamiToolKit.UI.Nodes.Components;
+using AddonToolkit.Interfaces;
+using AddonToolkit.Nodes;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
@@ -20,8 +18,8 @@ public sealed partial class LockedDutyPreview
         private static Action<LockedDutyPreviewRow>? OnWiki;
 
         private readonly TextNode       nameNode;
-        private readonly TextButtonNode primaryButton;
-        private readonly TextButtonNode wikiButton;
+        private readonly ButtonNode     primaryButton;
+        private readonly ButtonNode     wikiButton;
         private LockedDutyPreviewRow    item;
 
         public LockedDutyPreviewListItemNode()

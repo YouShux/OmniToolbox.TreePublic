@@ -2,12 +2,13 @@ using System.Drawing;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Interfaces;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Components;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.Classes;
+using AddonToolkit.Enums;
+using AddonToolkit.Interfaces;
+using AddonToolkit.Nodes;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
+using OmenTools.Interop.Game.Models;
 
 namespace OmniToolbox.TreePublic;
 
@@ -42,18 +43,18 @@ public sealed partial class BetterGlamourManagement
             right.SetRow(itemData.Right);
         }
 
-        private sealed class EquipmentCell : SimpleComponentNode
+        private sealed class EquipmentCell : CustomComponentNode
         {
             private readonly TextNode                    title;
             private readonly CollisionNode               titleInput;
             private readonly BetterGlamourItemIconNode   icon;
             private readonly BetterGlamourDyeColorNode[] dyes        = new BetterGlamourDyeColorNode[2];
-            private readonly TextureButtonNode           swapDyes;
+            private readonly ButtonNode                  swapDyes;
             private readonly CheckboxNode                highlights;
             private BetterGlamourEditorRow?              row;
             private bool                                 settingData;
 
-            public unsafe EquipmentCell()
+            public EquipmentCell()
             {
                 title = new()
                 {
@@ -62,13 +63,11 @@ public sealed partial class BetterGlamourManagement
                 };
                 title.AttachNode(this);
                 titleInput = new() { ShowClickableCursor = true };
-                AtkEventListener.Delegates.ReceiveEvent onItemClick = (_, _, _, _, eventData) =>
+                AtkEventCallback onItemClick = args =>
                 {
-                    if (eventData is null)
-                        return;
-                    if (eventData->IsLeftClick)
+                    if (args.IsLeftClick)
                         row?.OpenItem();
-                    else if (eventData->IsRightClick)
+                    else if (args.IsRightClick)
                     {
                         if (DalamudServices.KeyState[VirtualKey.CONTROL])
                             row?.UndoItem?.Invoke();
@@ -87,13 +86,13 @@ public sealed partial class BetterGlamourManagement
                     var channel = index;
                     var dye = new BetterGlamourDyeColorNode(2f, 0f, 0f);
                     dye.CollisionNode.ShowClickableCursor = true;
-                    dye.CollisionNode.AddEvent(AtkEventType.MouseClick, (_, _, _, _, eventData) =>
+                    dye.CollisionNode.AddEvent(AtkEventType.MouseClick, args =>
                     {
-                        if (!dye.IsEnabled || eventData is null)
+                        if (!dye.IsEnabled)
                             return;
-                        if (eventData->IsLeftClick)
+                        if (args.IsLeftClick)
                             row?.OpenDye?.Invoke(channel);
-                        else if (eventData->IsRightClick)
+                        else if (args.IsRightClick)
                         {
                             if (DalamudServices.KeyState[VirtualKey.CONTROL])
                                 row?.UndoDye?.Invoke(channel);
@@ -106,17 +105,16 @@ public sealed partial class BetterGlamourManagement
                 }
                 swapDyes = new()
                 {
-                    TexturePath = "ui/uld/ColorantButton.tex",
-                    TextureCoordinates = new(72f, 0f),
-                    TextureSize = new(36f, 36f),
+                    ButtonStyle = ButtonStyle.None,
+                    Texture = new TextureSlice("ui/uld/ColorantButton.tex", new(72f, 0f), new(36f, 36f)),
                     TextTooltip = LuminaWrapper.GetAddonText(15975),
                     OnClick = () => row?.SwapDyes?.Invoke()
                 };
                 swapDyes.AttachNode(this);
                 highlights = new()
                 {
-                    TruncateText = true,
-                    OnChecked = enabled =>
+                    DisableAutoResize = true,
+                    OnClick = enabled =>
                     {
                         if (!settingData)
                             row?.SetHighlights?.Invoke(enabled);

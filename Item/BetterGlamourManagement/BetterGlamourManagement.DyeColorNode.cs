@@ -1,21 +1,19 @@
 using System.Drawing;
 using Dalamud.Interface;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.Nodes;
 
 namespace OmniToolbox.TreePublic;
 
 public sealed partial class BetterGlamourManagement
 {
-    internal class BetterGlamourDyeColorNode : SimpleComponentNode
+    internal class BetterGlamourDyeColorNode : CustomComponentNode
     {
-        private readonly ColorImageNode         colorNode;
-        private readonly TextNode               noDyeLineNode;
-        private readonly SimpleClippingMaskNode clipNode;
-        private readonly SimpleImageNode        highlightNode;
-        private readonly SimpleImageNode        lowlightNode;
+        private readonly ImageNode        colorNode;
+        private readonly TextNode         noDyeLineNode;
+        private readonly ClippingMaskNode clipNode;
+        private readonly ImageNode        highlightNode;
+        private readonly ImageNode        lowlightNode;
         private readonly float                  colorInset;
         private readonly float                  highlightInset;
         private readonly float                  lowlightInset;
@@ -58,8 +56,8 @@ public sealed partial class BetterGlamourManagement
 
         public override Vector4 Color
         {
-            get => colorNode.Color;
-            set => colorNode.Color = value;
+            get => colorNode.FillColor;
+            set => colorNode.FillColor = value;
         }
 
         public bool IsSelected
@@ -131,9 +129,9 @@ public sealed partial class BetterGlamourManagement
             lowlightNode.IsVisible  = showBorder && !isSelected;
         }
 
-        private SimpleImageNode CreateBorder(Vector2 coordinates)
+        private ImageNode CreateBorder(Vector2 coordinates)
         {
-            var node = new SimpleImageNode
+            var node = new ImageNode
             {
                 TextureCoordinates = coordinates,
                 TextureSize = new(36f, 36f),

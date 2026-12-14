@@ -1,12 +1,10 @@
 using Dalamud.Game.ClientState.Keys;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Components;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.BaseTypes;
+using AddonToolkit.Nodes;
 using Lumina.Data;
 using OmenTools.Extensions;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -70,8 +68,8 @@ public sealed partial class BetterGlamourManagement
         private readonly List<HairColorSwatchNode>[] swatches            = [[], []];
         private readonly HairColorSwatchNode?[,]     previewNodes        = new HairColorSwatchNode?[2, 2];
         private readonly TextNode?[,]                previewLabels       = new TextNode?[2, 2];
-        private readonly SimpleImageNode?[]          selectionFrames     = new SimpleImageNode?[2];
-        private SimpleImageNode?                     hoverFrame;
+        private readonly ImageNode?[]                selectionFrames     = new ImageNode?[2];
+        private ImageNode?                           hoverFrame;
         private HairColorSwatchNode?                 hoveredSwatch;
         private Action<int, byte?>?                  onSelected;
         private Action<int>?                         onUndo;
@@ -87,7 +85,6 @@ public sealed partial class BetterGlamourManagement
             Size                  = new(340f, 360f);
             ContentPadding        = new(10f, 8f);
             RememberClosePosition = true;
-            CreateWindowNode      = static () => new WindowNode { ShowCloseButton = true };
         }
 
         public void OpenFor
@@ -224,13 +221,11 @@ public sealed partial class BetterGlamourManagement
                             if (ReferenceEquals(hoveredSwatch, swatch))
                                 SetHoveredSwatch(null);
                         });
-                        swatch.CollisionNode.AddEvent(AtkEventType.MouseClick, (_, _, _, _, eventData) =>
+                        swatch.CollisionNode.AddEvent(AtkEventType.MouseClick, args =>
                         {
-                            if (eventData is null)
-                                return;
-                            if (eventData->IsLeftClick)
+                            if (args.IsLeftClick)
                                 onSelected?.Invoke(paletteChannel, colorID);
-                            else if (eventData->IsRightClick)
+                            else if (args.IsRightClick)
                             {
                                 if (DalamudServices.KeyState[VirtualKey.CONTROL])
                                     onUndo?.Invoke(paletteChannel);
@@ -256,7 +251,7 @@ public sealed partial class BetterGlamourManagement
             NativeNodeDetach.UpdateNodeLists((AtkUnitBase*)this);
         }
 
-        private static SimpleImageNode CreateColorFrame(Vector2 size) => new()
+        private static ImageNode CreateColorFrame(Vector2 size) => new()
         {
             TexturePath = "ui/uld/CharaMake.tex",
             TextureCoordinates = new(428f, 180f),
@@ -341,16 +336,16 @@ public sealed partial class BetterGlamourManagement
             GRID_WIDTH * 2f + PANEL_GAP + 4f,
             Math.Max((colors[0].Length + COLUMN_COUNT - 1) / COLUMN_COUNT, (colors[1].Length + COLUMN_COUNT - 1) / COLUMN_COUNT) * SWATCH_HEIGHT + 58f);
 
-        private sealed class HairColorSwatchNode : SimpleComponentNode
+        private sealed class HairColorSwatchNode : CustomComponentNode
         {
-            private readonly ColorImageNode colorNode = new();
+            private readonly ImageNode colorNode = new();
 
             public HairColorSwatchNode() => colorNode.AttachNode(this);
 
             public override Vector4 Color
             {
-                get => colorNode.Color;
-                set => colorNode.Color = value;
+                get => colorNode.FillColor;
+                set => colorNode.FillColor = value;
             }
 
             protected override void OnSizeChanged()

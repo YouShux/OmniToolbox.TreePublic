@@ -2,17 +2,14 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.ContextMenu;
-using KamiToolKit.Core.Interfaces;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Components;
-using KamiToolKit.UI.Nodes.Layout;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.BaseTypes;
+using AddonToolkit.Interfaces;
+using AddonToolkit.Nodes;
 using OmenTools;
 using OmenTools.Extensions;
+using OmenTools.Interop.Game.Models;
 using OmniToolbox.Items;
-using ItemContextMenu = KamiToolKit.UI.ContextMenu.ContextMenu;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -35,7 +32,6 @@ public sealed unsafe partial class DutyLootPreview
             Subtitle         = string.Empty;
             Size             = new(350f, 519f);
             ContentPadding   = new(8f, 0f);
-            CreateWindowNode = static () => new WindowNode();
         }
 
         public void SetItems(List<LootItem> newItems)
@@ -55,10 +51,10 @@ public sealed unsafe partial class DutyLootPreview
                 ItemSpacing = 2f,
                 Position = ContentStartPosition,
                 Size = ContentSize,
-                ShowPlaceholderString = false,
+                ShowNoResultsPlaceholder = false,
                 AutoResetScroll = false,
-                Options = [],
-                OnOptionSelected = item =>
+                OptionsList = [],
+                OnItemSelected = item =>
                 {
                     if (item is not null)
                     {
@@ -110,8 +106,8 @@ public sealed unsafe partial class DutyLootPreview
             }
 
             // 当前组件通过空列表归零滚动，再替换结果，避免保留上一个副本的滚动位置。
-            list.Options = [];
-            list.Options = items;
+            list.OptionsList = [];
+            list.OptionsList = items;
             list.Update();
             var hasItems = items.Count != 0;
             list.IsVisible = hasItems;
@@ -126,11 +122,11 @@ public sealed unsafe partial class DutyLootPreview
     {
         public static float ItemHeight => 44f;
 
-        private readonly LootIconNode    icon;
-        private readonly TextNode        name;
-        private readonly SimpleImageNode favorite;
-        private readonly SimpleImageNode checkmark;
-        private readonly ItemContextMenu menu      = new();
+        private readonly LootIconNode      icon;
+        private readonly TextNode          name;
+        private readonly ImageNode         favorite;
+        private readonly ImageNode         checkmark;
+        private readonly NativeContextMenu menu      = new();
 
         public LootItemNode()
         {
@@ -196,16 +192,9 @@ public sealed unsafe partial class DutyLootPreview
             checkmark.IsVisible = DalamudServices.ClientState.IsLoggedIn && item.IsUnlocked;
         }
 
-        private void OnMouseClick
-        (
-            AtkEventListener* listener,
-            AtkEventType      eventType,
-            int               eventParam,
-            AtkEvent*         atkEvent,
-            AtkEventData*     eventData
-        )
+        private void OnMouseClick(AtkEventArgs args)
         {
-            if (eventData->MouseData.ButtonId != 1 || ItemData is not { } item ||
+            if (!args.IsRightClick || ItemData is not { } item ||
                 !DalamudServices.ClientState.IsLoggedIn)
             {
                 return;
@@ -251,19 +240,19 @@ public sealed unsafe partial class DutyLootPreview
                 }
             });
             menu.Open();
-            atkEvent->SetEventIsHandled();
+            args.SetHandled();
         }
 
-        protected override void Dispose(bool isNativeDestructor)
+        protected override void Dispose(bool disposing, bool isNativeDestructor)
         {
-            if (IsDisposed)
+            if (!disposing)
                 return;
 
             menu.Dispose();
-            base.Dispose(isNativeDestructor);
+            base.Dispose(disposing, isNativeDestructor);
         }
 
-        private sealed class LootIconNode : SimpleComponentNode
+        private sealed class LootIconNode : CustomComponentNode
         {
             private readonly IconNode iconNode = new();
 
@@ -280,7 +269,7 @@ public sealed unsafe partial class DutyLootPreview
                 uint itemID
             )
             {
-                iconNode.IconId = iconID;
+                iconNode.IconID = iconID;
                 ItemIconDyeIndicators.Apply(iconNode, itemID);
             }
 

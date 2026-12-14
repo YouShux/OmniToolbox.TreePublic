@@ -1,36 +1,35 @@
 using System.IO;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Enums;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.Enums;
+using AddonToolkit.Nodes;
 using Lumina.Data.Files;
 using Lumina.Excel.Sheets;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
 public sealed partial class BetterGlamourManagement
 {
-    internal sealed class BetterGlamourDyeSwatchNode : SimpleComponentNode
+    internal sealed class BetterGlamourDyeSwatchNode : CustomComponentNode
     {
         private static (string Path, long WriteTicks, bool Usable) metallicOverlayCache;
 
         private BetterGlamourDyeGridRow? row;
         private readonly ResNode         colorGroup;
-        private readonly SimpleImageNode colorNode;
-        private readonly SimpleImageNode metallicShadowNode;
-        private readonly SimpleImageNode metallicHighlightNode;
-        private readonly SimpleImageNode selectedNode;
-        private readonly SimpleImageNode selectedOutlineNode;
-        private readonly SimpleImageNode hoveredNode;
-        private readonly SimpleImageNode hoveredOutlineNode;
-        private readonly SimpleImageNode selectedCheckNode;
-        private readonly SimpleImageNode missingDyeNode;
+        private readonly ImageNode       colorNode;
+        private readonly ImageNode       metallicShadowNode;
+        private readonly ImageNode       metallicHighlightNode;
+        private readonly ImageNode       selectedNode;
+        private readonly ImageNode       selectedOutlineNode;
+        private readonly ImageNode       hoveredNode;
+        private readonly ImageNode       hoveredOutlineNode;
+        private readonly ImageNode       selectedCheckNode;
+        private readonly ImageNode       missingDyeNode;
 
-        public unsafe BetterGlamourDyeSwatchNode(int index)
+        public BetterGlamourDyeSwatchNode(int index)
         {
             colorGroup = new()
             {
@@ -119,16 +118,16 @@ public sealed partial class BetterGlamourManagement
                     SetHovered(true);
             });
             CollisionNode.AddEvent(AtkEventType.MouseOut, ClearHover);
-            CollisionNode.AddEvent(AtkEventType.MouseClick, (_, _, _, _, eventData) =>
+            CollisionNode.AddEvent(AtkEventType.MouseClick, args =>
             {
-                if (row is null || index >= row.Options.Count || eventData is null)
+                if (row is null || index >= row.Options.Count)
                     return;
-                if (eventData->IsLeftClick)
+                if (args.IsLeftClick)
                 {
                     ClearHover();
                     row.OnSelected(row.Options[index]);
                 }
-                else if (eventData->IsRightClick)
+                else if (args.IsRightClick)
                 {
                     ClearHover();
                     row.ContextRequested?.Invoke(row.Options[index]);
@@ -200,7 +199,7 @@ public sealed partial class BetterGlamourManagement
             return hasStain;
         }
 
-        private static bool HasUsableMetallicOverlay(SimpleImageNode metallicNode)
+        private static bool HasUsableMetallicOverlay(ImageNode metallicNode)
         {
             var loadedPath = metallicNode.TexturePath;
             if (loadedPath.Length == 0)
@@ -265,7 +264,7 @@ public sealed partial class BetterGlamourManagement
             }
         }
 
-        private static unsafe SimpleImageNode CreateMetallicLayer(bool highlight)
+        private static unsafe ImageNode CreateMetallicLayer(bool highlight)
         {
             var flags = highlight
                 ? (ImageNodeFlags)0x20 | ImageNodeFlags.FlipH | ImageNodeFlags.FlipV

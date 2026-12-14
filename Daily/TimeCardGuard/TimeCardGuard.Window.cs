@@ -2,7 +2,7 @@ using System.Globalization;
 using OmniToolbox.Config;
 using OmniToolbox.UI.Theme;
 using OmniToolbox.UI.Widgets;
-using TreeToolKit;
+using TreeTools.UI;
 
 namespace OmniToolbox.TreePublic;
 

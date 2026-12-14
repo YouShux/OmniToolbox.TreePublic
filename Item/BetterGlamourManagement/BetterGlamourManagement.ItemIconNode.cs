@@ -3,23 +3,18 @@ using Dalamud.Interface;
 using FFXIVClientStructs.FFXIV.Client.System.Input;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Components;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.Nodes;
 using Lumina.Text.ReadOnly;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
 using KernelTexture = FFXIVClientStructs.FFXIV.Client.Graphics.Kernel.Texture;
 using Item = Lumina.Excel.Sheets.Item;
 
-#pragma warning disable KTKExperimental_TextureImageNode
-
 namespace OmniToolbox.TreePublic;
 
 public sealed partial class BetterGlamourManagement
 {
-    internal sealed class BetterGlamourItemIconNode : SimpleComponentNode
+    internal sealed class BetterGlamourItemIconNode : CustomComponentNode
     {
         private readonly IconNode iconNode;
 
@@ -36,10 +31,10 @@ public sealed partial class BetterGlamourManagement
 
         public uint IconID
         {
-            get => iconNode.IconId;
+            get => iconNode.IconID;
             set
             {
-                iconNode.IconId = value;
+                iconNode.IconID = value;
                 ItemIconDyeIndicators.Apply(iconNode, 0);
             }
         }
@@ -51,7 +46,7 @@ public sealed partial class BetterGlamourManagement
             byte stain1 = 0
         )
         {
-            iconNode.IconId = LuminaWrapper.GetItemIconID(itemID);
+            iconNode.IconID = LuminaWrapper.GetItemIconID(itemID);
             ItemIconDyeIndicators.Apply(iconNode, itemID, stain0, stain1);
         }
 

@@ -1,9 +1,6 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Layout;
-using KamiToolKit.Core.Enums;
-using KamiToolKit.UI.Nodes.Components;
+using AddonToolkit.BaseTypes;
+using AddonToolkit.Nodes;
 using Lumina.Excel.Sheets;
 using OmenTools;
 using OmenTools.Extensions;
@@ -28,13 +25,13 @@ public sealed partial class ChocoboColorPreview
         private string                                                                  targetColorName            = string.Empty;
         private Vector4                                                                 targetColor;
         private TextNode?                                                               currentLabelNode;
-        private ColorImageNode?                                                         currentColorNode;
+        private ImageNode?                                                              currentColorNode;
         private TextNode?                                                               currentColorNameNode;
         private TextNode?                                                               targetLabelNode;
-        private ColorImageNode?                                                         targetColorNode;
+        private ImageNode?                                                              targetColorNode;
         private DropDownNode<Stain>?                                                    targetColorDropDown;
-        private TextButtonNode?                                                         previewButton;
-        private TextButtonNode?                                                         clearButton;
+        private ButtonNode?                                                             previewButton;
+        private ButtonNode?                                                             clearButton;
         private TextNode?                                                               fruitRequirementsLabelNode;
         private ListNode<ChocoboFruitRequirement, ChocoboFruitRequirementListItemNode>? fruitRequirementsListNode;
         private TextNode?                                                               feedOrderLabelNode;
@@ -55,7 +52,6 @@ public sealed partial class ChocoboColorPreview
             Size                       = new(420f, 390f);
             ContentPadding             = new(8f, 0f);
             RememberClosePosition      = false;
-            CreateWindowNode           = static () => new WindowNode { ShowCloseButton = false };
             RespectCloseAll            = false;
             DisableClose               = true;
             EnableContextMenu          = false;
@@ -70,6 +66,9 @@ public sealed partial class ChocoboColorPreview
             Span<AtkValue> atkValueSpan
         )
         {
+            if (WindowNode is not null)
+                WindowNode.ShowCloseButton = false;
+
             var source = AddonHelper.GetByName("Buddy");
             if (source != null && source->WindowNode != null)
                 addon->SetScale(source->WindowNode->GetScale().X / AtkUnitBase.GetGlobalUIScale(), true);
@@ -133,9 +132,9 @@ public sealed partial class ChocoboColorPreview
             fruitRequirementsListNode = new()
             {
                 ItemSpacing = 0f,
-                ShowPlaceholderString = false,
+                ShowNoResultsPlaceholder = false,
                 AutoResetScroll = false,
-                Options = fruitRequirements
+                OptionsList = fruitRequirements
             };
             fruitRequirementsListNode.AttachNode(this);
 
@@ -156,9 +155,9 @@ public sealed partial class ChocoboColorPreview
             feedOrderListNode = new()
             {
                 ItemSpacing = 0f,
-                ShowPlaceholderString = false,
+                ShowNoResultsPlaceholder = false,
                 AutoResetScroll = false,
-                Options = feedOrder
+                OptionsList = feedOrder
             };
             feedOrderListNode.AttachNode(this);
 
@@ -210,7 +209,7 @@ public sealed partial class ChocoboColorPreview
         {
             if (currentColorNode is not null)
             {
-                currentColorNode.Color = currentColor;
+                currentColorNode.FillColor = currentColor;
             }
 
             if (currentColorNameNode is not null)
@@ -220,7 +219,7 @@ public sealed partial class ChocoboColorPreview
 
             if (targetColorNode is not null)
             {
-                targetColorNode.Color = targetColor;
+                targetColorNode.FillColor = targetColor;
             }
 
             if (targetColorDropDown is not null)
@@ -230,7 +229,7 @@ public sealed partial class ChocoboColorPreview
 
             if (fruitRequirementsListNode is not null)
             {
-                fruitRequirementsListNode.Options     = fruitRequirements;
+                fruitRequirementsListNode.OptionsList = fruitRequirements;
                 fruitRequirementsListNode.IsVisible   = fruitRequirements.Count > 0;
             }
 
@@ -241,7 +240,7 @@ public sealed partial class ChocoboColorPreview
 
             if (feedOrderListNode is not null)
             {
-                feedOrderListNode.Options     = feedOrder;
+                feedOrderListNode.OptionsList = feedOrder;
                 feedOrderListNode.IsVisible   = feedOrder.Count > 0;
             }
         }

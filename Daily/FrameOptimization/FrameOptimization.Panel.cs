@@ -104,8 +104,10 @@ public sealed partial class FrameOptimization
         var helpSize = OmniControls.HelpIconSize();
         var profile = ResolveCurrentProfile();
 
-        DrawStatusSummary(in profile);
-        DrawSectionDivider();
+        if (DrawStatusSummary(in profile))
+        {
+            DrawSectionDivider();
+        }
 
         using (ImRaii.PushStyle(ImGuiStyleVar.CellPadding, new Vector2(OmniTheme.Scale(6f), OmniTheme.Scale(4f))))
         {
@@ -226,157 +228,58 @@ public sealed partial class FrameOptimization
         float   helpSpacing
     ) => OmniControls.MeasureGroup([OmniTextMeasurements.Measure(label), helpSize], helpSpacing).X;
 
-    private void DrawStatusSummary(in EffectiveProfile profile)
+    private bool DrawStatusSummary(in EffectiveProfile profile)
     {
         var textColor = OmniTheme.Tokens.Text;
         var subtleText = new Vector4(textColor.X, textColor.Y, textColor.Z, 0.78f);
         var backend = selectedBackend;
+        var drewAny = false;
 
-        string hardwareText;
-        var hardwareColor = textColor;
-        if (hardwareInfo is { } hw)
+        void SpaceBeforeNext()
         {
-            var techText = ResolveHardwareTechLabel(in hw, in profile, backend);
-            hardwareText = string.Format(
-                Text("StatusHardware"),
-                hw.GPUName.Length > 0 ? hw.GPUName : "?",
-                techText);
-        }
-        else
-        {
-            hardwareText  = Text("StatusHardwareDetecting");
-            hardwareColor = subtleText;
-        }
-
-        if (!IsEnabled || pacingController is null)
-        {
-            OmniControls.TextWrapped(hardwareColor, hardwareText);
-            DrawHardwareCompatibilityWarning(backend, subtleText);
-            DrawActiveRuntimeBars(backend, in profile);
-            return;
-        }
-
-        var (upscaleText, upscaleColor) = ResolveUpscalerStatusDisplay(in profile, backend, subtleText);
-
-        using (var table = OmniControls.SettingsTable(
-            "##frameOptStatusTable",
-            [OmniTextMeasurements.Measure(hardwareText), OmniTextMeasurements.Measure(upscaleText)],
-            ["##hardware", "##upscaler"],
-            columnsPerRow: 2,
-            flags: ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX))
-        {
-            if (table)
+            if (drewAny)
             {
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
-                OmniControls.TextWrapped(hardwareColor, hardwareText);
-                ImGui.TableNextColumn();
-                OmniControls.TextWrapped(upscaleColor, upscaleText);
+                ImGui.Spacing();
             }
+
+            drewAny = true;
         }
 
-        DrawHardwareCompatibilityWarning(backend, subtleText);
-        if (backend == UpscaleBackend.IntelXeSS && temporalController is { Backend: UpscaleBackend.IntelXeSS, DriverOldWarning: true })
+        if (DrawHardwareCompatibilityWarning(backend, subtleText))
         {
-            ImGui.Spacing();
+            drewAny = true;
+        }
+
+        if (backend == UpscaleBackend.NvidiaDLSS &&
+            hardwareInfo is { IsNvidiaRTX: true, DLSSFileVersion.Length: 0 } &&
+            !profile.UsesD3D12DLSS)
+        {
+            SpaceBeforeNext();
+            OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("StatusNoDLSSFile"));
+        }
+
+        if (IsEnabled && backend == UpscaleBackend.IntelXeSS &&
+            temporalController is { Backend: UpscaleBackend.IntelXeSS, DriverOldWarning: true })
+        {
+            SpaceBeforeNext();
             OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("StatusXeSSOldDriver"));
         }
 
-        DrawActiveRuntimeBars(backend, in profile);
-
-        var shownFPS = renderedFPS * pacingController.FrameMultiplier;
-        var frameTimeText = pacingController.FrameTimeP50MS > 0f
-            ? string.Format(
-                Text("StatusFrameTime"),
-                pacingController.FrameTimeP50MS,
-                OmniNumberFormatter.FormatMilliseconds(pacingController.FrameTimeP99MS, "0.0"))
-            : string.Empty;
-        var capShown = pacingController.GetCurrentCap().Shown;
-        var capText = capShown > 0f
-            ? string.Format(Text(profile.FrameCapAuto ? "StatusCapAuto" : "StatusCapManual"), capShown)
-            : Text("StatusCapOff");
-
-        var refreshText = pacingController.RefreshLockActive
-            ? string.Format(Text("StatusRefreshLockOn"), pacingController.RefreshHz)
-            : pacingController.VRRForGame == true
-                ? string.Format(
-                    Text(hardwareInfo?.Vendor switch
-                    {
-                        GPUVendor.Nvidia => "StatusGSync",
-                        GPUVendor.Intel  => "StatusAdaptiveSync",
-                        _                => "StatusFreeSync"
-                    }),
-                    pacingController.RefreshHz)
-                : string.Format(Text("StatusFixedRefresh"), pacingController.RefreshHz);
-
-        var latencyLabel = backend switch
+        if (IsEnabled && ResolveActionableUpscalerNotice(in profile, backend, subtleText) is { } notice)
         {
-            UpscaleBackend.AmdFSR    => ResolveAMDLatencyStatusLabel(in profile, capShown),
-            UpscaleBackend.IntelXeSS => capShown > 0f ? Text("AntiLag.Generic") : Text("Reflex.Off"),
-            _                        => GetReflexLabel(profile.Reflex)
-        };
+            SpaceBeforeNext();
+            OmniControls.TextWrapped(notice.Color, notice.Text);
+        }
 
-        ImGui.Spacing();
-        OmniControls.TextWrapped(
-            subtleText,
-            string.Format(
-                Text("StatusPacing"),
-                shownFPS,
-                latencyLabel,
-                capText,
-                refreshText,
-                frameTimeText));
+        if (DrawActiveRuntimeBars(backend, in profile, drewAny))
+        {
+            drewAny = true;
+        }
+
+        return drewAny;
     }
 
-    private string ResolveHardwareTechLabel
-    (
-        in GPUDetectionResult hw,
-        in EffectiveProfile   profile,
-        UpscaleBackend        backend
-    )
-    {
-        if (backend == UpscaleBackend.AmdFSR)
-        {
-            if (profile.FSREngine == AmdFSREngine.DX12FSR4)
-            {
-                if (temporalController is { ExecutionMode: TemporalExecutionMode.FSR4DX12, ActiveRuntimeLabel.Length: > 0 } activeFSR4)
-                {
-                    return activeFSR4.ActiveRuntimeLabel;
-                }
-
-                return fsr4FileVersion.Length > 0
-                    ? $"FSR 4 ({fsr4FileVersion} · DX12)"
-                    : Text("StatusFSR4Missing");
-            }
-
-            return Text("StatusFSRBackend");
-        }
-
-        if (backend == UpscaleBackend.IntelXeSS)
-        {
-            var useD3D12 = IsXeSSD3D12Mode();
-            var version = useD3D12 ? xessDX12Version : xessDX11Version;
-            if (version.Length > 0)
-            {
-                return useD3D12 ? $"XeSS {version} (DX12)" : $"XeSS {version}";
-            }
-
-            return Text("StatusXeSSMissing");
-        }
-
-        if (profile.UsesD3D12DLSS)
-        {
-            return hw.DLSSFileVersion.Length > 0
-                ? $"DLSS {hw.DLSSFileVersion} (DX12)"
-                : "DLSS (DX12)";
-        }
-
-        return hw.DLSSFileVersion.Length > 0
-            ? $"DLSS {hw.DLSSFileVersion}"
-            : Text("StatusNoDLSSFile");
-    }
-
-    private void DrawHardwareCompatibilityWarning
+    private bool DrawHardwareCompatibilityWarning
     (
         UpscaleBackend backend,
         Vector4        subtleText
@@ -384,51 +287,67 @@ public sealed partial class FrameOptimization
     {
         if (backend == UpscaleBackend.NvidiaDLSS && hardwareInfo is { IsNvidiaRTX: false })
         {
-            ImGui.Spacing();
             OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("StatusNonRTX"));
+            return true;
         }
-        else if (backend == UpscaleBackend.IntelXeSS && hardwareInfo is { } hw)
+
+        if (backend == UpscaleBackend.IntelXeSS && hardwareInfo is { } hw)
         {
             if (hw.Vendor != GPUVendor.Intel)
             {
-                ImGui.Spacing();
                 OmniControls.TextWrapped(subtleText, Text("StatusXeSSDX12Info"));
+                return true;
             }
-            else if (!hw.IsIntelArc)
+
+            if (!hw.IsIntelArc)
             {
-                ImGui.Spacing();
                 OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("StatusIntelNonArc"));
+                return true;
             }
         }
+
+        return false;
     }
 
-    private void DrawActiveRuntimeBars
+    private bool DrawActiveRuntimeBars
     (
         UpscaleBackend      backend,
-        in EffectiveProfile profile
+        in EffectiveProfile profile,
+        bool                hasContentAbove
     )
     {
         if (backend == UpscaleBackend.IntelXeSS)
         {
-            DrawXeSSRuntimeBar(IsXeSSD3D12Mode());
+            return DrawXeSSRuntimeBar(IsXeSSD3D12Mode(), hasContentAbove);
         }
-        else if (backend == UpscaleBackend.AmdFSR && profile.FSREngine == AmdFSREngine.DX12FSR4)
+
+        if (backend == UpscaleBackend.AmdFSR && profile.FSREngine == AmdFSREngine.DX12FSR4)
         {
-            DrawFSR4RuntimeBar();
+            return DrawFSR4RuntimeBar(hasContentAbove);
         }
+
+        return false;
     }
 
-    private void DrawXeSSRuntimeBar(bool useD3D12)
+    private bool DrawXeSSRuntimeBar
+    (
+        bool useD3D12,
+        bool hasContentAbove
+    )
     {
         var hasDLL = (useD3D12 ? xessDX12Path : xessDX11Path).Length > 0;
         var downloading = xessStore.IsDownloading;
         var runtimeError = xessImportError.Length > 0 ? xessImportError : xessStore.LastError;
         if (hasDLL && !downloading && runtimeError.Length == 0)
         {
-            return;
+            return false;
         }
 
-        ImGui.Spacing();
+        if (hasContentAbove)
+        {
+            ImGui.Spacing();
+        }
+
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var downloadLabel = downloading
             ? Text("XeSS.CancelDownload")
@@ -473,19 +392,25 @@ public sealed partial class FrameOptimization
             ImGui.Spacing();
             OmniControls.TextWrapped(OmniTheme.Tokens.Warning, string.Format(Text("XeSS.RuntimeError"), runtimeError));
         }
+
+        return true;
     }
 
-    private void DrawFSR4RuntimeBar()
+    private bool DrawFSR4RuntimeBar(bool hasContentAbove)
     {
         var hasDLLs = fsr4LoaderPath.Length > 0 && fsr4UpscalerPath.Length > 0;
         var downloading = fsr4Store.IsDownloading;
         var runtimeError = fsr4ImportError.Length > 0 ? fsr4ImportError : fsr4Store.LastError;
         if (hasDLLs && !downloading && runtimeError.Length == 0)
         {
-            return;
+            return false;
         }
 
-        ImGui.Spacing();
+        if (hasContentAbove)
+        {
+            ImGui.Spacing();
+        }
+
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var pendingBytes = fsr4PendingDownloadBytes > 0L ? fsr4PendingDownloadBytes : FSR4RuntimeStore.PACKAGE_BYTES;
         var downloadLabel = downloading
@@ -537,6 +462,8 @@ public sealed partial class FrameOptimization
             ImGui.Spacing();
             OmniControls.TextWrapped(OmniTheme.Tokens.Warning, string.Format(Text("XeSS.RuntimeError"), runtimeError));
         }
+
+        return true;
     }
 
     private void OpenXeSSLocalImportDialog(bool useD3D12)
@@ -668,7 +595,7 @@ public sealed partial class FrameOptimization
             });
     }
 
-    private (string Text, Vector4 Color) ResolveUpscalerStatusDisplay
+    private (string Text, Vector4 Color)? ResolveActionableUpscalerNotice
     (
         in EffectiveProfile profile,
         UpscaleBackend      backend,
@@ -717,8 +644,7 @@ public sealed partial class FrameOptimization
             var controller = temporalController is { } active && active.Backend == backend ? active : null;
             if (controller is null)
             {
-                var waitKey = isDLSSShim ? "StatusDLSS12Waiting" : isXeSS ? "StatusXeSSWaiting" : "StatusFSRWaiting";
-                return (Text(waitKey), subtleText);
+                return null;
             }
 
             if (!controller.HooksReady)
@@ -728,77 +654,25 @@ public sealed partial class FrameOptimization
 
             if (controller.LastError is { Length: > 0 } err)
             {
-                var errKey = isDLSSShim ? "StatusDLSS12Error" : isXeSS ? "StatusXeSSError" : "StatusFSRError";
+                var errKey = isDLSSShim
+                    ? controller.ExecutionMode == TemporalExecutionMode.DLSSNativeDX11
+                        ? "StatusDLSS11Error"
+                        : "StatusDLSS12Error"
+                    : isXeSS
+                        ? "StatusXeSSError"
+                        : "StatusFSRError";
                 return (string.Format(Text(errKey), err), OmniTheme.Tokens.Warning);
             }
 
-            if (profile.Mode == DLSSResolutionMode.GameDefault)
-            {
-                return (Text(isXeSS ? "StatusXeSSGameDefault" : "StatusFSRGameDefault"), subtleText);
-            }
-
-            var status = controller.Status;
-            if (status.OutputHeight != 0U)
-            {
-                var scalePct = 100.0 * status.RenderHeight / status.OutputHeight;
-                var stability = status.Stable ? Text("StatusDLSSStable") : Text("StatusDLSSVarying");
-                var activeText = string.Format(
-                    Text("StatusRuntimeActive"),
-                    controller.ActiveRuntimeLabel,
-                    status.RenderWidth,
-                    status.RenderHeight,
-                    status.OutputWidth,
-                    status.OutputHeight,
-                    scalePct,
-                    stability);
-                return (activeText, status.Stable ? OmniTheme.Tokens.Success : OmniTheme.Tokens.Warning);
-            }
-
-            var waitingKey = isDLSSShim ? "StatusDLSS12Waiting" : isXeSS ? "StatusXeSSWaiting" : "StatusFSRWaiting";
-            return (Text(waitingKey), subtleText);
+            return null;
         }
 
-        if (dlssController is null)
-        {
-            return (Text("StatusDLSSWaiting"), subtleText);
-        }
-
-        var dlssStatus = dlssController.Status;
-        if (!dlssStatus.HooksReady)
+        if (dlssController is { } dlss && !dlss.Status.HooksReady)
         {
             return (Text("StatusHooksFailed"), OmniTheme.Tokens.Error);
         }
 
-        if (dlssStatus.OutputHeight != 0U)
-        {
-            var scalePct = 100.0 * dlssStatus.RenderHeight / dlssStatus.OutputHeight;
-            var stability = dlssStatus.Stable ? Text("StatusDLSSStable") : Text("StatusDLSSVarying");
-            var activeText = string.Format(
-                Text("StatusDLSSActive"),
-                dlssStatus.RenderWidth,
-                dlssStatus.RenderHeight,
-                dlssStatus.OutputWidth,
-                dlssStatus.OutputHeight,
-                scalePct,
-                stability);
-            return (activeText, dlssStatus.Stable ? OmniTheme.Tokens.Success : OmniTheme.Tokens.Warning);
-        }
-
-        return (Text("StatusDLSSWaiting"), subtleText);
-    }
-
-    private string ResolveAMDLatencyStatusLabel
-    (
-        in EffectiveProfile profile,
-        float               capShown
-    )
-    {
-        if (pacingController is { AntiLag2Available: true } && profile.AntiLag2)
-        {
-            return Text("AntiLag.On");
-        }
-
-        return capShown > 0f ? Text("AntiLag.Generic") : Text("Reflex.Off");
+        return null;
     }
 
     private bool DrawCoreGrid
@@ -1100,33 +974,18 @@ public sealed partial class FrameOptimization
 
         if (!IsEnabled || frameGenController is null)
         {
-            var readyLabel = useNvidia
-                ? dlssgFileVersion.Length > 0 ? $"DLSS FG {dlssgFileVersion}" : "DLSS FG"
-                : fgFileVersion.Length > 0 ? $"FSR FG {fgFileVersion}" : string.Empty;
-            if (readyLabel.Length > 0)
-            {
-                ImGui.Spacing();
-                OmniControls.TextWrapped(subtleText, string.Format(Text("FrameGen.StatusReady"), readyLabel));
-            }
-
             return;
         }
 
         switch (frameGenController.State)
         {
             case FrameGenRuntimeState.Active:
-                ImGui.Spacing();
                 if (pacingController is { FrameGenKeepingUp: false })
                 {
+                    ImGui.Spacing();
                     OmniControls.TextWrapped(
                         OmniTheme.Tokens.Warning,
                         string.Format(Text("FrameGen.StatusSlow"), frameGenController.ActiveLabel, frameGenController.ActiveMultiplier));
-                }
-                else
-                {
-                    OmniControls.TextWrapped(
-                        OmniTheme.Tokens.Success,
-                        string.Format(Text("FrameGen.StatusActive"), frameGenController.ActiveLabel, frameGenController.ActiveMultiplier));
                 }
 
                 break;
@@ -1282,18 +1141,13 @@ public sealed partial class FrameOptimization
             return changed;
         }
 
-        if (temporalController is { ExecutionMode: TemporalExecutionMode.DLSSDX12, NeuralStatusLabel.Length: > 0 } activeController)
+        if (temporalController is { ExecutionMode: TemporalExecutionMode.DLSSDX12, NeuralStatusLabel.Length: > 0 } activeController &&
+            activeController.NeuralStatusLabel.Contains(':', StringComparison.Ordinal))
         {
             ImGui.Spacing();
-            var isBypassed = activeController.NeuralStatusLabel.Contains(':', StringComparison.Ordinal);
             OmniControls.TextWrapped(
-                isBypassed ? OmniTheme.Tokens.Warning : OmniTheme.Tokens.Success,
-                string.Format(Text(isBypassed ? "DLSS5.StatusBypassed" : "DLSS5.StatusActive"), activeController.NeuralStatusLabel));
-        }
-        else if (dlss5FileVersion.Length > 0)
-        {
-            ImGui.Spacing();
-            OmniControls.TextWrapped(subtleText, string.Format(Text("DLSS5.StatusReady"), $"nvngx_dlssnr.dll {dlss5FileVersion}"));
+                OmniTheme.Tokens.Warning,
+                string.Format(Text("DLSS5.StatusBypassed"), activeController.NeuralStatusLabel));
         }
 
         ImGui.Spacing();
@@ -1519,7 +1373,7 @@ public sealed partial class FrameOptimization
             DrawFieldLabel(Text("FrameCapManual"), Text("FrameCapManual.Help"), helpSpacing);
             var capWidth = GetCellControlWidth();
             var cap = config.FrameCapFPS;
-            if (OmniControls.InputFloat("##frameOptManualCap", ref cap, capWidth, 1f, 10f, "%.0f"))
+            if (OmniControls.InputFloat("##frameOptManualCap", ref cap, capWidth, 0f, 0f, "%.0f"))
             {
                 config.FrameCapFPS = cap <= 0f ? 0f : Math.Clamp(cap, 20f, 1000f);
             }

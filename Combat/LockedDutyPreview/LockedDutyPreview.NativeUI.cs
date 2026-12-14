@@ -1,8 +1,6 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Layout;
-using KamiToolKit.UI.Nodes.Components;
+using AddonToolkit.BaseTypes;
+using AddonToolkit.Nodes;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
@@ -16,9 +14,9 @@ public sealed partial class LockedDutyPreview
         private List<LockedDutyPreviewRow>                                     rows                = [];
         private TextNode?                                                      summaryNode;
         private ListNode<LockedDutyPreviewRow, LockedDutyPreviewListItemNode>? listNode;
-        private TextButtonNode?                                                lockedTabButton;
-        private TextButtonNode?                                                incompleteTabButton;
-        private TextButtonNode?                                                excludedTabButton;
+        private ButtonNode?                                                    lockedTabButton;
+        private ButtonNode?                                                    incompleteTabButton;
+        private ButtonNode?                                                    excludedTabButton;
         private LockedDutyPreviewView                                          currentView;
         private string                                                         summaryText         = string.Empty;
         private readonly Action<LockedDutyPreviewView>                         onViewChanged;
@@ -44,7 +42,6 @@ public sealed partial class LockedDutyPreview
             Size                  = new(360f, 400f);
             ContentPadding        = new(8f, 0f);
             RememberClosePosition = false;
-            CreateWindowNode      = static () => new WindowNode { ShowCloseButton = false };
             RespectCloseAll       = false;
             DisableClose          = true;
             EnableContextMenu     = false;
@@ -61,6 +58,9 @@ public sealed partial class LockedDutyPreview
             Span<AtkValue> atkValueSpan
         )
         {
+            if (WindowNode is not null)
+                WindowNode.ShowCloseButton = false;
+
             var source = AddonHelper.GetByName("ContentsFinder");
             if (source != null && source->WindowNode != null)
                 addon->SetScale(source->WindowNode->GetScale().X / AtkUnitBase.GetGlobalUIScale(), true);
@@ -78,10 +78,10 @@ public sealed partial class LockedDutyPreview
                 ItemSpacing = ITEM_SPACING,
                 Position = new(ContentStartPosition.X + 2f, ContentStartPosition.Y + 30f),
                 Size = new(ContentSize.X - 4f, ContentSize.Y - 72f),
-                ShowPlaceholderString = false,
+                ShowNoResultsPlaceholder = false,
                 AutoResetScroll = false,
-                Options = rows,
-                OnOptionSelected = item => onCopyName(item.Name)
+                OptionsList = rows,
+                OnItemSelected = item => onCopyName(item.Name)
             };
             listNode.AttachNode(this);
 
@@ -163,7 +163,7 @@ public sealed partial class LockedDutyPreview
 
             if (listNode is not null)
             {
-                listNode.Options = rows;
+                listNode.OptionsList = rows;
             }
 
             if (lockedTabButton is not null)

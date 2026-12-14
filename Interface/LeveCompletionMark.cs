@@ -5,15 +5,15 @@ using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Enums;
-using KamiToolKit.Core.Extensions;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.Enums;
+using AddonToolkit.Nodes;
 using Lumina.Excel.Sheets;
+using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -575,7 +575,7 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
         var dirty = false;
         if (!overlays.TryGetValue(key, out var entry))
         {
-            var node = new SimpleImageNode
+            var node = new ImageNode
             {
                 NodeFlags = NodeFlags.Visible | NodeFlags.Enabled,
                 WrapMode  = WrapMode.Stretch
@@ -598,7 +598,7 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
         var textureScale = stage->AtkTextureResourceManager->DefaultTextureScale;
         if (entry.TextureTheme != textureTheme ||
             entry.TextureScale != textureScale ||
-            !overlay.PartsList[0]->IsTextureReady)
+            !overlay.IsTextureReady)
         {
             overlay.TexturePath = CHECK_TEXTURE_PATH;
             overlays[key]       = entry with { TextureTheme = textureTheme, TextureScale = textureScale };
@@ -725,7 +725,7 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
 
     private readonly record struct OverlayEntry
     (
-        SimpleImageNode Node,
+        ImageNode Node,
         nint            AddonAddress,
         byte            TextureTheme = 0,
         int             TextureScale = 0

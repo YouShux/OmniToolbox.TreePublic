@@ -1,8 +1,6 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.Core.Enums;
-using KamiToolKit.Core.Interfaces;
+using AddonToolkit.Interfaces;
+using AddonToolkit.Nodes;
 using Lumina.Excel.Sheets;
 using OmenTools;
 using OmenTools.Extensions;
@@ -17,7 +15,7 @@ public sealed partial class ChocoboColorPreview
     {
         public static float ItemHeight => 24f;
 
-        private readonly IconImageNode iconNode;
+        private readonly ImageNode iconNode;
         private readonly TextNode      textNode;
 
         public ChocoboFeedOrderListItemNode()
@@ -48,7 +46,7 @@ public sealed partial class ChocoboColorPreview
 
         protected override void SetNodeData(ChocoboFeedOrder itemData)
         {
-            iconNode.IconId    = itemData.IconID;
+            iconNode.IconID    = itemData.IconID;
             iconNode.IsVisible = itemData.IconID > 0;
             textNode.String    = $"{itemData.Index}. {itemData.Name}";
             OnSizeChanged();

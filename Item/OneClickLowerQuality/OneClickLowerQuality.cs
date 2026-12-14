@@ -14,7 +14,7 @@ using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.Items;
 using OmniToolbox.UI.Theme;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 using TreeTools.Threading;
 
 namespace OmniToolbox.TreePublic;

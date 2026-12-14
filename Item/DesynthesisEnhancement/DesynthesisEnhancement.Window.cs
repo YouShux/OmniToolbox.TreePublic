@@ -1,12 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
 using Dalamud.Game.Text.SeStringHandling;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes.Components;
+using AddonToolkit.BaseTypes;
+using AddonToolkit.Nodes;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
 using OmniToolbox.Config;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -19,7 +19,7 @@ public sealed partial class DesynthesisEnhancement
         private readonly Action                       onExclusionChanged;
         private readonly Action                       toggleBatch;
         private readonly Func<bool>                   isRunning;
-        private TextButtonNode?                       startButton;
+        private ButtonNode?                           startButton;
         private bool                                  displayedRunning;
 
         [SetsRequiredMembers]
@@ -43,7 +43,6 @@ public sealed partial class DesynthesisEnhancement
             Size                    = new(380f, 150f);
             ContentPadding          = new(8f, 4f);
             RememberClosePosition   = false;
-            CreateWindowNode        = static () => new WindowNode { ShowCloseButton = false };
             RespectCloseAll         = false;
             DisableClose            = true;
             EnableContextMenu       = false;
@@ -57,6 +56,9 @@ public sealed partial class DesynthesisEnhancement
         {
             if (DalamudServices.IsUnloading)
                 return;
+
+            if (WindowNode is not null)
+                WindowNode.ShowCloseButton = false;
 
             const float checkboxGap = 12f;
             var skipHQ = CreateCheckbox("Feature.DesynthesisEnhancement.SkipHQ", config.SkipHQ, value => config.SkipHQ = value);
@@ -139,7 +141,7 @@ public sealed partial class DesynthesisEnhancement
                 String = text,
                 IsChecked = isChecked
             };
-            checkbox.OnChecked = value =>
+            checkbox.OnClick = value =>
             {
                 onChanged(value);
                 saveConfig();

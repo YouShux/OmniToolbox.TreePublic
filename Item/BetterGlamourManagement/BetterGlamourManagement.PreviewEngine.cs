@@ -18,8 +18,6 @@ using FFXIVClientStructs.FFXIV.Client.Graphics.Scene;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core;
-using KamiToolKit.UI.Nodes.Parts;
 using OmenTools.Interop.Game.Helpers;
 using OmniToolbox.Items;
 using KernelTexture = FFXIVClientStructs.FFXIV.Client.Graphics.Kernel.Texture;
@@ -414,7 +412,10 @@ public sealed partial class BetterGlamourManagement
                 addon->DisableShowOnOpen   = savedDisableShowOnOpen;
                 addon->DisableFocusOnShow  = savedDisableFocusOnShow;
                 addon->DisableFocusability = savedDisableFocusability;
-                FlagHelper.UpdateFlag(ref addon->Flags1A3, TRYON_CLICK_THROUGH_FLAG, savedTryonClickThrough);
+                if (savedTryonClickThrough)
+                    addon->Flags1A3 |= TRYON_CLICK_THROUGH_FLAG;
+                else
+                    addon->Flags1A3 &= unchecked((byte)~TRYON_CLICK_THROUGH_FLAG);
                 addon->SetAlpha(savedTryonAlpha);
                 hiddenTryonRoot = guardedTryonAddon = 0;
                 closingTryon    = false;
@@ -845,13 +846,13 @@ public sealed partial class BetterGlamourManagement
                 savedDisableShowOnOpen   = addon->DisableShowOnOpen;
                 savedDisableFocusOnShow  = addon->DisableFocusOnShow;
                 savedDisableFocusability = addon->DisableFocusability;
-                savedTryonClickThrough   = FlagHelper.ReadFlag(ref addon->Flags1A3, TRYON_CLICK_THROUGH_FLAG);
+                savedTryonClickThrough   = (addon->Flags1A3 & TRYON_CLICK_THROUGH_FLAG) != 0;
             }
 
             addon->DisableShowOnOpen   = true;
             addon->DisableFocusOnShow  = true;
             addon->DisableFocusability = true;
-            FlagHelper.SetFlag(ref addon->Flags1A3, TRYON_CLICK_THROUGH_FLAG);
+            addon->Flags1A3           |= TRYON_CLICK_THROUGH_FLAG;
             if (root->IsVisible())
             {
                 root->ToggleVisibility(false);
@@ -872,7 +873,10 @@ public sealed partial class BetterGlamourManagement
                 addon->DisableFocusOnShow = savedDisableFocusOnShow;
                 addon->Hide(true, false, 0);
                 addon->DisableFocusability = savedDisableFocusability;
-                FlagHelper.UpdateFlag(ref addon->Flags1A3, TRYON_CLICK_THROUGH_FLAG, savedTryonClickThrough);
+                if (savedTryonClickThrough)
+                    addon->Flags1A3 |= TRYON_CLICK_THROUGH_FLAG;
+                else
+                    addon->Flags1A3 &= unchecked((byte)~TRYON_CLICK_THROUGH_FLAG);
                 addon->Close(false);
             }
         }
@@ -1089,7 +1093,7 @@ public sealed partial class BetterGlamourManagement
 
         internal const uint   PREVIEW_RENDER_SLOT      = 2;
         internal const ushort PREVIEW_OBJECT_ID        = 242;
-        private const int     TRYON_CLICK_THROUGH_FLAG = 0x40;
+        private const byte    TRYON_CLICK_THROUGH_FLAG = 0x40;
 
         #endregion
     }

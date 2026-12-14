@@ -1570,14 +1570,12 @@ public sealed partial class FrameOptimization
 
     internal sealed unsafe class NvNgxD3D11Runtime
     {
-        private const uint RESULT_FAIL_NOT_INITIALIZED = 0xBAD00007U;
-
-        private static readonly object             Gate = new();
-        private static NvNgxD3D11Runtime?          instance;
-        private static readonly HashSet<nint>      InitializedDevices = [];
+        private static readonly object    Gate = new();
+        private static NvNgxD3D11Runtime? instance;
 
         private readonly nint                                                                       initExtPtr;
         private readonly nint                                                                       initProjectIDPtr;
+        public  readonly delegate* unmanaged[Cdecl]<nint*, uint>                                    GetCapabilityParameters;
         public  readonly delegate* unmanaged[Cdecl]<nint*, uint>                                    AllocateParameters;
         public  readonly delegate* unmanaged[Cdecl]<nint, uint>                                     DestroyParameters;
         public  readonly delegate* unmanaged[Cdecl]<ID3D11DeviceContext*, uint, nint, nint*, uint>  CreateFeature;
@@ -1586,13 +1584,14 @@ public sealed partial class FrameOptimization
 
         private NvNgxD3D11Runtime(nint module)
         {
-            initExtPtr         = NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_Init_Ext");
-            initProjectIDPtr   = NativeLibrary.TryGetExport(module, "NVSDK_NGX_D3D11_Init_ProjectID", out var proj) ? proj : nint.Zero;
-            AllocateParameters = (delegate* unmanaged[Cdecl]<nint*, uint>)NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_AllocateParameters");
-            DestroyParameters  = (delegate* unmanaged[Cdecl]<nint, uint>)NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_DestroyParameters");
-            CreateFeature      = (delegate* unmanaged[Cdecl]<ID3D11DeviceContext*, uint, nint, nint*, uint>)NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_CreateFeature");
-            EvaluateFeature    = (delegate* unmanaged[Cdecl]<ID3D11DeviceContext*, nint, nint, nint, uint>)NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_EvaluateFeature");
-            ReleaseFeature     = (delegate* unmanaged[Cdecl]<nint, uint>)NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_ReleaseFeature");
+            initExtPtr              = NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_Init_Ext");
+            initProjectIDPtr        = NativeLibrary.TryGetExport(module, "NVSDK_NGX_D3D11_Init_ProjectID", out var proj) ? proj : nint.Zero;
+            GetCapabilityParameters = (delegate* unmanaged[Cdecl]<nint*, uint>)NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_GetCapabilityParameters");
+            AllocateParameters      = (delegate* unmanaged[Cdecl]<nint*, uint>)NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_AllocateParameters");
+            DestroyParameters       = (delegate* unmanaged[Cdecl]<nint, uint>)NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_DestroyParameters");
+            CreateFeature           = (delegate* unmanaged[Cdecl]<ID3D11DeviceContext*, uint, nint, nint*, uint>)NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_CreateFeature");
+            EvaluateFeature         = (delegate* unmanaged[Cdecl]<ID3D11DeviceContext*, nint, nint, nint, uint>)NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_EvaluateFeature");
+            ReleaseFeature          = (delegate* unmanaged[Cdecl]<nint, uint>)NativeLibrary.GetExport(module, "NVSDK_NGX_D3D11_ReleaseFeature");
         }
 
         public static NvNgxD3D11Runtime Load()
@@ -1615,7 +1614,7 @@ public sealed partial class FrameOptimization
             }
         }
 
-        // 游戏原生已可能在同一 ID3D11Device 上初始化过 NGX，仅在 AllocateParameters 返回未初始化时补调一次 Init，且绝不对游戏设备调用 Shutdown1。
+        // _nvngx.dll 的 D3D11 AllocateParameters 未初始化时也会返回 Success；需通过 GetCapabilityParameters 确认会话与超分就绪，缺失时补调 Init 且绝不对游戏设备调用 Shutdown1。
         public nint AllocateParametersEnsuringInit
         (
             ID3D11Device*         device11,
@@ -1624,28 +1623,43 @@ public sealed partial class FrameOptimization
         {
             lock (Gate)
             {
-                nint allocated = nint.Zero;
-                var allocResult = AllocateParameters(&allocated);
-                if (NvNgxD3D12Runtime.IsSuccess(allocResult) && allocated != nint.Zero)
+                if (!IsSuperSamplingReady())
                 {
-                    InitializedDevices.Add((nint)device11);
-                    return allocated;
+                    InitializeDevice(device11, searchDirectories);
+                    if (!IsSuperSamplingReady())
+                    {
+                        throw new InvalidOperationException("NVIDIA DLSS SuperSampling is unavailable on D3D11 device.");
+                    }
                 }
 
-                if (allocResult != RESULT_FAIL_NOT_INITIALIZED && InitializedDevices.Contains((nint)device11))
+                nint allocated = nint.Zero;
+                var allocResult = AllocateParameters(&allocated);
+                if (!NvNgxD3D12Runtime.IsSuccess(allocResult) || allocated == nint.Zero)
                 {
                     throw new InvalidOperationException($"NVSDK_NGX_D3D11_AllocateParameters failed: {NvNgxD3D12Runtime.FormatResult(allocResult)}");
                 }
 
-                InitializeDevice(device11, searchDirectories);
-                allocated   = nint.Zero;
-                allocResult = AllocateParameters(&allocated);
-                if (!NvNgxD3D12Runtime.IsSuccess(allocResult) || allocated == nint.Zero)
-                {
-                    throw new InvalidOperationException($"NVSDK_NGX_D3D11_AllocateParameters failed after init: {NvNgxD3D12Runtime.FormatResult(allocResult)}");
-                }
-
                 return allocated;
+            }
+        }
+
+        private bool IsSuperSamplingReady()
+        {
+            nint capParams = nint.Zero;
+            var capResult = GetCapabilityParameters(&capParams);
+            if (!NvNgxD3D12Runtime.IsSuccess(capResult) || capParams == nint.Zero)
+            {
+                return false;
+            }
+
+            try
+            {
+                var availRes = NvNgxParameterProxy.GetInt(capParams, "SuperSampling.Available\0"u8, out var available);
+                return NvNgxD3D12Runtime.IsSuccess(availRes) && available != 0;
+            }
+            finally
+            {
+                _ = DestroyParameters(capParams);
             }
         }
 
@@ -1658,15 +1672,23 @@ public sealed partial class FrameOptimization
             var dataDir = Path.Combine(DalamudServices.PluginInterface.GetPluginConfigDirectory(), nameof(FrameOptimization), "NGXData");
             Directory.CreateDirectory(dataDir);
 
-            var validDirs = new List<string>(searchDirectories.Count);
-            foreach (var dir in searchDirectories)
+            var validDirs = new List<string>(searchDirectories.Count + 2);
+            static void AddIfExists(List<string> target, string dir)
             {
                 if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir) &&
-                    !validDirs.Contains(dir, StringComparer.OrdinalIgnoreCase))
+                    !target.Contains(dir, StringComparer.OrdinalIgnoreCase))
                 {
-                    validDirs.Add(dir);
+                    target.Add(dir);
                 }
             }
+
+            foreach (var dir in searchDirectories)
+            {
+                AddIfExists(validDirs, dir);
+            }
+
+            AddIfExists(validDirs, PEBinaryValidator.TryGetGameDirectory());
+            AddIfExists(validDirs, NvNgxD3D12Runtime.GetDriverNGXDirectory());
 
             var allocatedStrings = new nint[validDirs.Count];
             nint pathArrayPtr = nint.Zero;
@@ -1733,8 +1755,6 @@ public sealed partial class FrameOptimization
                 {
                     throw new InvalidOperationException($"NVSDK_NGX_D3D11_Init failed: {NvNgxD3D12Runtime.FormatResult(result)}");
                 }
-
-                InitializedDevices.Add((nint)device11);
             }
             finally
             {

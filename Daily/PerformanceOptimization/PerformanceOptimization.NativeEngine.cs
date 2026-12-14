@@ -5,58 +5,6 @@ namespace OmniToolbox.TreePublic;
 
 public sealed partial class PerformanceOptimization
 {
-    internal readonly record struct NativeTelemetrySnapshot
-    (
-        bool WakeAvailable,
-        bool WakeActive,
-        long WakeCalls,
-        long WakeSetEvents,
-        bool SpinAvailable,
-        bool SpinActive,
-        bool BarrierActive,
-        long SpinTotal,
-        long SpinHits,
-        long BarrierCalls,
-        bool RenderAvailable,
-        bool RenderActive,
-        int  RenderTotalNodes,
-        int  RenderLoop1Active,
-        int  RenderLoop2Active,
-        long RenderRebuilds,
-        bool FontDirectAvailable,
-        bool FontFlatAvailable,
-        bool FontActive,
-        int  FontActiveMode,
-        long FontTotal,
-        long FontHits,
-        long FontChainHits,
-        long FontGlyphDirectHits,
-        long FontGeneration,
-        bool FontGlyphDirectActive,
-        bool KerningAvailable,
-        bool KerningActive,
-        bool KerningCacheActive,
-        long KerningTotal,
-        long KerningHits,
-        long KerningRangeSkips,
-        bool AddonByIDAvailable,
-        bool AddonByIDActive,
-        long AddonByIDTotal,
-        long AddonByIDHits,
-        bool AddonByNameAvailable,
-        bool AddonByNameActive,
-        long AddonByNameTotal,
-        long AddonByNameHits,
-        bool NodeByIDAvailable,
-        int  NodeByIDActiveCount,
-        long NodeByIDTotal,
-        long NodeByIDHits,
-        bool TextResizeAvailable,
-        bool TextResizeActive,
-        long TextResizeTotal,
-        long TextResizeHits
-    );
-
     internal enum NodeFilterKind : byte
     {
         Any                  = 0,
@@ -398,74 +346,6 @@ public sealed partial class PerformanceOptimization
             EnableAddonPatches();
             EnableNodeByIDPatches();
             EnableAtomicPatch(ref state->TextResizeEnabled, textResizeReady, textResizePatch);
-        }
-
-        public NativeTelemetrySnapshot GetTelemetry()
-        {
-            if (disposed || state == null)
-            {
-                return default;
-            }
-
-            var nodeActiveCount = 0;
-            if (Volatile.Read(ref state->NodeByIDEnabled) != 0)
-            {
-                if (nodeByIDPatch is { IsEnabled: true })      nodeActiveCount++;
-                if (textNodeByIDPatch is { IsEnabled: true })  nodeActiveCount++;
-                if (imageNodeByIDPatch is { IsEnabled: true }) nodeActiveCount++;
-                if (compObjByIDPatch is { IsEnabled: true })   nodeActiveCount++;
-                if (compByNodeIDAPatch is { IsEnabled: true }) nodeActiveCount++;
-            }
-
-            return new(
-                WakeAvailable: wakeReady,
-                WakeActive: wakePatch is { IsEnabled: true },
-                WakeCalls: Volatile.Read(ref state->WakeCallCount),
-                WakeSetEvents: Volatile.Read(ref state->WakeSetEventCount),
-                SpinAvailable: spinReady,
-                SpinActive: spinPatch is { IsEnabled: true },
-                BarrierActive: barrierPatch is { IsEnabled: true },
-                SpinTotal: Volatile.Read(ref state->SpinTotalCount),
-                SpinHits: Volatile.Read(ref state->SpinHitCount),
-                BarrierCalls: Volatile.Read(ref state->BarrierCallCount),
-                RenderAvailable: renderReady,
-                RenderActive: renderLoop1APatch is { IsEnabled: true },
-                RenderTotalNodes: Volatile.Read(ref state->RenderTotalNodes),
-                RenderLoop1Active: Math.Max(0, Volatile.Read(ref state->Loop1Count)),
-                RenderLoop2Active: Math.Max(0, Volatile.Read(ref state->Loop2Count)),
-                RenderRebuilds: Volatile.Read(ref state->RenderRebuildCount),
-                FontDirectAvailable: fontDirectReady,
-                FontFlatAvailable: fontFlatReady,
-                FontActive: fontEmplacePatch is { IsEnabled: true } && Volatile.Read(ref state->FontMode) != FONT_MODE_OFF,
-                FontActiveMode: Volatile.Read(ref state->FontMode),
-                FontTotal: Volatile.Read(ref state->FontTotalCount),
-                FontHits: Volatile.Read(ref state->FontHitCount),
-                FontChainHits: Volatile.Read(ref state->FontChainHitCount),
-                FontGlyphDirectHits: Volatile.Read(ref state->FontGlyphHitCount),
-                FontGeneration: Volatile.Read(ref state->FontGeneration),
-                FontGlyphDirectActive: fontGlyphPatch is { IsEnabled: true } && Volatile.Read(ref state->FontMode) == FONT_MODE_FLAT_CACHE,
-                KerningAvailable: kerningReady,
-                KerningActive: kerningPatch is { IsEnabled: true } && Volatile.Read(ref state->KerningEnabled) != 0,
-                KerningCacheActive: kerningPatch is { IsEnabled: true } && Volatile.Read(ref state->KerningCacheEnabled) != 0,
-                KerningTotal: Volatile.Read(ref state->KerningTotalCount),
-                KerningHits: Volatile.Read(ref state->KerningHitCount),
-                KerningRangeSkips: Volatile.Read(ref state->KerningRangeSkipCount),
-                AddonByIDAvailable: addonByIDReady,
-                AddonByIDActive: addonByIDPatch is { IsEnabled: true } && Volatile.Read(ref state->AddonEnabled) != 0,
-                AddonByIDTotal: Volatile.Read(ref state->AddonByIDTotalCount),
-                AddonByIDHits: Volatile.Read(ref state->AddonByIDHitCount),
-                AddonByNameAvailable: addonByNameReady,
-                AddonByNameActive: addonByNameAPatch is { IsEnabled: true } && Volatile.Read(ref state->AddonEnabled) != 0,
-                AddonByNameTotal: Volatile.Read(ref state->AddonByNameTotalCount),
-                AddonByNameHits: Volatile.Read(ref state->AddonByNameHitCount),
-                NodeByIDAvailable: nodeByIDReady,
-                NodeByIDActiveCount: nodeActiveCount,
-                NodeByIDTotal: Volatile.Read(ref state->NodeByIDTotalCount),
-                NodeByIDHits: Volatile.Read(ref state->NodeByIDHitCount),
-                TextResizeAvailable: textResizeReady,
-                TextResizeActive: textResizePatch is { IsEnabled: true } && Volatile.Read(ref state->TextResizeEnabled) != 0,
-                TextResizeTotal: Volatile.Read(ref state->TextResizeTotalCount),
-                TextResizeHits: Volatile.Read(ref state->TextResizeHitCount));
         }
 
         public void Dispose()

@@ -7,18 +7,13 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Layout;
-using KamiToolKit.Services.Controllers;
-using KamiToolKit.Core.Enums;
-using KamiToolKit.Core.Extensions;
-using KamiToolKit.UI.Nodes.Components;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.Enums;
+using AddonToolkit.NativeList;
+using AddonToolkit.Nodes;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
 using OmenTools.OmenService;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -30,10 +25,9 @@ public sealed partial class BetterCharacterPanel
         private readonly AddonEventRegistry                                      addonEvents;
         private readonly FeatureLifetime                                         lifetime              = new();
         private readonly BetterCharacterPanelStatusUI                            statusUI;
-        private readonly NativeListController<AddonGearSetList, GearSetListItem> gearSetListController;
-        private readonly Dictionary<uint, GearSetReorderButtons>                 gearSetButtons        = [];
-        private readonly Dictionary<nint, EquipmentLayoutSnapshot>               equipmentLayouts      = [];
-        private readonly Dictionary<nint, short>                                 childAddonPositions   = [];
+        private readonly NativeListController<AddonGearSetList, GearSetListItemData, GearSetReorderButtons> gearSetListController;
+        private readonly Dictionary<nint, EquipmentLayoutSnapshot>                                          equipmentLayouts    = [];
+        private readonly Dictionary<nint, short>                                                            childAddonPositions = [];
 
         private AddonCharacter*     reversedCharacterAddon;
         private float               originalCharacterNodeX;
@@ -48,11 +42,12 @@ public sealed partial class BetterCharacterPanel
             addonEvents           = new(DalamudServices.AddonLifecycle);
             gearSetListController = new()
             {
-                AddonName = GEAR_SET_LIST_ADDON_NAME,
-                ShouldModifyElement = (_, _) => config.ShowGearSetReorderButtons,
-                GetPopulatorNode = GetGearSetPopulator,
-                UpdateElement = UpdateGearSetListElement,
-                ResetElement = (_, item) => RemoveGearSetButtons(item.NodeId)
+                AddonName   = GEAR_SET_LIST_ADDON_NAME,
+                ListNodeID  = 7,
+                OnResolve   = ResolveGearSetListItem,
+                OnCreateRow = CreateGearSetReorderButtons,
+                OnBind      = BindGearSetReorderButtons,
+                OnReset     = ResetGearSetReorderButtons
             };
 
             lifetime.Add(RestoreAll);
@@ -119,6 +114,7 @@ public sealed partial class BetterCharacterPanel
                 if (config.ShowGearSetReorderButtons)
                 {
                     SetupGearSetList(gearSetList);
+                    gearSetListController.Refresh();
                     var list = gearSetList->GetComponentListById(7);
                     if (list != null)
                     {
@@ -132,7 +128,7 @@ public sealed partial class BetterCharacterPanel
             }
             else if (!config.ShowGearSetReorderButtons)
             {
-                ClearGearSetButtons();
+                gearSetListController.Refresh();
             }
         }
 
@@ -549,16 +545,9 @@ public sealed partial class BetterCharacterPanel
             }
 
             listNode->SetWidth((ushort)(listNode->Width + GEAR_SET_REORDER_EXTRA_WIDTH));
-            KamiToolKit.Core.Extensions.AtkUnitBaseExtensions.Resize(
-                ref *gearSetList, new(width + GEAR_SET_REORDER_EXTRA_WIDTH, height));
+            gearSetList->Resize(new(width + GEAR_SET_REORDER_EXTRA_WIDTH, height));
             adjustedGearSetList = gearSetList;
             gearSetListAdjusted = true;
-        }
-
-        private static AtkComponentListItemRenderer* GetGearSetPopulator(AddonGearSetList* addon)
-        {
-            var list = addon->GetComponentListById(7);
-            return list == null ? null : list->FirstAtkComponentListItemRenderer;
         }
 
         private void UpdateGearSetList(AtkUnitBase* gearSetList)
@@ -575,14 +564,13 @@ public sealed partial class BetterCharacterPanel
 
         private void RestoreGearSetList(AtkUnitBase* gearSetList)
         {
-            ClearGearSetButtons();
+            gearSetListController.Refresh();
             if (gearSetList == null || !gearSetListAdjusted || adjustedGearSetList != gearSetList)
             {
                 return;
             }
 
-            KamiToolKit.Core.Extensions.AtkUnitBaseExtensions.Resize(
-                ref *gearSetList, new(gearSetListSnapshot.Width, gearSetListSnapshot.Height));
+            gearSetList->Resize(new(gearSetListSnapshot.Width, gearSetListSnapshot.Height));
             var helpButton = (AtkResNode*)gearSetListSnapshot.HelpButton;
             if (helpButton != null)
             {
@@ -606,63 +594,74 @@ public sealed partial class BetterCharacterPanel
             gearSetListAdjusted = false;
         }
 
-        private void UpdateGearSetListElement
+        private bool ResolveGearSetListItem
         (
-            AddonGearSetList* gearSetList,
-            GearSetListItem   item
+            in  NativeListItemContext<AddonGearSetList> context,
+            out GearSetListItemData                     data
         )
         {
-            var renderer = item.Renderer;
-            var ownerNode = renderer == null ? null : renderer->OwnerNode;
-            var collisionNode = item.CollisionNode;
-            var indexNode = item.GearSetIndexNode;
+            data = default;
+            var renderer = context.Renderer;
             if (!config.ShowGearSetReorderButtons
-                || gearSetList == null
+                || context.Addon == null
                 || renderer == null
-                || ownerNode == null
-                || collisionNode == null
-                || indexNode == null)
+                || renderer->OwnerNode == null)
             {
-                return;
+                return false;
             }
 
-            if (!gearSetListAdjusted || adjustedGearSetList != (AtkUnitBase*)gearSetList)
+            var collisionNode = renderer->GetCollisionNodeById(16);
+            var indexNode = context.GetTemplateNode<AtkTextNode>(1);
+            if (collisionNode == null || indexNode == null)
             {
-                SetupGearSetList((AtkUnitBase*)gearSetList);
+                return false;
             }
 
-            if (!gearSetButtons.TryGetValue(item.NodeId, out var buttons))
-            {
-                var buttonX = collisionNode->AtkResNode.Width - GEAR_SET_REORDER_EXTRA_WIDTH - 6f;
-                buttons                     = new(ownerNode, buttonX);
-                gearSetButtons[item.NodeId] = buttons;
-                buttons.Attach(ownerNode);
-                ownerNode->AtkResNode.SetWidth((ushort)Math.Max(0, ownerNode->AtkResNode.Width - 60));
-            }
-
-            buttons.Update(item.GearSetID, item.ItemIndex, item.IsChecked);
+            var gearSetID = int.TryParse(indexNode->NodeText.ToString(), out var id)
+                ? Math.Max(0, id - 1)
+                : 0;
+            data = new(gearSetID, context.ItemIndex, renderer->IsChecked, collisionNode->AtkResNode.Width);
+            return true;
         }
 
-        private void ClearGearSetButtons()
+        private static GearSetReorderButtons CreateGearSetReorderButtons
+        (
+            in NativeListItemContext<AddonGearSetList> context,
+            NativeListSlot                             slot
+        )
         {
-            while (gearSetButtons.Count > 0)
-            {
-                using var enumerator = gearSetButtons.GetEnumerator();
-                enumerator.MoveNext();
-                RemoveGearSetButtons(enumerator.Current.Key);
-            }
+            var ownerNode = context.Renderer->OwnerNode;
+            var collisionNode = context.Renderer->GetCollisionNodeById(16);
+            var buttonX = collisionNode->AtkResNode.Width - GEAR_SET_REORDER_EXTRA_WIDTH - 6f;
+            var buttons = new GearSetReorderButtons(ownerNode, buttonX);
+            buttons.Attach(slot, context.Renderer);
+            return buttons;
         }
 
-        private void RemoveGearSetButtons(uint nodeID)
+        private void BindGearSetReorderButtons
+        (
+            in NativeListItemContext<AddonGearSetList> context,
+            NativeListSlot                             slot,
+            GearSetReorderButtons                      row,
+            in GearSetListItemData                     data
+        )
         {
-            if (!gearSetButtons.Remove(nodeID, out var buttons))
+            if (!gearSetListAdjusted || adjustedGearSetList != (AtkUnitBase*)context.Addon)
             {
-                return;
+                SetupGearSetList((AtkUnitBase*)context.Addon);
             }
 
-            buttons.RestoreWidth();
-            buttons.Dispose();
+            row.ApplyWidthReduction();
+            row.Update(data.GearSetID, data.ItemIndex, data.IsChecked);
         }
+
+        private static void ResetGearSetReorderButtons
+        (
+            AddonGearSetList*             addon,
+            AtkComponentListItemRenderer* renderer,
+            GearSetReorderButtons         row
+        ) =>
+            row.RestoreWidth();
 
         private void RestoreAll()
         {
@@ -673,35 +672,23 @@ public sealed partial class BetterCharacterPanel
             RestoreAllEquipmentLayouts();
         }
 
-        private sealed unsafe class GearSetListItem : ListItemData
-        {
-            public AtkComponentListItemRenderer* Renderer =>
-                ItemRenderer != null
-                    ? ItemRenderer
-                    : ItemInfo != null
-                        ? ItemInfo->ListItem->Renderer
-                        : null;
+        private readonly record struct GearSetListItemData
+        (
+            int    GearSetID,
+            int    ItemIndex,
+            bool   IsChecked,
+            ushort CollisionWidth
+        );
 
-            public AtkTextNode* GearSetIndexNode => GetNode<AtkTextNode>(1);
-
-            public AtkCollisionNode* CollisionNode => Renderer == null ? null : Renderer->GetCollisionNodeById(16);
-
-            public bool IsChecked => Renderer != null && Renderer->IsChecked;
-
-            public int GearSetID => GearSetIndexNode != null
-                                    && int.TryParse(GearSetIndexNode->NodeText.ToString(), out var id)
-                ? Math.Max(0, id - 1)
-                : 0;
-        }
-
-        private sealed unsafe class GearSetReorderButtons : IDisposable
+        private sealed unsafe class GearSetReorderButtons
         {
             private readonly AtkComponentNode*   ownerNode;
             private readonly ushort              originalWidth;
-            private readonly SimpleComponentNode container;
-            private readonly CircleButtonNode    upButton;
-            private readonly CircleButtonNode    downButton;
+            private readonly CustomComponentNode container;
+            private readonly ButtonNode          upButton;
+            private readonly ButtonNode          downButton;
             private int                          gearSetID;
+            private bool                         widthReduced;
 
             public GearSetReorderButtons
             (
@@ -718,14 +705,14 @@ public sealed partial class BetterCharacterPanel
                 };
                 upButton       = new()
                 {
-                    Icon = CircleButtonIcon.UpArrow,
+                    CircleIcon = CircleButtonIcon.UpArrow,
                     Size = new(GEAR_SET_REORDER_BUTTON_SIZE, GEAR_SET_REORDER_BUTTON_SIZE),
                     OnClick = MoveUp,
                     IsEnabled = false
                 };
                 downButton     = new()
                 {
-                    Icon = CircleButtonIcon.ArrowDown,
+                    CircleIcon = CircleButtonIcon.DownArrow,
                     Size = new(GEAR_SET_REORDER_BUTTON_SIZE, GEAR_SET_REORDER_BUTTON_SIZE),
                     Position = new(28f, 0f),
                     OnClick = MoveDown,
@@ -737,7 +724,12 @@ public sealed partial class BetterCharacterPanel
                 downButton.AttachNode(container);
             }
 
-            public void Attach(AtkComponentNode* target) => container.AttachNode(target, NodePosition.AsLastChild);
+            public void Attach
+            (
+                NativeListSlot                slot,
+                AtkComponentListItemRenderer* renderer
+            ) =>
+                slot.AttachNode(container, renderer, NodePosition.AsLastChild);
 
             public void Update
             (
@@ -753,15 +745,23 @@ public sealed partial class BetterCharacterPanel
                 container.IsVisible  = selected;
             }
 
-            public void RestoreWidth()
+            public void ApplyWidthReduction()
             {
-                if (ownerNode != null)
+                if (!widthReduced && ownerNode != null)
                 {
-                    ownerNode->AtkResNode.SetWidth(originalWidth);
+                    ownerNode->AtkResNode.SetWidth((ushort)Math.Max(0, originalWidth - 60));
+                    widthReduced = true;
                 }
             }
 
-            public void Dispose() => NativeNodeDetach.DetachAndDestroy(container);
+            public void RestoreWidth()
+            {
+                if (widthReduced && ownerNode != null)
+                {
+                    ownerNode->AtkResNode.SetWidth(originalWidth);
+                    widthReduced = false;
+                }
+            }
 
             private void MoveUp()
             {

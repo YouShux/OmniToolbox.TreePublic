@@ -326,15 +326,8 @@ public sealed partial class FrameOptimization
         private volatile bool   lockResolution = true;
         private volatile bool   sharpen        = true;
         private volatile float  sharpness      = 0.4f;
-        private volatile int    resetFrames;
-        private volatile float  cameraNear = 0.1f;
-        private volatile float  cameraFar  = 1000.0f;
-        private volatile float  cameraFov  = 1.0f;
-        private volatile bool   infiniteFar;
-        private Vector3         cameraPosition;
-        private Vector3         cameraUp;
-        private Vector3         cameraRight;
-        private Vector3         cameraForward;
+        private volatile int            resetFrames;
+        private volatile CameraSnapshot camera = CameraSnapshot.Default;
         private volatile bool   needFeatureRecreate;
         private volatile string? renderThreadFailure;
         private (DLSSResolutionMode Mode, float Scale, bool Lock, DLSSModelPreset ModelPreset, bool DLSS5)? failedProfileKey;
@@ -852,24 +845,9 @@ public sealed partial class FrameOptimization
 
         private void SampleCamera()
         {
-            if (FrameGenFrameMailbox.TrySampleCamera(
-                    out var fov,
-                    out var near,
-                    out var far,
-                    out var infFar,
-                    out var pos,
-                    out var up,
-                    out var right,
-                    out var forward))
+            if (FrameGenFrameMailbox.TrySampleCamera(out var sampledCamera))
             {
-                cameraFov      = fov;
-                cameraNear     = near;
-                cameraFar      = far;
-                infiniteFar    = infFar;
-                cameraPosition = pos;
-                cameraUp       = up;
-                cameraRight    = right;
-                cameraForward  = forward;
+                camera = sampledCamera;
             }
         }
 
@@ -1175,6 +1153,7 @@ public sealed partial class FrameOptimization
                 targetDisplayH     = displayOutputHeight;
             }
 
+            var cam = camera;
             var dispatch = new TemporalDispatchInput
             {
                 Color              = (ID3D11Texture2D*)parameters.GetPointer("Color"),
@@ -1189,10 +1168,10 @@ public sealed partial class FrameOptimization
                 MotionVectorScaleY = (float)parameters.GetNumber("MV.Scale.Y"),
                 PreExposure        = (float)parameters.GetNumber("DLSS.Pre.Exposure"),
                 FrameTimeMS        = dtMS,
-                CameraNear         = cameraNear,
-                CameraFar          = cameraFar,
-                CameraFovY         = cameraFov,
-                InfiniteFar        = infiniteFar,
+                CameraNear         = cam.NearPlane,
+                CameraFar          = cam.FarPlane,
+                CameraFovY         = cam.FovY,
+                InfiniteFar        = cam.InfiniteFar,
                 Reset              = parameters.GetNumber("Reset") != 0.0 || ConsumeResetFrame(),
                 Sharpen            = sharpen,
                 Sharpness          = sharpness
@@ -1298,10 +1277,13 @@ public sealed partial class FrameOptimization
                     CameraFovY         = dispatch.CameraFovY,
                     InfiniteFar        = dispatch.InfiniteFar,
                     Reset              = dispatch.Reset,
-                    CameraPosition     = cameraPosition,
-                    CameraUp           = cameraUp,
-                    CameraRight        = cameraRight,
-                    CameraForward      = cameraForward
+                    CameraPosition     = cam.Position,
+                    CameraUp           = cam.Up,
+                    CameraRight        = cam.Right,
+                    CameraForward      = cam.Forward,
+                    ViewMatrix         = cam.ViewMatrix,
+                    ProjectionMatrix   = cam.ProjectionMatrix,
+                    HasCameraMatrices  = cam.HasMatrices
                 });
 
                 var outW = reportedOutW;
@@ -1424,7 +1406,7 @@ public sealed partial class FrameOptimization
                             maxRenderH,
                             outW,
                             outH,
-                            infiniteFar,
+                            camera.InfiniteFar,
                             useLockedRange));
 
                 case TemporalExecutionMode.DLSSNativeDX11:

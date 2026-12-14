@@ -2,20 +2,18 @@ using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.System.Input;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Components;
-using KamiToolKit.UI.Nodes.Parts;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.BaseTypes;
+using AddonToolkit.Classes;
+using AddonToolkit.Enums;
+using AddonToolkit.Nodes;
+using AddonToolkit.Styles;
 using OmenTools;
 using OmenTools.Interop.Game.Lumina;
 using OmniToolbox.Collections;
 using OmniToolbox.Items;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 using KernelTexture = FFXIVClientStructs.FFXIV.Client.Graphics.Kernel.Texture;
 using Item = Lumina.Excel.Sheets.Item;
-
-#pragma warning disable KTKExperimental_TextureImageNode
 
 namespace OmniToolbox.TreePublic;
 
@@ -38,10 +36,10 @@ public sealed partial class BetterGlamourManagement
         private readonly Func<uint, bool>                                            isInGlamourDresser;
         private readonly Func<uint, bool>                                            isInArmoire;
         private readonly Func<long>                                                  getInventoryRevision;
-        private TextureImageNode?                                                    previewImage;
-        private readonly List<TextureButtonNode>                                     previewButtons          = [];
-        private readonly List<SimpleImageNode>                                       previewButtonRings      = [];
-        private SimpleNineGridNode?                                                  previewBorder;
+        private ImageNode?                                                           previewImage;
+        private readonly List<ButtonNode>                                            previewButtons          = [];
+        private readonly List<ImageNode>                                             previewButtonRings      = [];
+        private NineGridNode?                                                        previewBorder;
         private CollisionNode?                                                       previewInput;
         private bool                                                                 previewDragLeft;
         private bool                                                                 previewDragRight;
@@ -67,19 +65,19 @@ public sealed partial class BetterGlamourManagement
         private bool                                                                 pendingEditorRefresh;
         private bool                                                                 pendingGearsetRefresh;
         private ulong                                                                gearsetContentID;
-        private SafeListNode<BetterGlamourPreset, BetterGlamourPresetListItemNode>?  presetListNode;
-        private VerticalLineNode?                                                    separatorNode;
+        private ListNode<BetterGlamourPreset, BetterGlamourPresetListItemNode>?      presetListNode;
+        private SeparatorNode?                                                       separatorNode;
         private TextNode?                                                            emptyNode;
         private TextNode?                                                            nameLabelNode;
         private TextInputNode?                                                       nameInputNode;
         private TextNode?                                                            gearsetLabelNode;
-        private SafeDropDownNode<string>?                                             gearsetDropDownNode;
-        private SafeListNode<BetterGlamourEditorPair, BetterGlamourEditorListItemNode>? itemListNode;
-        private TextButtonNode?                                                      applyButton;
-        private TextButtonNode?                                                      exportButton;
-        private TextButtonNode?                                                      deleteButton;
-        private TextButtonNode?                                                      importButton;
-        private TextButtonNode?                                                      createButton;
+        private DropDownNode<string>?                                                gearsetDropDownNode;
+        private ListNode<BetterGlamourEditorPair, BetterGlamourEditorListItemNode>?  itemListNode;
+        private ButtonNode?                                                          applyButton;
+        private ButtonNode?                                                          exportButton;
+        private ButtonNode?                                                          deleteButton;
+        private ButtonNode?                                                          importButton;
+        private ButtonNode?                                                          createButton;
         private BetterGlamourDyePickerNativeUI?                                      dyePicker;
         private BetterGlamourItemPickerNativeUI?                                     itemPicker;
         private BetterGlamourHairColorNativeUI?                                      hairColorPicker;
@@ -111,7 +109,6 @@ public sealed partial class BetterGlamourManagement
             Size                         = new(1100f, 600f);
             ContentPadding               = new(10f, 8f);
             RememberClosePosition        = true;
-            CreateWindowNode             = static () => new WindowNode { ShowCloseButton = true };
             this.onSelected              = onSelected;
             this.onChanged               = onChanged;
             this.onGearsetChanged        = onGearsetChanged;
@@ -138,14 +135,14 @@ public sealed partial class BetterGlamourManagement
             presetListNode = new()
             {
                 ItemSpacing = 2f,
-                ShowPlaceholderString = false,
+                ShowNoResultsPlaceholder = false,
                 AutoResetScroll = false,
-                Options = presets,
-                OnOptionSelected = SelectPreset
+                OptionsList = presets,
+                OnItemSelected = SelectPreset
             };
             presetListNode.AttachNode(this);
 
-            separatorNode = new();
+            separatorNode = new(SeparatorKind.Vertical);
             separatorNode.AttachNode(this);
 
             emptyNode = new()
@@ -173,7 +170,7 @@ public sealed partial class BetterGlamourManagement
                 OnUnfocused = SaveName
             };
             nameInputNode.AttachNode(this);
-            if (WindowNode is WindowNode windowNode)
+            if (WindowNode is { } windowNode)
             {
                 windowNode.SubtitleNode.FontType = FontType.MiedingerMed;
                 windowNode.SubtitleNode.FontSize = 14;
@@ -195,9 +192,9 @@ public sealed partial class BetterGlamourManagement
             itemListNode = new()
             {
                 ItemSpacing = 0f,
-                ShowPlaceholderString = false,
+                ShowNoResultsPlaceholder = false,
                 AutoResetScroll = false,
-                Options = editorRows
+                OptionsList = editorRows
             };
             itemListNode.AttachNode(this);
 
@@ -207,7 +204,7 @@ public sealed partial class BetterGlamourManagement
             createButton = CreateButton("Feature.BetterGlamourManagement.NewPreset", onCreate);
             deleteButton = CreateButton("Feature.BetterGlamourManagement.Delete", () => Invoke(onDelete));
 
-            previewBorder = new SimpleNineGridNode
+            previewBorder = new NineGridNode
             {
                 TexturePath = "ui/uld/PreviewA.tex",
                 TextureCoordinates = Vector2.Zero,
@@ -222,16 +219,16 @@ public sealed partial class BetterGlamourManagement
             previewInput.AddEvent(AtkEventType.MouseOver, () => previewHovered = true);
             previewInput.AddEvent(AtkEventType.MouseOut, () => previewHovered = false);
             previewInput.AddEvent(AtkEventType.MouseDown, StartPreviewDrag);
-            previewInput.AddEvent(AtkEventType.MouseWheel, (listener, type, param, ev, data) =>
+            previewInput.AddEvent(AtkEventType.MouseWheel, args =>
             {
-                if (data != null && portraitPreview.Texture != 0)
-                    portraitPreview.CameraPixels(0, 0, 0, Math.Sign(data->MouseData.WheelDirection));
+                if (args.EventData != null && portraitPreview.Texture != 0)
+                    portraitPreview.CameraPixels(0, 0, 0, Math.Sign(args.EventData->MouseData.WheelDirection));
             });
             previewInput.AttachNode(this);
             foreach (var buttonData in PreviewButtonData)
             {
                 var nativeNode = buttonData.NodeID;
-                var ring = new SimpleImageNode
+                var ring = new ImageNode
                 {
                     TexturePath = "ui/uld/CircleButtons.tex",
                     TextureCoordinates = new(84, 84),
@@ -241,11 +238,10 @@ public sealed partial class BetterGlamourManagement
                 };
                 ring.AttachNode(this);
                 previewButtonRings.Add(ring);
-                var button = new TextureButtonNode
+                var button = new ButtonNode
                 {
-                    TexturePath = "ui/uld/CircleButtons.tex",
-                    TextureCoordinates = buttonData.Coordinates,
-                    TextureSize = new(24, 24),
+                    ButtonStyle = ButtonStyle.None,
+                    Texture = new TextureSlice("ui/uld/CircleButtons.tex", buttonData.Coordinates, new(24, 24)),
                     Size = new(24, 24),
                     TextTooltip = DalamudServices.SeStringEvaluator.Evaluate(LuminaWrapper.GetAddonTextSeString(buttonData.TooltipID)),
                     OnClick = () => portraitPreview.ClickNativeButton(nativeNode)
@@ -312,14 +308,14 @@ public sealed partial class BetterGlamourManagement
                 {
                     BuildEditorRows();
                     if (itemListNode is not null)
-                        itemListNode.Options = editorRows;
+                        itemListNode.OptionsList = editorRows;
                 }
             }
         }
 
         protected override unsafe void OnHide(AtkUnitBase* addon)
         {
-            gearsetDropDownNode?.ClosePopup();
+            gearsetDropDownNode?.Collapse(false);
             ClosePickers();
             previousItems.Clear();
             previousDyes.Clear();
@@ -328,7 +324,7 @@ public sealed partial class BetterGlamourManagement
 
         protected override unsafe void OnFinalize(AtkUnitBase* addon)
         {
-            gearsetDropDownNode?.ClosePopup();
+            gearsetDropDownNode?.Collapse(false);
             ClearPreviewTexture();
             portraitPreview.CancelPreview();
             previewButtons.Clear();
@@ -433,14 +429,14 @@ public sealed partial class BetterGlamourManagement
                     boundPreviewTexture = texture;
                     try
                     {
-                        previewImage = new TextureImageNode
+                        previewImage = new ImageNode
                         {
                             IsVisible = true,
                             TextureCoordinates = Vector2.Zero,
                             TextureSize = new(nativeTexture->ActualWidth, nativeTexture->ActualHeight),
                             FitTexture = true
                         };
-                        previewImage.SetTexture(nativeTexture);
+                        previewImage.SetKernelTexture(nativeTexture);
                         previewImage.AttachNode(this);
                     }
                     catch
@@ -480,13 +476,13 @@ public sealed partial class BetterGlamourManagement
             return node;
         }
 
-        private TextButtonNode CreateButton
+        private ButtonNode CreateButton
         (
             string textKey,
             Action onClick
         )
         {
-            var button = new TextButtonNode
+            var button = new ButtonNode
             {
                 String = OmniLoc.Get(textKey),
                 OnClick = onClick
@@ -560,7 +556,7 @@ public sealed partial class BetterGlamourManagement
             }
 
             Subtitle                   = FormatPresetCount(presets.Count);
-            presetListNode.Options     = presets;
+            presetListNode.OptionsList = presets;
             ApplySelection();
         }
 
@@ -580,7 +576,7 @@ public sealed partial class BetterGlamourManagement
                 editorRows.Clear();
                 if (itemListNode is not null)
                 {
-                    itemListNode.Options = editorRows;
+                    itemListNode.OptionsList = editorRows;
                 }
 
                 return;
@@ -589,7 +585,7 @@ public sealed partial class BetterGlamourManagement
             nameInputNode!.String = selectedPreset!.Name;
             RefreshGearsets();
             BuildEditorRows();
-            itemListNode!.Options = editorRows;
+            itemListNode!.OptionsList = editorRows;
         }
 
         internal void UpdateTryOnButton()
@@ -1052,10 +1048,10 @@ public sealed partial class BetterGlamourManagement
 
         private static void PositionButton
         (
-            TextButtonNode? button,
-            float           x,
-            float           y,
-            float           width
+            ButtonNode? button,
+            float       x,
+            float       y,
+            float       width
         )
         {
             if (button is null)

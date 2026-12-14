@@ -6,9 +6,8 @@ using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using FFXIVClientStructs.Interop;
-using KamiToolKit.Core.Extensions;
+using OmenTools.Extensions;
 using OmniToolbox.Items;
-using TreeToolKit;
 
 namespace OmniToolbox.TreePublic;
 

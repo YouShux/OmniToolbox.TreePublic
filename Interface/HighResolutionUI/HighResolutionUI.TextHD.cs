@@ -1,5 +1,6 @@
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Arrays;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using OmenTools;
 using OmenTools.Interop.Game.Helpers;
@@ -219,6 +220,49 @@ public sealed unsafe partial class HighResolutionUI
         {
             visitedAddons.Clear();
         }
+
+        RequestNamePlateRebake();
+    }
+
+    private static void RequestNamePlateRebake()
+    {
+        var namePlate = (AddonNamePlate*)AddonHelper.GetByName(NAMEPLATE_ADDON_NAME);
+        if (namePlate == null || !namePlate->AtkUnitBase.IsReady)
+        {
+            return;
+        }
+
+        if (NamePlateNumberArray.Instance() is var numberArray && numberArray != null)
+        {
+            numberArray->ForceNamePlateRebake = true;
+        }
+
+        // 仅置 NeedsToBeBaked 而不清 BakeData.IsBaked，确保原生 AllocateBake 先释放旧图集槽位再重新烘焙。
+        if (namePlate->NamePlateObjectArray != null)
+        {
+            for (var index = 0; index < AddonNamePlate.NumNamePlateObjects; index++)
+            {
+                ref var obj = ref namePlate->NamePlateObjectArray[index];
+                if (obj.NameText != null && obj.BakeData.IsBaked)
+                {
+                    obj.NeedsToBeBaked = true;
+                }
+            }
+        }
+
+        var namePlateGUI = DService.Instance().NamePlate;
+        if (namePlateGUI is not null)
+        {
+            namePlateGUI.RequestRedraw();
+            return;
+        }
+
+        var stage = AtkStage.Instance();
+        var rawNumberArray = stage == null ? null : stage->GetNumberArrayData(NumberArrayType.NamePlate);
+        if (rawNumberArray != null)
+        {
+            rawNumberArray->UpdateState = 2;
+        }
     }
 
     private void InvalidateAllTextFontCaches()
@@ -341,9 +385,7 @@ public sealed unsafe partial class HighResolutionUI
         VisitUnitList(&unitManager->DepthLayerElevenList, visit);
         VisitUnitList(&unitManager->DepthLayerTwelveList, visit);
         VisitUnitList(&unitManager->DepthLayerThirteenList, visit);
-        VisitUnitList(&unitManager->UnitList16, visit);
-        VisitUnitList(&unitManager->UnitList17, visit);
-        VisitUnitList(&unitManager->UnitList18, visit);
+        // 仅遍历由 AtkUnitManager 维护销毁摘除的列表；UnitList18 为原生临时工作表（销毁窗口时不摘除），不可解引用。
         VisitAddon(unitManager->FocusedAddon, visit);
         VisitAddon((AtkUnitBase*)unitManager->AddonCursor, visit);
         VisitAddon((AtkUnitBase*)unitManager->AddonOperationGuide, visit);
@@ -352,14 +394,20 @@ public sealed unsafe partial class HighResolutionUI
         VisitAddon((AtkUnitBase*)unitManager->AddonDragDrop, visit);
     }
 
-    private void VisitUnitList(AtkUnitList* list, AddonVisitor visit)
+    private static Span<FFXIVClientStructs.Interop.Pointer<AtkUnitBase>> GetActiveUnitEntries(AtkUnitList* list)
     {
         if (list == null)
         {
-            return;
+            return default;
         }
 
-        foreach (var entry in list->Entries)
+        var entries = list->Entries;
+        return entries[..Math.Min((int)list->Count, entries.Length)];
+    }
+
+    private void VisitUnitList(AtkUnitList* list, AddonVisitor visit)
+    {
+        foreach (var entry in GetActiveUnitEntries(list))
         {
             VisitAddon(entry.Value, visit);
         }
@@ -386,7 +434,7 @@ public sealed unsafe partial class HighResolutionUI
         ClearUldTraversalState();
         try
         {
-            foreach (var addonPtr in unitManager->AllLoadedUnitsList.Entries)
+            foreach (var addonPtr in GetActiveUnitEntries(&unitManager->AllLoadedUnitsList))
             {
                 var addon = addonPtr.Value;
                 if (addon != null)
@@ -449,7 +497,8 @@ public sealed unsafe partial class HighResolutionUI
                     }
                 }
 
-                if (uld->Objects != null &&
+                if (uld->ObjectCount > 0 &&
+                    uld->Objects != null &&
                     uld->Objects->NodeList != null &&
                     uld->Objects->NodeCount is > 0 and <= MAX_ULD_OBJECT_NODES)
                 {

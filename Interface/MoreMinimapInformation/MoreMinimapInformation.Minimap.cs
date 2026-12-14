@@ -3,8 +3,8 @@ using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
-using KamiToolKit.Core.Enums;
-using KamiToolKit.UI.Nodes;
+using AddonToolkit.Enums;
+using AddonToolkit.Nodes;
 using OmenTools;
 using OmenTools.Extensions;
 
@@ -112,7 +112,7 @@ public sealed unsafe partial class MoreMinimapInformation
         bool      circular
     )
     {
-        if (!marker.IsVisible || marker.MapId != mapID)
+        if (!marker.IsVisible || marker.MapID != mapID)
         {
             if (marker.MinimapIcon is { } hiddenIcon)
                 hiddenIcon.IsVisible = false;
@@ -134,7 +134,7 @@ public sealed unsafe partial class MoreMinimapInformation
                 if (playerMarkerTexture is null)
                     return;
 
-                var circle = new ImGuiImageNode
+                var circle = new ImageNode
                 {
                     FitTexture = true,
                     TextureSize = playerMarkerTexture.Size
@@ -144,7 +144,7 @@ public sealed unsafe partial class MoreMinimapInformation
             }
             else
             {
-                marker.MinimapIcon = new IconImageNode
+                marker.MinimapIcon = new ImageNode
                 {
                     FitTexture = true
                 };
@@ -153,8 +153,8 @@ public sealed unsafe partial class MoreMinimapInformation
         }
 
         var icon = marker.MinimapIcon;
-        if (icon is IconImageNode gameIcon)
-            gameIcon.IconId = marker.IconId.GetValueOrDefault();
+        if (!marker.IsPlayer)
+            icon.IconID = marker.IconID.GetValueOrDefault();
         icon.Size          = marker.Size;
         icon.MultiplyColor = marker.MultiplyColor;
         var limits = Vector2.Max(Vector2.One, halfSize - icon.Size / 2f);

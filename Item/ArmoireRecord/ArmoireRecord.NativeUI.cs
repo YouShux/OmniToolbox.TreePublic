@@ -1,8 +1,6 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Layout;
-using KamiToolKit.UI.Nodes.Components;
+using AddonToolkit.BaseTypes;
+using AddonToolkit.Nodes;
 
 namespace OmniToolbox.TreePublic;
 
@@ -15,8 +13,8 @@ public sealed partial class ArmoireRecord
         private TextNode?                                               summaryNode;
         private TextNode?                                               emptyNode;
         private ListNode<ArmoireRecordItem, ArmoireRecordListItemNode>? listNode;
-        private TextButtonNode?                                         retrieveButton;
-        private TextButtonNode?                                         storeButton;
+        private ButtonNode?                                             retrieveButton;
+        private ButtonNode?                                             storeButton;
         private string                                                  summaryText    = string.Empty;
         private bool                                                    isStoring;
         private bool                                                    isRetrieving;
@@ -34,7 +32,6 @@ public sealed partial class ArmoireRecord
             Size                  = new(420f, 406f);
             ContentPadding        = new(8f, 0f);
             RememberClosePosition = false;
-            CreateWindowNode      = static () => new WindowNode { ShowCloseButton = false };
             RespectCloseAll       = false;
             DisableClose          = true;
             EnableContextMenu     = false;
@@ -46,6 +43,9 @@ public sealed partial class ArmoireRecord
             Span<AtkValue> atkValueSpan
         )
         {
+            if (WindowNode is not null)
+                WindowNode.ShowCloseButton = false;
+
             summaryNode = CreateTextNode();
             emptyNode   = new()
             {
@@ -58,10 +58,10 @@ public sealed partial class ArmoireRecord
 
             listNode = new()
             {
-                ShowPlaceholderString = false,
+                ShowNoResultsPlaceholder = false,
                 AutoResetScroll = false,
                 ItemSpacing = 2f,
-                Options = items
+                OptionsList = items
             };
             listNode.AttachNode(this);
 
@@ -139,7 +139,7 @@ public sealed partial class ArmoireRecord
 
             if (listNode is not null)
             {
-                listNode.Options = items;
+                listNode.OptionsList = items;
             }
 
             if (emptyNode is not null)

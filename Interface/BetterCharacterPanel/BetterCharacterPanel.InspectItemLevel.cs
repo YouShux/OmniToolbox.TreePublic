@@ -1,12 +1,10 @@
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.UI;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.UI.Nodes.Simplified;
+using AddonToolkit.Nodes;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -42,7 +40,7 @@ public sealed partial class BetterCharacterPanel
                 };
                 inspectItemLevelDisplay.AttachNode(model->ParentNode);
 
-                var icon = new SimpleImageNode
+                var icon = new ImageNode
                 {
                     Position = new(2f, 1f),
                     Size = new(24f),
@@ -60,8 +58,8 @@ public sealed partial class BetterCharacterPanel
                     AlignmentType = AlignmentType.Right,
                     LineSpacing = 24,
                     TextFlags = 0,
-                    TextColor = ColorHelper.GetColor(41),
-                    TextOutlineColor = ColorHelper.GetColor(7),
+                    TextColorID = 41,
+                    TextOutlineColorID = 7,
                     TextTooltip = LuminaWrapper.GetAddonText(2329)
                 };
                 inspectItemLevelText.AttachNode(inspectItemLevelDisplay);

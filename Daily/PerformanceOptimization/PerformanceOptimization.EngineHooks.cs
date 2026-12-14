@@ -19,25 +19,6 @@ namespace OmniToolbox.TreePublic;
 
 public sealed partial class PerformanceOptimization
 {
-    internal readonly record struct EngineHookTelemetry
-    (
-        bool SkeletonSyncActive,
-        bool AnimTailActive,
-        bool CharacterCullActive,
-        bool CullPerItemActive,
-        bool CullingClearActive,
-        uint CullingClearedSlots,
-        bool GatherCommandsActive,
-        bool HiddenHotbarActive,
-        bool HiddenMinionActive,
-        bool BgPrepInlineActive,
-        bool JoinDrainActive,
-        bool PrepareWaitSkipActive,
-        bool AllocatorFreeLockActive,
-        bool StagingPoolActive,
-        int  StagingPooledBlocks
-    );
-
     internal sealed unsafe class EngineHookController : IDisposable
     {
         private const uint            CULLING_FULL_SLOTS       = 0xA000U;
@@ -341,32 +322,6 @@ public sealed partial class PerformanceOptimization
             EnsureDeferredTargets();
             UpdateCullingClearHighWater();
             UpdateJoinTuners();
-        }
-
-        public EngineHookTelemetry GetTelemetry()
-        {
-            var pooled = 0;
-            for (var i = 0; i < stagingBuckets.Length; i++)
-            {
-                pooled += stagingBuckets[i].Count;
-            }
-
-            return new(
-                SkeletonSyncActive: syncPosesHook is { IsEnabled: true },
-                AnimTailActive: finishAnimHook is { IsEnabled: true } && updateAnimHook is { IsEnabled: true },
-                CharacterCullActive: charCullHook is { IsEnabled: true },
-                CullPerItemActive: cellCullHelpHook is { IsEnabled: true } && setupCullHelpHook is { IsEnabled: true },
-                CullingClearActive: cullingClearCountPtr != null,
-                CullingClearedSlots: cullingClearCountPtr != null ? *cullingClearCountPtr : 0U,
-                GatherCommandsActive: gatherCmdsHook is { IsEnabled: true },
-                HiddenHotbarActive: hotbarBarPatch is { IsEnabled: true } && hotbarCrossPatch is { IsEnabled: true },
-                HiddenMinionActive: minionFollowHook is { IsEnabled: true },
-                BgPrepInlineActive: scheduleJobHook is { IsEnabled: true } && bgPrepList != nint.Zero,
-                JoinDrainActive: jobListWaitHook is { IsEnabled: true } && poolContext != null,
-                PrepareWaitSkipActive: prepareWaitArgPatch is { IsEnabled: true } && prepareWaitNoArgPatch is { IsEnabled: true },
-                AllocatorFreeLockActive: allocPoolFreeHook is { IsEnabled: true },
-                StagingPoolActive: stagingVTable != null,
-                StagingPooledBlocks: pooled);
         }
 
         public void Dispose()

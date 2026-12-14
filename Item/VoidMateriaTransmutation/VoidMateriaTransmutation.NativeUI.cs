@@ -1,14 +1,14 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.UI.Nodes.Components;
+using AddonToolkit.Nodes;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
-using TreeToolKit;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
 public sealed unsafe partial class VoidMateriaTransmutation
 {
-    private TextButtonNode?                                                                                    batchButton;
+    private ButtonNode?                                                                                        batchButton;
     private bool                                                                                               displayedRunning;
     private (Vector2 Position, ushort Width, ushort LabelWidth, ushort BackgroundWidth, ushort CollisionWidth) manualButtonLayout;
 

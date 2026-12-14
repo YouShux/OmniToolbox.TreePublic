@@ -1,8 +1,7 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.UI;
-using KamiToolKit.UI.Nodes;
-using KamiToolKit.Core.Interfaces;
-using TreeToolKit;
+using AddonToolkit.Interfaces;
+using AddonToolkit.Nodes;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -29,7 +28,7 @@ public sealed partial class BetterGlamourManagement
             levelNode = new()
             {
                 AlignmentType = AlignmentType.Left,
-                TextColor = ColorHelper.GetColor(3)
+                TextColorID = 3
             };
             levelNode.AttachNode(this);
         }
