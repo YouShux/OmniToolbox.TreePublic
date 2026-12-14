@@ -7,6 +7,7 @@ using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
 using Microsoft.Win32.SafeHandles;
 using OmenTools;
+using TerraFX.Interop.DirectX;
 using TreeTools.Lifecycle;
 
 namespace OmniToolbox.TreePublic;
@@ -70,10 +71,11 @@ public sealed partial class FrameOptimization
         private static readonly Guid   IIDD3D11Device = new("db6f6ddb-ac77-4e88-8253-819df9bbf140");
         private static readonly string EXEName        = Path.GetFileName(Process.GetCurrentProcess().MainModule?.FileName) ?? "ffxiv_dx11.exe";
 
-        private readonly Func<EffectiveProfile> profileProvider;
-        private readonly ResolvedNativeLayout   nativeLayout;
-        private readonly FeatureLifetime        activation;
-        private readonly object                 phaseGate = new();
+        private readonly Func<EffectiveProfile>    profileProvider;
+        private readonly ResolvedNativeLayout      nativeLayout;
+        private readonly FeatureLifetime           activation;
+        private readonly Func<FrameGenController?> frameGenProvider;
+        private readonly object                    phaseGate = new();
 
         private Hook<SwapChain.Delegates.Present>? presentHook;
         private NvReflexSession?                   reflex;
@@ -122,6 +124,11 @@ public sealed partial class FrameOptimization
         private readonly float[]                  sortScratch      = new float[MAX_PRESENT_SAMPLES];
         private int                               presentSampleCount;
         private long                              lastPresentQPC;
+        private long                              lastPresentEndQPC;
+        private ID3D11Texture2D*                  fgHeldBackBuffer;
+        private readonly bool[]                   fgLateWindow = new bool[60];
+        private int                               fgLateIndex;
+        private int                               fgLateCount;
 
         private uint   windowHz;
         private uint   limitMode;
@@ -138,10 +145,26 @@ public sealed partial class FrameOptimization
         public bool LimiterAvailable =>
             profileProvider().Backend == UpscaleBackend.NvidiaDLSS ? ReflexAvailable : true;
 
-        public int FrameMultiplier =>
-            profileProvider().Backend == UpscaleBackend.NvidiaDLSS
-                ? Math.Max(smoothMotionLoaded ? 2 : 1, driverFGMultiplier)
-                : 1;
+        public bool HasDriverFrameGenConflict =>
+            smoothMotionLoaded ||
+            driverFGMultiplier > 1 && frameGenProvider() is not { UsingNvidiaDLSSG: true };
+
+        public bool FrameGenKeepingUp { get; private set; } = true;
+
+        public int FrameMultiplier
+        {
+            get
+            {
+                if (frameGenProvider() is { IsGeneratingActive: true } fg)
+                {
+                    return fg.ActiveMultiplier;
+                }
+
+                return profileProvider().Backend == UpscaleBackend.NvidiaDLSS
+                    ? Math.Max(smoothMotionLoaded ? 2 : 1, driverFGMultiplier)
+                    : 1;
+            }
+        }
 
         public bool RefreshLockActive { get; private set; }
 
@@ -180,14 +203,16 @@ public sealed partial class FrameOptimization
 
         public FramePacingController
         (
-            Func<EffectiveProfile> profileProvider,
-            ResolvedNativeLayout   nativeLayout,
-            FeatureLifetime        activation
+            Func<EffectiveProfile>    profileProvider,
+            ResolvedNativeLayout      nativeLayout,
+            FeatureLifetime           activation,
+            Func<FrameGenController?> frameGenProvider
         )
         {
-            this.profileProvider = profileProvider;
-            this.nativeLayout    = nativeLayout;
-            this.activation      = activation;
+            this.profileProvider  = profileProvider;
+            this.nativeLayout     = nativeLayout;
+            this.activation       = activation;
+            this.frameGenProvider = frameGenProvider;
 
             if (nativeLayout.SwapChainPresentAddress == nint.Zero)
             {
@@ -626,7 +651,7 @@ public sealed partial class FrameOptimization
             }
 
             driverFGMultiplier = status.FGMultiplier;
-            if (!smoothMotionLoaded && status.FGMultiplier <= 1)
+            if (!smoothMotionLoaded && (status.FGMultiplier <= 1 || frameGenProvider() is { UsingNvidiaDLSSG: true }))
             {
                 driverIntervalScale = 1;
                 return;
@@ -830,7 +855,8 @@ public sealed partial class FrameOptimization
             float            renderedCap
         )
         {
-            if (!profile.RefreshLock || vrrForGame != false || fullscreen || renderedCap <= 0f || limitMode != 0U)
+            if (frameGenProvider() is { IsEnabledForPresent: true } ||
+                !profile.RefreshLock || vrrForGame != false || fullscreen || renderedCap <= 0f || limitMode != 0U)
             {
                 return 0;
             }
@@ -1060,8 +1086,24 @@ public sealed partial class FrameOptimization
                 }
             }
 
-            presentHook!.Original(swapChain);
-            var afterQPC = Stopwatch.GetTimestamp();
+            long afterQPC;
+            var device = Device.Instance();
+            var isGameSwapChain = device != null && swapChain == device->SwapChain;
+            var fg = isGameSwapChain ? frameGenProvider() : null;
+            if (fg is { IsEnabledForPresent: true })
+            {
+                afterQPC = PresentWithFrameGen(device, swapChain, fg, beforeQPC);
+            }
+            else
+            {
+                fg?.DiscardRegenerated();
+                ResetFGHeadroom();
+                presentHook!.Original(swapChain);
+                afterQPC = Stopwatch.GetTimestamp();
+                RecordPresentSampleAndPhase(beforeQPC, afterQPC);
+            }
+
+            lastPresentEndQPC = afterQPC;
 
             if (session is not null && frameID != 0UL)
             {
@@ -1069,7 +1111,179 @@ public sealed partial class FrameOptimization
             }
 
             presentThreadID = Environment.CurrentManagedThreadId;
-            RecordPresentSampleAndPhase(beforeQPC, afterQPC);
+        }
+
+        private long PresentWithFrameGen
+        (
+            Device*            device,
+            SwapChain*         swapChain,
+            FrameGenController fg,
+            long               beforeQPC
+        )
+        {
+            var shownCap = GetCurrentCap().Shown;
+            if (shownCap <= 0f)
+            {
+                shownCap = RefreshHz >= 30.0 ? (float)RefreshHz : 60f;
+            }
+
+            var stepTicks = (long)Math.Round(Stopwatch.Frequency / Math.Clamp((double)shownCap, 40.0, 1000.0));
+            var workTicks = lastPresentEndQPC != 0L && beforeQPC > lastPresentEndQPC ? beforeQPC - lastPresentEndQPC : 0L;
+            TrackFGHeadroom(workTicks > stepTicks + Stopwatch.Frequency / 2000L);
+
+            var savedPreset = device->FrameRateLimitPresetPresent;
+            var savedCap = device->FrameRateLimitPresent;
+            device->FrameRateLimitPresent       = 0;
+            device->FrameRateLimitPresetPresent = fullscreen && vrrForGame == false ? 1U : 0U;
+
+            try
+            {
+                var context = (ID3D11DeviceContext*)device->D3D11DeviceContext;
+                var backBuffer = swapChain->BackBuffer != null ? (ID3D11Texture2D*)swapChain->BackBuffer->D3D11Texture2D : null;
+                if (context == null || backBuffer == null)
+                {
+                    fg.DiscardRegenerated();
+                    presentHook!.Original(swapChain);
+                    var fallbackAfter = Stopwatch.GetTimestamp();
+                    RecordPresentSampleAndPhase(beforeQPC, fallbackAfter);
+                    return fallbackAfter;
+                }
+
+                var genCount = fg.TakeReadyCount();
+                if (genCount <= 0)
+                {
+                    presentHook!.Original(swapChain);
+                    var singleAfter = Stopwatch.GetTimestamp();
+                    RecordPresentSampleAndPhase(beforeQPC, singleAfter);
+                    return singleAfter;
+                }
+
+                EnsureFGHeldBackBuffer(context, backBuffer);
+                context->CopyResource((ID3D11Resource*)fgHeldBackBuffer, (ID3D11Resource*)backBuffer);
+
+                var presentedGenerated = 0;
+                for (var index = 0; index < genCount; index++)
+                {
+                    if (!fg.CopyRegeneratedAt(swapChain, index))
+                    {
+                        break;
+                    }
+
+                    long presentStart;
+                    if (presentedGenerated == 0)
+                    {
+                        presentStart = beforeQPC;
+                    }
+                    else
+                    {
+                        var target = beforeQPC + stepTicks * presentedGenerated;
+                        if (target > Stopwatch.GetTimestamp())
+                        {
+                            WaitUntilQPC(target);
+                        }
+
+                        presentStart = Stopwatch.GetTimestamp();
+                    }
+
+                    presentHook!.Original(swapChain);
+                    RecordPresentSampleAndPhase(presentStart, Stopwatch.GetTimestamp());
+                    presentedGenerated++;
+                }
+
+                context->CopyResource((ID3D11Resource*)backBuffer, (ID3D11Resource*)fgHeldBackBuffer);
+                if (presentedGenerated > 0)
+                {
+                    var realTarget = beforeQPC + stepTicks * presentedGenerated;
+                    if (realTarget > Stopwatch.GetTimestamp())
+                    {
+                        WaitUntilQPC(realTarget);
+                    }
+                }
+
+                var beforeReal = presentedGenerated > 0 ? Stopwatch.GetTimestamp() : beforeQPC;
+                presentHook!.Original(swapChain);
+                var afterReal = Stopwatch.GetTimestamp();
+                RecordPresentSampleAndPhase(beforeReal, afterReal);
+                return afterReal;
+            }
+            finally
+            {
+                device->FrameRateLimitPresetPresent = savedPreset;
+                device->FrameRateLimitPresent       = savedCap;
+            }
+        }
+
+        private void EnsureFGHeldBackBuffer
+        (
+            ID3D11DeviceContext* context,
+            ID3D11Texture2D*     backBuffer
+        )
+        {
+            var desc = FSRD3D11.GetDesc(backBuffer);
+            if (fgHeldBackBuffer != null)
+            {
+                var heldDesc = FSRD3D11.GetDesc(fgHeldBackBuffer);
+                if (heldDesc.Width == desc.Width && heldDesc.Height == desc.Height && heldDesc.Format == desc.Format)
+                {
+                    return;
+                }
+
+                FSRD3D11.Release(fgHeldBackBuffer);
+                fgHeldBackBuffer = null;
+            }
+
+            ID3D11Device* dev = null;
+            context->GetDevice(&dev);
+            if (dev == null)
+            {
+                throw new InvalidOperationException("ID3D11DeviceContext::GetDevice returned null.");
+            }
+
+            try
+            {
+                fgHeldBackBuffer = FSRD3D11.CreateTexture(dev, desc.Width, desc.Height, desc.Format, 1U, 0U);
+            }
+            finally
+            {
+                dev->Release();
+            }
+        }
+
+        private void TrackFGHeadroom(bool missed)
+        {
+            if (fgLateWindow[fgLateIndex])
+            {
+                fgLateCount--;
+            }
+
+            fgLateWindow[fgLateIndex] = missed;
+            if (missed)
+            {
+                fgLateCount++;
+            }
+
+            fgLateIndex = (fgLateIndex + 1) % fgLateWindow.Length;
+            if (FrameGenKeepingUp && fgLateCount > fgLateWindow.Length / 10)
+            {
+                FrameGenKeepingUp = false;
+            }
+            else if (!FrameGenKeepingUp && fgLateCount <= fgLateWindow.Length / 30)
+            {
+                FrameGenKeepingUp = true;
+            }
+        }
+
+        private void ResetFGHeadroom()
+        {
+            if (fgLateCount == 0 && FrameGenKeepingUp)
+            {
+                return;
+            }
+
+            Array.Clear(fgLateWindow);
+            fgLateCount       = 0;
+            fgLateIndex       = 0;
+            FrameGenKeepingUp = true;
         }
 
         public void Dispose()
@@ -1082,6 +1296,9 @@ public sealed partial class FrameOptimization
             presentHook?.Disable();
             presentHook?.Dispose();
             presentHook = null;
+
+            FSRD3D11.Release(fgHeldBackBuffer);
+            fgHeldBackBuffer = null;
 
             lockTimer?.Dispose();
             lockTimer = null;

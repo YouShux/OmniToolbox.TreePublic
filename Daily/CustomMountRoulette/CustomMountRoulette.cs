@@ -21,15 +21,15 @@ public sealed unsafe partial class CustomMountRoulette : OmniModuleBase
         {
             ["Title"] = "CustomMountRouletteTitle",
             ["Description"] = "CustomMountRouletteDescription",
-            ["Mode.PVE"] = "Feature.CustomMountRoulette.Mode.PVE",
+            ["Mode.Normal"] = "Feature.CustomMountRoulette.Mode.Normal",
             ["Mode.PVP"] = "Feature.CustomMountRoulette.Mode.PVP",
             ["Help"] = "Feature.CustomMountRoulette.Help",
-            ["Summary"] = "Feature.CustomMountRoulette.Summary",
-            ["SummaryOffline"] = "Feature.CustomMountRoulette.SummaryOffline",
             ["SearchHint"] = "Feature.CustomMountRoulette.SearchHint",
             ["OwnedOnly"] = "Feature.CustomMountRoulette.OwnedOnly",
             ["SelectedOnly"] = "Feature.CustomMountRoulette.SelectedOnly",
             ["Clear"] = "Feature.CustomMountRoulette.Clear",
+            ["SyncToPVP"] = "Feature.CustomMountRoulette.SyncToPVP",
+            ["SyncToNormal"] = "Feature.CustomMountRoulette.SyncToNormal",
             ["NoMatches"] = "Feature.CustomMountRoulette.NoMatches"
         });
 

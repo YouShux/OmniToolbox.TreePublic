@@ -135,8 +135,16 @@ public sealed unsafe partial class HideNotificationPopups
             MathF.Min(1f, statusSize.Y / OmniControls.NavButtonSize(status).Y);
         OmniControls.DrawControlShadow(statusPosition, statusSize, statusRadius);
         drawList.AddRectFilled(statusPosition, statusPosition + statusSize, OmniTheme.Color(statusFill), statusRadius);
-        OmniControls.DrawControlFrame(drawList, statusPosition, statusSize, statusRadius, OmniTheme.BorderThickness());
-        OmniControls.DrawControlHighlight(drawList, statusPosition, statusSize, statusRadius);
+        if (selected)
+        {
+            OmniControls.DrawControlHighlight(drawList, statusPosition, statusSize, statusRadius);
+            OmniControls.DrawSelectedControlFrame(drawList, statusPosition, statusSize, statusRadius);
+        }
+        else
+        {
+            OmniControls.DrawControlFrame(drawList, statusPosition, statusSize, statusRadius, OmniTheme.BorderThickness());
+            OmniControls.DrawControlHighlight(drawList, statusPosition, statusSize, statusRadius);
+        }
         drawList.AddText(statusPosition + (statusSize - statusTextSize) * 0.5f, textColor, status);
         drawList.PopClipRect();
         return clicked;

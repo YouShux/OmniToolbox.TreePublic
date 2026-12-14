@@ -58,35 +58,21 @@ public sealed partial class FrameOptimization : OmniModuleBase
             ["Feature.FrameOptimization.StatusAdaptiveSync"] = "Feature.FrameOptimization.StatusAdaptiveSync",
             ["Feature.FrameOptimization.StatusFixedRefresh"] = "Feature.FrameOptimization.StatusFixedRefresh",
             ["Feature.FrameOptimization.BackendSection"] = "Feature.FrameOptimization.BackendSection",
+            ["Feature.FrameOptimization.BackendSection.Help"] = "Feature.FrameOptimization.BackendSection.Help",
             ["Feature.FrameOptimization.Backend.Nvidia"] = "Feature.FrameOptimization.Backend.Nvidia",
             ["Feature.FrameOptimization.Backend.Nvidia.Current"] = "Feature.FrameOptimization.Backend.Nvidia.Current",
-            ["Feature.FrameOptimization.Backend.Nvidia.Help"] = "Feature.FrameOptimization.Backend.Nvidia.Help",
             ["Feature.FrameOptimization.Backend.Amd"] = "Feature.FrameOptimization.Backend.Amd",
             ["Feature.FrameOptimization.Backend.Amd.Current"] = "Feature.FrameOptimization.Backend.Amd.Current",
-            ["Feature.FrameOptimization.Backend.Amd.Help"] = "Feature.FrameOptimization.Backend.Amd.Help",
             ["Feature.FrameOptimization.Backend.Intel"] = "Feature.FrameOptimization.Backend.Intel",
             ["Feature.FrameOptimization.Backend.Intel.Current"] = "Feature.FrameOptimization.Backend.Intel.Current",
-            ["Feature.FrameOptimization.Backend.Intel.Help"] = "Feature.FrameOptimization.Backend.Intel.Help",
             ["Feature.FrameOptimization.PresetSection"] = "Feature.FrameOptimization.PresetSection",
+            ["Feature.FrameOptimization.PresetSection.Help"] = "Feature.FrameOptimization.PresetSection.Help",
             ["Feature.FrameOptimization.Preset.UltraQuality"] = "Feature.FrameOptimization.Preset.UltraQuality",
-            ["Feature.FrameOptimization.Preset.UltraQuality.Help"] = "Feature.FrameOptimization.Preset.UltraQuality.Help",
             ["Feature.FrameOptimization.Preset.UltraQuality.FSR"] = "Feature.FrameOptimization.Preset.UltraQuality.FSR",
-            ["Feature.FrameOptimization.Preset.UltraQuality.FSR.Help"] = "Feature.FrameOptimization.Preset.UltraQuality.FSR.Help",
-            ["Feature.FrameOptimization.Preset.UltraQuality.XeSS.Help"] = "Feature.FrameOptimization.Preset.UltraQuality.XeSS.Help",
             ["Feature.FrameOptimization.Preset.Quality"] = "Feature.FrameOptimization.Preset.Quality",
-            ["Feature.FrameOptimization.Preset.Quality.Help"] = "Feature.FrameOptimization.Preset.Quality.Help",
-            ["Feature.FrameOptimization.Preset.Quality.FSR.Help"] = "Feature.FrameOptimization.Preset.Quality.FSR.Help",
-            ["Feature.FrameOptimization.Preset.Quality.XeSS.Help"] = "Feature.FrameOptimization.Preset.Quality.XeSS.Help",
             ["Feature.FrameOptimization.Preset.Balanced"] = "Feature.FrameOptimization.Preset.Balanced",
-            ["Feature.FrameOptimization.Preset.Balanced.Help"] = "Feature.FrameOptimization.Preset.Balanced.Help",
-            ["Feature.FrameOptimization.Preset.Balanced.FSR.Help"] = "Feature.FrameOptimization.Preset.Balanced.FSR.Help",
-            ["Feature.FrameOptimization.Preset.Balanced.XeSS.Help"] = "Feature.FrameOptimization.Preset.Balanced.XeSS.Help",
             ["Feature.FrameOptimization.Preset.Performance"] = "Feature.FrameOptimization.Preset.Performance",
-            ["Feature.FrameOptimization.Preset.Performance.Help"] = "Feature.FrameOptimization.Preset.Performance.Help",
-            ["Feature.FrameOptimization.Preset.Performance.FSR.Help"] = "Feature.FrameOptimization.Preset.Performance.FSR.Help",
-            ["Feature.FrameOptimization.Preset.Performance.XeSS.Help"] = "Feature.FrameOptimization.Preset.Performance.XeSS.Help",
             ["Feature.FrameOptimization.Preset.Custom"] = "Feature.FrameOptimization.Preset.Custom",
-            ["Feature.FrameOptimization.Preset.Custom.Help"] = "Feature.FrameOptimization.Preset.Custom.Help",
             ["Feature.FrameOptimization.SectionDLSS"] = "Feature.FrameOptimization.SectionDLSS",
             ["Feature.FrameOptimization.SectionFSR"] = "Feature.FrameOptimization.SectionFSR",
             ["Feature.FrameOptimization.SectionXeSS"] = "Feature.FrameOptimization.SectionXeSS",
@@ -100,12 +86,14 @@ public sealed partial class FrameOptimization : OmniModuleBase
             ["Feature.FrameOptimization.Mode.Balanced"] = "Feature.FrameOptimization.Mode.Balanced",
             ["Feature.FrameOptimization.Mode.Performance"] = "Feature.FrameOptimization.Mode.Performance",
             ["Feature.FrameOptimization.Mode.UltraPerformance"] = "Feature.FrameOptimization.Mode.UltraPerformance",
+            ["Feature.FrameOptimization.Mode.Supersample125"] = "Feature.FrameOptimization.Mode.Supersample125",
+            ["Feature.FrameOptimization.Mode.Supersample150"] = "Feature.FrameOptimization.Mode.Supersample150",
+            ["Feature.FrameOptimization.Mode.Supersample175"] = "Feature.FrameOptimization.Mode.Supersample175",
+            ["Feature.FrameOptimization.Mode.Supersample200"] = "Feature.FrameOptimization.Mode.Supersample200",
             ["Feature.FrameOptimization.Mode.Custom"] = "Feature.FrameOptimization.Mode.Custom",
             ["Feature.FrameOptimization.Mode.GameDefault"] = "Feature.FrameOptimization.Mode.GameDefault",
             ["Feature.FrameOptimization.CustomScale"] = "Feature.FrameOptimization.CustomScale",
             ["Feature.FrameOptimization.CustomScale.Help"] = "Feature.FrameOptimization.CustomScale.Help",
-            ["Feature.FrameOptimization.LockResolution"] = "Feature.FrameOptimization.LockResolution",
-            ["Feature.FrameOptimization.LockResolution.Help"] = "Feature.FrameOptimization.LockResolution.Help",
             ["Feature.FrameOptimization.Sharpness"] = "Feature.FrameOptimization.Sharpness",
             ["Feature.FrameOptimization.Sharpness.Off"] = "Feature.FrameOptimization.Sharpness.Off",
             ["Feature.FrameOptimization.Sharpness.Help"] = "Feature.FrameOptimization.Sharpness.Help",
@@ -120,63 +108,145 @@ public sealed partial class FrameOptimization : OmniModuleBase
             ["Feature.FrameOptimization.Model.L"] = "Feature.FrameOptimization.Model.L",
             ["Feature.FrameOptimization.Model.F"] = "Feature.FrameOptimization.Model.F",
             ["Feature.FrameOptimization.Model.Game"] = "Feature.FrameOptimization.Model.Game",
-            ["Feature.FrameOptimization.SectionPacing"] = "Feature.FrameOptimization.SectionPacing",
             ["Feature.FrameOptimization.ReflexMode"] = "Feature.FrameOptimization.ReflexMode",
             ["Feature.FrameOptimization.ReflexMode.Help"] = "Feature.FrameOptimization.ReflexMode.Help",
             ["Feature.FrameOptimization.Reflex.Off"] = "Feature.FrameOptimization.Reflex.Off",
             ["Feature.FrameOptimization.Reflex.On"] = "Feature.FrameOptimization.Reflex.On",
             ["Feature.FrameOptimization.Reflex.Boost"] = "Feature.FrameOptimization.Reflex.Boost",
-            ["Feature.FrameOptimization.AntiLagMode"] = "Feature.FrameOptimization.AntiLagMode",
-            ["Feature.FrameOptimization.AntiLagMode.Help"] = "Feature.FrameOptimization.AntiLagMode.Help",
             ["Feature.FrameOptimization.AntiLag.On"] = "Feature.FrameOptimization.AntiLag.On",
             ["Feature.FrameOptimization.AntiLag.Generic"] = "Feature.FrameOptimization.AntiLag.Generic",
+            ["Feature.FrameOptimization.FrameCapSection"] = "Feature.FrameOptimization.FrameCapSection",
             ["Feature.FrameOptimization.FrameCapAuto"] = "Feature.FrameOptimization.FrameCapAuto",
             ["Feature.FrameOptimization.FrameCapAuto.Help"] = "Feature.FrameOptimization.FrameCapAuto.Help",
             ["Feature.FrameOptimization.FrameCapAuto.FSR.Help"] = "Feature.FrameOptimization.FrameCapAuto.FSR.Help",
             ["Feature.FrameOptimization.FrameCapAuto.XeSS.Help"] = "Feature.FrameOptimization.FrameCapAuto.XeSS.Help",
             ["Feature.FrameOptimization.FrameCapManual"] = "Feature.FrameOptimization.FrameCapManual",
             ["Feature.FrameOptimization.FrameCapManual.Help"] = "Feature.FrameOptimization.FrameCapManual.Help",
-            ["Feature.FrameOptimization.RefreshLock"] = "Feature.FrameOptimization.RefreshLock",
-            ["Feature.FrameOptimization.RefreshLock.Help"] = "Feature.FrameOptimization.RefreshLock.Help",
-            ["Feature.FrameOptimization.SectionGameSettings"] = "Feature.FrameOptimization.SectionGameSettings",
-            ["Feature.FrameOptimization.AutoGameSettings"] = "Feature.FrameOptimization.AutoGameSettings",
-            ["Feature.FrameOptimization.AutoGameSettings.Help"] = "Feature.FrameOptimization.AutoGameSettings.Help",
-            ["Feature.FrameOptimization.ManageUpscaling"] = "Feature.FrameOptimization.ManageUpscaling",
-            ["Feature.FrameOptimization.ManageUpscaling.Help"] = "Feature.FrameOptimization.ManageUpscaling.Help",
-            ["Feature.FrameOptimization.ManageUpscaling.FSR"] = "Feature.FrameOptimization.ManageUpscaling.FSR",
-            ["Feature.FrameOptimization.ManageUpscaling.FSR.Help"] = "Feature.FrameOptimization.ManageUpscaling.FSR.Help",
-            ["Feature.FrameOptimization.ManageUpscaling.XeSS"] = "Feature.FrameOptimization.ManageUpscaling.XeSS",
-            ["Feature.FrameOptimization.ManageUpscaling.XeSS.Help"] = "Feature.FrameOptimization.ManageUpscaling.XeSS.Help",
-            ["Feature.FrameOptimization.ManageFrameLimit"] = "Feature.FrameOptimization.ManageFrameLimit",
-            ["Feature.FrameOptimization.ManageFrameLimit.Help"] = "Feature.FrameOptimization.ManageFrameLimit.Help",
-            ["Feature.FrameOptimization.ManageRadialBlur"] = "Feature.FrameOptimization.ManageRadialBlur",
-            ["Feature.FrameOptimization.ManageRadialBlur.Help"] = "Feature.FrameOptimization.ManageRadialBlur.Help",
             ["Feature.FrameOptimization.XeSS.Download"] = "Feature.FrameOptimization.XeSS.Download",
             ["Feature.FrameOptimization.XeSS.CancelDownload"] = "Feature.FrameOptimization.XeSS.CancelDownload",
             ["Feature.FrameOptimization.XeSS.ImportLocal"] = "Feature.FrameOptimization.XeSS.ImportLocal",
             ["Feature.FrameOptimization.XeSS.ImportDialogTitle"] = "Feature.FrameOptimization.XeSS.ImportDialogTitle",
+            ["Feature.FrameOptimization.XeSS.ImportDialogTitle.DX12"] = "Feature.FrameOptimization.XeSS.ImportDialogTitle.DX12",
             ["Feature.FrameOptimization.XeSS.OpenRepo"] = "Feature.FrameOptimization.XeSS.OpenRepo",
-            ["Feature.FrameOptimization.XeSS.RuntimeError"] = "Feature.FrameOptimization.XeSS.RuntimeError"
+            ["Feature.FrameOptimization.XeSS.RuntimeError"] = "Feature.FrameOptimization.XeSS.RuntimeError",
+            ["Feature.FrameOptimization.FSREngineSection"] = "Feature.FrameOptimization.FSREngineSection",
+            ["Feature.FrameOptimization.FSREngineSection.Help"] = "Feature.FrameOptimization.FSREngineSection.Help",
+            ["Feature.FrameOptimization.FSREngine.Native31"] = "Feature.FrameOptimization.FSREngine.Native31",
+            ["Feature.FrameOptimization.FSREngine.DX12FSR4"] = "Feature.FrameOptimization.FSREngine.DX12FSR4",
+            ["Feature.FrameOptimization.DLSSTransportSection"] = "Feature.FrameOptimization.DLSSTransportSection",
+            ["Feature.FrameOptimization.DLSSTransportSection.Help"] = "Feature.FrameOptimization.DLSSTransportSection.Help",
+            ["Feature.FrameOptimization.DLSSTransport.NativeDX11"] = "Feature.FrameOptimization.DLSSTransport.NativeDX11",
+            ["Feature.FrameOptimization.DLSSTransport.DX12Bridge"] = "Feature.FrameOptimization.DLSSTransport.DX12Bridge",
+            ["Feature.FrameOptimization.TransportSection"] = "Feature.FrameOptimization.TransportSection",
+            ["Feature.FrameOptimization.TransportSection.Help"] = "Feature.FrameOptimization.TransportSection.Help",
+            ["Feature.FrameOptimization.Transport.AutoDX12"] = "Feature.FrameOptimization.Transport.AutoDX12",
+            ["Feature.FrameOptimization.Transport.AutoDX11"] = "Feature.FrameOptimization.Transport.AutoDX11",
+            ["Feature.FrameOptimization.Transport.NeedsRTX"] = "Feature.FrameOptimization.Transport.NeedsRTX",
+            ["Feature.FrameOptimization.StatusRuntimeActive"] = "Feature.FrameOptimization.StatusRuntimeActive",
+            ["Feature.FrameOptimization.StatusFSR4Missing"] = "Feature.FrameOptimization.StatusFSR4Missing",
+            ["Feature.FrameOptimization.StatusFSR4Downloading"] = "Feature.FrameOptimization.StatusFSR4Downloading",
+            ["Feature.FrameOptimization.StatusFSR4NeedsRuntime"] = "Feature.FrameOptimization.StatusFSR4NeedsRuntime",
+            ["Feature.FrameOptimization.FSR4.ImportDialogTitle"] = "Feature.FrameOptimization.FSR4.ImportDialogTitle",
+            ["Feature.FrameOptimization.FSR4.PartialHint"] = "Feature.FrameOptimization.FSR4.PartialHint",
+            ["Feature.FrameOptimization.StatusXeSSDX12Info"] = "Feature.FrameOptimization.StatusXeSSDX12Info",
+            ["Feature.FrameOptimization.StatusXeSSDX12Downloading"] = "Feature.FrameOptimization.StatusXeSSDX12Downloading",
+            ["Feature.FrameOptimization.StatusXeSSDX12NeedsRuntime"] = "Feature.FrameOptimization.StatusXeSSDX12NeedsRuntime",
+            ["Feature.FrameOptimization.StatusDLSS12Waiting"] = "Feature.FrameOptimization.StatusDLSS12Waiting",
+            ["Feature.FrameOptimization.StatusDLSS12Error"] = "Feature.FrameOptimization.StatusDLSS12Error",
+            ["Feature.FrameOptimization.DLSS5.Enable"] = "Feature.FrameOptimization.DLSS5.Enable",
+            ["Feature.FrameOptimization.DLSS5.Enable.Help"] = "Feature.FrameOptimization.DLSS5.Enable.Help",
+            ["Feature.FrameOptimization.DLSS5.DownloadCommunity"] = "Feature.FrameOptimization.DLSS5.DownloadCommunity",
+            ["Feature.FrameOptimization.DLSS5.OpenMirror"] = "Feature.FrameOptimization.DLSS5.OpenMirror",
+            ["Feature.FrameOptimization.DLSS5.MirrorNotice"] = "Feature.FrameOptimization.DLSS5.MirrorNotice",
+            ["Feature.FrameOptimization.DLSS5.Downloading"] = "Feature.FrameOptimization.DLSS5.Downloading",
+            ["Feature.FrameOptimization.DLSS5.ImportLocal"] = "Feature.FrameOptimization.DLSS5.ImportLocal",
+            ["Feature.FrameOptimization.DLSS5.ImportDialogTitle"] = "Feature.FrameOptimization.DLSS5.ImportDialogTitle",
+            ["Feature.FrameOptimization.DLSS5.NeedsDLL"] = "Feature.FrameOptimization.DLSS5.NeedsDLL",
+            ["Feature.FrameOptimization.DLSS5.StatusReady"] = "Feature.FrameOptimization.DLSS5.StatusReady",
+            ["Feature.FrameOptimization.DLSS5.StatusActive"] = "Feature.FrameOptimization.DLSS5.StatusActive",
+            ["Feature.FrameOptimization.DLSS5.StatusBypassed"] = "Feature.FrameOptimization.DLSS5.StatusBypassed",
+            ["Feature.FrameOptimization.DLSS5.Style"] = "Feature.FrameOptimization.DLSS5.Style",
+            ["Feature.FrameOptimization.DLSS5.Style.Standard"] = "Feature.FrameOptimization.DLSS5.Style.Standard",
+            ["Feature.FrameOptimization.DLSS5.Style.Enhanced"] = "Feature.FrameOptimization.DLSS5.Style.Enhanced",
+            ["Feature.FrameOptimization.DLSS5.Style.Soft"] = "Feature.FrameOptimization.DLSS5.Style.Soft",
+            ["Feature.FrameOptimization.DLSS5.Style.Help"] = "Feature.FrameOptimization.DLSS5.Style.Help",
+            ["Feature.FrameOptimization.DLSS5.Intensity"] = "Feature.FrameOptimization.DLSS5.Intensity",
+            ["Feature.FrameOptimization.DLSS5.Intensity.Help"] = "Feature.FrameOptimization.DLSS5.Intensity.Help",
+            ["Feature.FrameOptimization.DLSS5.LocalStructure"] = "Feature.FrameOptimization.DLSS5.LocalStructure",
+            ["Feature.FrameOptimization.DLSS5.LocalStructure.Help"] = "Feature.FrameOptimization.DLSS5.LocalStructure.Help",
+            ["Feature.FrameOptimization.DLSS5.LocalTone"] = "Feature.FrameOptimization.DLSS5.LocalTone",
+            ["Feature.FrameOptimization.DLSS5.LocalTone.Help"] = "Feature.FrameOptimization.DLSS5.LocalTone.Help",
+            ["Feature.FrameOptimization.FrameGenSection"] = "Feature.FrameOptimization.FrameGenSection",
+            ["Feature.FrameOptimization.FrameGen.Enable.Help"] = "Feature.FrameOptimization.FrameGen.Enable.Help",
+            ["Feature.FrameOptimization.FrameGen.Mode.Off"] = "Feature.FrameOptimization.FrameGen.Mode.Off",
+            ["Feature.FrameOptimization.FrameGen.Mode.FSR2x"] = "Feature.FrameOptimization.FrameGen.Mode.FSR2x",
+            ["Feature.FrameOptimization.FrameGen.Mode.DLSS2x"] = "Feature.FrameOptimization.FrameGen.Mode.DLSS2x",
+            ["Feature.FrameOptimization.FrameGen.Mode.DLSS3x"] = "Feature.FrameOptimization.FrameGen.Mode.DLSS3x",
+            ["Feature.FrameOptimization.FrameGen.Mode.DLSS4x"] = "Feature.FrameOptimization.FrameGen.Mode.DLSS4x",
+            ["Feature.FrameOptimization.FrameGen.Mode.DLSS6x"] = "Feature.FrameOptimization.FrameGen.Mode.DLSS6x",
+            ["Feature.FrameOptimization.FrameGen.DLSSFallbackHint"] = "Feature.FrameOptimization.FrameGen.DLSSFallbackHint",
+            ["Feature.FrameOptimization.FrameGen.ImportDialogTitle"] = "Feature.FrameOptimization.FrameGen.ImportDialogTitle",
+            ["Feature.FrameOptimization.FrameGen.PartialHint"] = "Feature.FrameOptimization.FrameGen.PartialHint",
+            ["Feature.FrameOptimization.FrameGen.Downloading"] = "Feature.FrameOptimization.FrameGen.Downloading",
+            ["Feature.FrameOptimization.FrameGen.NeedsRuntime"] = "Feature.FrameOptimization.FrameGen.NeedsRuntime",
+            ["Feature.FrameOptimization.FrameGen.HooksUnavailable"] = "Feature.FrameOptimization.FrameGen.HooksUnavailable",
+            ["Feature.FrameOptimization.FrameGen.DriverConflict"] = "Feature.FrameOptimization.FrameGen.DriverConflict",
+            ["Feature.FrameOptimization.FrameGen.Paused"] = "Feature.FrameOptimization.FrameGen.Paused",
+            ["Feature.FrameOptimization.FrameGen.WaitingUpscaler"] = "Feature.FrameOptimization.FrameGen.WaitingUpscaler",
+            ["Feature.FrameOptimization.FrameGen.Starting"] = "Feature.FrameOptimization.FrameGen.Starting",
+            ["Feature.FrameOptimization.FrameGen.StatusActive"] = "Feature.FrameOptimization.FrameGen.StatusActive",
+            ["Feature.FrameOptimization.FrameGen.StatusSlow"] = "Feature.FrameOptimization.FrameGen.StatusSlow",
+            ["Feature.FrameOptimization.FrameGen.StatusError"] = "Feature.FrameOptimization.FrameGen.StatusError",
+            ["Feature.FrameOptimization.FrameGen.StatusReady"] = "Feature.FrameOptimization.FrameGen.StatusReady"
         });
 
-    private readonly Settings            config;
-    private readonly Action              saveConfig;
-    private readonly GameSettingsManager gameSettings;
-    private readonly XeSSRuntimeStore    xessStore      = new();
-    private readonly FileDialogManager   xessFileDialog = new();
+    private static int activeFrameMultiplier = 1;
+
+    internal static int ActiveFrameMultiplier => Math.Max(1, Volatile.Read(ref activeFrameMultiplier));
+
+    private readonly Settings                config;
+    private readonly Action                  saveConfig;
+    private readonly GameSettingsManager     gameSettings;
+    private readonly XeSSRuntimeStore        xessStore         = new();
+    private readonly FSR4RuntimeStore        fsr4Store         = new();
+    private readonly FSRFrameGenRuntimeStore frameGenStore     = new();
+    private readonly DLSS5RuntimeStore       dlss5Store        = new();
+    private readonly FrameGenFrameMailbox    frameGenMailbox   = new();
+    private readonly FileDialogManager       runtimeFileDialog = new();
 
     private ResolvedNativeLayout?     nativeLayout;
     private Task<GPUDetectionResult>? hardwareTask;
     private GPUDetectionResult?       hardwareInfo;
     private bool                      hardwareDeviceRefined;
-    private string                    xessFileVersion = string.Empty;
-    private string                    xessImportError = string.Empty;
+    private string                    xessDX11Path     = string.Empty;
+    private string                    xessDX12Path     = string.Empty;
+    private string                    xessDX11Version  = string.Empty;
+    private string                    xessDX12Version  = string.Empty;
+    private string                    fsr4LoaderPath           = string.Empty;
+    private string                    fsr4UpscalerPath         = string.Empty;
+    private bool                      fsr4HasPartial;
+    private string                    fsr4FileVersion          = string.Empty;
+    private long                      fsr4PendingDownloadBytes = FSR4RuntimeStore.PACKAGE_BYTES;
+    private string                    fgLoaderPath             = string.Empty;
+    private string                    fgDLLPath                = string.Empty;
+    private bool                      fgHasPartial;
+    private string                    fgFileVersion            = string.Empty;
+    private long                      fgPendingDownloadBytes   = FSRFrameGenRuntimeStore.PACKAGE_BYTES;
+    private string                    dlssgFileVersion         = string.Empty;
+    private string                    dlss5Path        = string.Empty;
+    private string                    dlss5FileVersion = string.Empty;
+    private string                    xessImportError  = string.Empty;
+    private string                    fsr4ImportError  = string.Empty;
+    private string                    fgImportError    = string.Empty;
+    private string                    dlss5ImportError = string.Empty;
     private UpscaleBackend            selectedBackend;
     private bool                      backendSyncedFromHardware;
+    private bool                      pendingDLSS5MigrationSave;
     private int                       lastPanelDrawFrame = -100;
 
     private DLSSController?           dlssController;
     private TemporalShimController?   temporalController;
+    private FrameGenController?       frameGenController;
     private FramePacingController?    pacingController;
     private DateTime                  nextFPSRolloverUTC;
     private int                       frameCounter;
@@ -190,9 +260,10 @@ public sealed partial class FrameOptimization : OmniModuleBase
     {
         this.config     = config;
         this.saveConfig = saveConfig;
+        pendingDLSS5MigrationSave = config.MigrateDLSS5TuningIfNeeded();
         gameSettings    = new(config, saveConfig);
         selectedBackend = config.Backend ?? UpscaleBackend.NvidiaDLSS;
-        RefreshXeSSVersion();
+        RefreshRuntimeVersions();
         EnsureHardwareDetection();
     }
 
@@ -200,6 +271,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
     {
         EnsureHardwareDetection();
         CollectHardwareDetection();
+        FlushPendingConfigMigration();
 
         if (hardwareInfo is { } hw && (!IsPanelCurrentlyOpen() || !hw.SupportsBackend(selectedBackend)))
         {
@@ -230,13 +302,17 @@ public sealed partial class FrameOptimization : OmniModuleBase
 
     protected override void OnStop()
     {
-        frameCounter        = 0;
-        renderedFPS         = 0;
+        Volatile.Write(ref activeFrameMultiplier, 1);
+        frameCounter = 0;
+        renderedFPS  = 0;
     }
 
     protected override void OnDestroy()
     {
         xessStore.Dispose();
+        fsr4Store.Dispose();
+        frameGenStore.Dispose();
+        dlss5Store.Dispose();
     }
 
     public override bool HasSettings => true;
@@ -254,6 +330,9 @@ public sealed partial class FrameOptimization : OmniModuleBase
 
     private UpscaleBackend GetRecommendedBackend() =>
         hardwareInfo?.RecommendedBackend ?? UpscaleBackend.NvidiaDLSS;
+
+    private bool IsXeSSD3D12Mode() =>
+        hardwareInfo is not { Vendor: GPUVendor.Intel };
 
     private bool IsPanelCurrentlyOpen() =>
         ImGui.GetFrameCount() - lastPanelDrawFrame <= 2;
@@ -318,13 +397,18 @@ public sealed partial class FrameOptimization : OmniModuleBase
         }
 
         var transitioningTemporal = SyncUpscaleControllers(Activation);
+        var currentProfile = ResolveCurrentProfile();
+
+        frameGenController?.SetRuntimePaths(fgLoaderPath, fgDLLPath);
+        frameGenController?.Update(in currentProfile, hardwareInfo is { IsNvidiaRTX: true });
 
         pacing.FrameStart();
         pacing.Update(nowUTC);
+        Volatile.Write(ref activeFrameMultiplier, Math.Max(1, pacing.FrameMultiplier));
         dlssController?.Update(nowUTC);
         temporalController?.Update(nowUTC);
 
-        if (!transitioningTemporal && hardwareInfo is { } hw && gameSettings.Tick(nowUTC, ResolveCurrentProfile(), hw, pacing))
+        if (!transitioningTemporal && hardwareInfo is { } hw && gameSettings.Tick(nowUTC, currentProfile, hw, pacing))
         {
             dlssController?.OnSettingsChanged(rebuild: true);
             temporalController?.OnSettingsChanged(rebuild: true);
@@ -335,8 +419,10 @@ public sealed partial class FrameOptimization : OmniModuleBase
 
     private void InitializeControllers(FeatureLifetime activation)
     {
-        nativeLayout    ??= NativeLayoutResolver.ResolveForCurrentProcess();
-        pacingController  = new(ResolveCurrentProfile, nativeLayout, activation);
+        nativeLayout       ??= NativeLayoutResolver.ResolveForCurrentProcess();
+        pacingController     = new(ResolveCurrentProfile, nativeLayout, activation, () => frameGenController);
+        frameGenController   = new(frameGenMailbox, () => pacingController?.HasDriverFrameGenConflict == true);
+        frameGenController.SetRuntimePaths(fgLoaderPath, fgDLLPath);
         SyncUpscaleControllers(activation);
     }
 
@@ -347,7 +433,9 @@ public sealed partial class FrameOptimization : OmniModuleBase
             return false;
         }
 
-        if (selectedBackend == UpscaleBackend.NvidiaDLSS)
+        var profile = ResolveCurrentProfile();
+
+        if (selectedBackend == UpscaleBackend.NvidiaDLSS && !profile.UsesTemporalShim)
         {
             if (DrainTemporalController())
             {
@@ -360,40 +448,146 @@ public sealed partial class FrameOptimization : OmniModuleBase
                 return false;
             }
 
-            dlssController ??= new(ResolveCurrentProfile, nativeLayout, activation);
+            dlssController ??= new(ResolveCurrentProfile, nativeLayout, activation, frameGenMailbox);
             return false;
         }
 
         DisposeDLSSController();
 
-        if (selectedBackend == UpscaleBackend.IntelXeSS)
+        if (selectedBackend == UpscaleBackend.NvidiaDLSS)
         {
-            if (hardwareInfo is not { Vendor: GPUVendor.Intel })
+            if (hardwareInfo is { IsNvidiaRTX: false })
             {
                 return DrainTemporalController();
             }
 
-            if (temporalController is not null && temporalController.Backend != UpscaleBackend.IntelXeSS)
+            if (profile.UsesNativeDX11DLSSSupersample)
+            {
+                if (temporalController is not null && !temporalController.MatchesRuntime(TemporalExecutionMode.DLSSNativeDX11, null))
+                {
+                    return DrainTemporalController();
+                }
+
+                temporalController ??= new(
+                    UpscaleBackend.NvidiaDLSS,
+                    TemporalExecutionMode.DLSSNativeDX11,
+                    new(
+                        XeSSPath: null,
+                        FSR4LoaderPath: null,
+                        FSR4UpscalerPath: null,
+                        DLSS5Path: null,
+                        DLSSFileVersion: hardwareInfo?.DLSSFileVersion ?? string.Empty,
+                        DLSS5FileVersion: string.Empty,
+                        AllowDLSS5Neural: false),
+                    ResolveCurrentProfile,
+                    nativeLayout,
+                    frameGenMailbox);
+                return false;
+            }
+
+            var resolvedDLSS5 = dlss5Path.Length > 0 ? dlss5Path : null;
+            if (temporalController is not null && !temporalController.MatchesRuntime(TemporalExecutionMode.DLSSDX12, resolvedDLSS5))
             {
                 return DrainTemporalController();
             }
 
-            if (!xessStore.TryResolveDLLPath(out var dllPath))
-            {
-                xessStore.EnsureAutoDownloadStarted(InstanceLifetime, OnXeSSRuntimeReady);
-                return DrainTemporalController();
-            }
-
-            temporalController ??= new(UpscaleBackend.IntelXeSS, dllPath, ResolveCurrentProfile, nativeLayout);
+            temporalController ??= new(
+                UpscaleBackend.NvidiaDLSS,
+                TemporalExecutionMode.DLSSDX12,
+                new(
+                    XeSSPath: null,
+                    FSR4LoaderPath: null,
+                    FSR4UpscalerPath: null,
+                    DLSS5Path: resolvedDLSS5,
+                    DLSSFileVersion: hardwareInfo?.DLSSFileVersion ?? string.Empty,
+                    DLSS5FileVersion: dlss5FileVersion,
+                    AllowDLSS5Neural: true),
+                ResolveCurrentProfile,
+                nativeLayout,
+                frameGenMailbox);
             return false;
         }
 
-        if (temporalController is not null && temporalController.Backend != UpscaleBackend.AmdFSR)
+        if (selectedBackend == UpscaleBackend.IntelXeSS)
+        {
+            if (!hardwareInfo.HasValue)
+            {
+                return false;
+            }
+
+            var useD3D12 = IsXeSSD3D12Mode();
+            var mode = useD3D12 ? TemporalExecutionMode.XeSSDX12 : TemporalExecutionMode.XeSSNativeDX11;
+            if (temporalController is not null && !temporalController.MatchesRuntime(mode, null))
+            {
+                return DrainTemporalController();
+            }
+
+            var dllPath = useD3D12 ? xessDX12Path : xessDX11Path;
+            if (dllPath.Length == 0)
+            {
+                xessStore.EnsureAutoDownloadStarted(useD3D12, InstanceLifetime, OnXeSSRuntimeReady);
+                return DrainTemporalController();
+            }
+
+            temporalController ??= new(
+                UpscaleBackend.IntelXeSS,
+                mode,
+                new(
+                    XeSSPath: dllPath,
+                    FSR4LoaderPath: null,
+                    FSR4UpscalerPath: null,
+                    DLSS5Path: null,
+                    DLSSFileVersion: string.Empty,
+                    DLSS5FileVersion: string.Empty,
+                    AllowDLSS5Neural: false),
+                ResolveCurrentProfile,
+                nativeLayout,
+                frameGenMailbox);
+            return false;
+        }
+
+        if (profile.FSREngine == AmdFSREngine.DX12FSR4)
+        {
+            if (temporalController is not null && !temporalController.MatchesRuntime(TemporalExecutionMode.FSR4DX12, null))
+            {
+                return DrainTemporalController();
+            }
+
+            if (fsr4LoaderPath.Length == 0 || fsr4UpscalerPath.Length == 0)
+            {
+                fsr4Store.EnsureAutoDownloadStarted(InstanceLifetime, OnFSR4RuntimeReady);
+                return DrainTemporalController();
+            }
+
+            temporalController ??= new(
+                UpscaleBackend.AmdFSR,
+                TemporalExecutionMode.FSR4DX12,
+                new(
+                    XeSSPath: null,
+                    FSR4LoaderPath: fsr4LoaderPath,
+                    FSR4UpscalerPath: fsr4UpscalerPath,
+                    DLSS5Path: null,
+                    DLSSFileVersion: string.Empty,
+                    DLSS5FileVersion: string.Empty,
+                    AllowDLSS5Neural: false),
+                ResolveCurrentProfile,
+                nativeLayout,
+                frameGenMailbox);
+            return false;
+        }
+
+        if (temporalController is not null && !temporalController.MatchesRuntime(TemporalExecutionMode.FSR31Native, null))
         {
             return DrainTemporalController();
         }
 
-        temporalController ??= new(UpscaleBackend.AmdFSR, null, ResolveCurrentProfile, nativeLayout);
+        temporalController ??= new(
+            UpscaleBackend.AmdFSR,
+            TemporalExecutionMode.FSR31Native,
+            new(null, null, null, null, string.Empty, string.Empty, false),
+            ResolveCurrentProfile,
+            nativeLayout,
+            frameGenMailbox);
         return false;
     }
 
@@ -425,41 +619,136 @@ public sealed partial class FrameOptimization : OmniModuleBase
         }
     }
 
-    private void RefreshXeSSVersion() =>
-        xessFileVersion = xessStore.ReadInstalledVersion();
+    private void RefreshRuntimeVersions()
+    {
+        xessDX11Path    = xessStore.TryResolveDLLPath(useD3D12: false, out var dx11) ? dx11 : string.Empty;
+        xessDX12Path    = xessStore.TryResolveDLLPath(useD3D12: true, out var dx12) ? dx12 : string.Empty;
+        xessDX11Version = xessDX11Path.Length > 0 ? PEBinaryValidator.ReadFileVersion(xessDX11Path) : string.Empty;
+        xessDX12Version = xessDX12Path.Length > 0 ? PEBinaryValidator.ReadFileVersion(xessDX12Path) : string.Empty;
+
+        if (fsr4Store.TryResolvePaths(out var loader, out var upscaler))
+        {
+            fsr4LoaderPath           = loader;
+            fsr4UpscalerPath         = upscaler;
+            fsr4FileVersion          = PEBinaryValidator.ReadFileVersion(upscaler);
+            fsr4HasPartial           = false;
+            fsr4PendingDownloadBytes = 0L;
+        }
+        else
+        {
+            fsr4LoaderPath           = string.Empty;
+            fsr4UpscalerPath         = string.Empty;
+            fsr4FileVersion          = string.Empty;
+            fsr4HasPartial           = fsr4Store.HasLoaderOnly || fsr4Store.HasUpscalerOnly;
+            fsr4PendingDownloadBytes = fsr4Store.GetPendingDownloadBytes();
+        }
+
+        if (frameGenStore.TryResolvePaths(out var fgLoader, out var fgDll))
+        {
+            fgLoaderPath           = fgLoader;
+            fgDLLPath              = fgDll;
+            fgFileVersion          = PEBinaryValidator.ReadFileVersion(fgDll);
+            fgHasPartial           = false;
+            fgPendingDownloadBytes = 0L;
+        }
+        else
+        {
+            fgLoaderPath           = string.Empty;
+            fgDLLPath              = string.Empty;
+            fgFileVersion          = string.Empty;
+            fgHasPartial           = frameGenStore.HasLoaderOnly || frameGenStore.HasFrameGenOnly;
+            fgPendingDownloadBytes = frameGenStore.GetPendingDownloadBytes();
+        }
+
+        dlssgFileVersion = NvNgxD3D12Runtime.ResolveDLSSGVersion();
+        dlss5Path        = dlss5Store.TryResolveDLLPath(out var nrPath) ? nrPath : string.Empty;
+        dlss5FileVersion = dlss5Path.Length > 0 ? PEBinaryValidator.ReadFileVersion(dlss5Path) : string.Empty;
+    }
 
     private void OnXeSSRuntimeReady() =>
         _ = DalamudServices.Framework.RunOnFrameworkThread(() =>
         {
             xessImportError = string.Empty;
-            RefreshXeSSVersion();
+            RefreshRuntimeVersions();
             gameSettings.ForceNextTick();
+        });
+
+    private void OnFSR4RuntimeReady() =>
+        _ = DalamudServices.Framework.RunOnFrameworkThread(() =>
+        {
+            fsr4ImportError = string.Empty;
+            RefreshRuntimeVersions();
+            gameSettings.ForceNextTick();
+        });
+
+    private void OnFrameGenRuntimeReady() =>
+        _ = DalamudServices.Framework.RunOnFrameworkThread(() =>
+        {
+            fgImportError = string.Empty;
+            RefreshRuntimeVersions();
+            frameGenController?.SetRuntimePaths(fgLoaderPath, fgDLLPath);
+            frameGenController?.ResetFailure();
+        });
+
+    private void OnDLSS5RuntimeReady() =>
+        _ = DalamudServices.Framework.RunOnFrameworkThread(() =>
+        {
+            dlss5ImportError = string.Empty;
+            RefreshRuntimeVersions();
+            NotifySettingsChanged(rebuild: true);
         });
 
     private void NotifySettingsChanged(bool rebuild)
     {
         dlssController?.OnSettingsChanged(rebuild);
         temporalController?.OnSettingsChanged(rebuild);
+        if (rebuild)
+        {
+            frameGenController?.ResetFailure();
+        }
+
         gameSettings.ForceNextTick();
+    }
+
+    private void FlushPendingConfigMigration()
+    {
+        if (!pendingDLSS5MigrationSave)
+        {
+            return;
+        }
+
+        pendingDLSS5MigrationSave = false;
+        saveConfig();
     }
 
     private async ValueTask ShutdownControllersAsync()
     {
-        var needTemporalDrain = false;
+        var needDrain = false;
         await Dispatch(() =>
         {
             if (temporalController is { IsStopped: false })
             {
                 temporalController.BeginStop();
-                needTemporalDrain = true;
+                needDrain = true;
+            }
+
+            if (frameGenController is { IsDrained: false })
+            {
+                frameGenController.BeginStop();
+                needDrain = true;
             }
         }).ConfigureAwait(false);
 
-        if (needTemporalDrain)
+        if (needDrain)
         {
             for (var frame = 0; frame < 3; frame++)
             {
-                await Dispatch(() => temporalController?.Update(DateTime.UtcNow)).ConfigureAwait(false);
+                await Dispatch(() =>
+                {
+                    temporalController?.Update(DateTime.UtcNow);
+                    var profile = ResolveCurrentProfile();
+                    frameGenController?.Update(in profile, hardwareInfo is { IsNvidiaRTX: true });
+                }).ConfigureAwait(false);
             }
         }
 
@@ -475,8 +764,12 @@ public sealed partial class FrameOptimization : OmniModuleBase
 
     private void DisposeControllersImmediate()
     {
+        Volatile.Write(ref activeFrameMultiplier, 1);
         pacingController?.Dispose();
         pacingController = null;
+        frameGenController?.Dispose();
+        frameGenController = null;
+        frameGenMailbox.Clear();
         temporalController?.Dispose();
         temporalController = null;
         dlssController?.Dispose();
@@ -532,8 +825,6 @@ public sealed partial class FrameOptimization : OmniModuleBase
 
     private static unsafe bool IsGameDeviceReady() =>
         FFXIVClientStructs.FFXIV.Client.Graphics.Kernel.Device.Instance() != null;
-
-
 
     private string Text(string suffix) => OmniLoc.Get(this, $"Feature.FrameOptimization.{suffix}");
 }

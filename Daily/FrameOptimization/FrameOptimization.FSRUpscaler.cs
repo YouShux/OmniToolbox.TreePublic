@@ -136,7 +136,8 @@ public sealed partial class FrameOptimization
             uint          mips,
             uint          bind,
             void*         initialData = null,
-            uint          pitch       = 0U
+            uint          pitch       = 0U,
+            uint          miscFlags   = 0U
         )
         {
             var desc = new D3D11_TEXTURE2D_DESC
@@ -147,7 +148,8 @@ public sealed partial class FrameOptimization
                 ArraySize  = 1U,
                 Format     = format,
                 SampleDesc = new DXGI_SAMPLE_DESC(1U, 0U),
-                BindFlags  = bind
+                BindFlags  = bind,
+                MiscFlags  = miscFlags
             };
             var sub = new D3D11_SUBRESOURCE_DATA
             {
@@ -1425,7 +1427,23 @@ public sealed partial class FrameOptimization
                 reactiveTexture = null;
             }
 
-            reactiveTexture = FSRD3D11.CreateTexture(device, width, height, DXGI_FORMAT_R8_UNORM, 1U, FSRD3D11.BIND_SRV_AND_UAV);
+            // 优先使用 NT 共享句柄创建反应遮罩，使 DX12 桥接管线可直接零拷贝打开；驱动不支持时回退普通 D3D11 纹理。
+            try
+            {
+                reactiveTexture = FSRD3D11.CreateTexture(
+                    device,
+                    width,
+                    height,
+                    DXGI_FORMAT_R8_UNORM,
+                    1U,
+                    FSRD3D11.BIND_SRV_AND_UAV,
+                    miscFlags: D3D12InteropBridge.MISC_SHARED_NT_HANDLE);
+            }
+            catch
+            {
+                reactiveTexture = FSRD3D11.CreateTexture(device, width, height, DXGI_FORMAT_R8_UNORM, 1U, FSRD3D11.BIND_SRV_AND_UAV);
+            }
+
             reactiveUAV     = FSRD3D11.CreateUAV(device, reactiveTexture, DXGI_FORMAT_R8_UNORM);
             reactiveWritten = true;
         }

@@ -202,6 +202,27 @@ public sealed partial class FrameOptimization
         }
     }
 
+    internal enum TemporalExecutionMode
+    {
+        FSR31Native,
+        FSR4DX12,
+        XeSSNativeDX11,
+        XeSSDX12,
+        DLSSNativeDX11,
+        DLSSDX12
+    }
+
+    internal readonly record struct TemporalRuntimePaths
+    (
+        string? XeSSPath,
+        string? FSR4LoaderPath,
+        string? FSR4UpscalerPath,
+        string? DLSS5Path,
+        string  DLSSFileVersion,
+        string  DLSS5FileVersion,
+        bool    AllowDLSS5Neural
+    );
+
     private sealed unsafe class TemporalShimController : IDisposable
     {
         private static readonly CompSig NGXInitSig = new(
@@ -234,6 +255,11 @@ public sealed partial class FrameOptimization
             "E8 ?? ?? ?? ?? 48 8B D8 41 B8");
         private delegate nint MemAllocDelegate(ulong size, ulong alignment, ulong flags);
 
+        // RenderTargetManager::GetRenderSize（已于国服 ffxiv_dx11.exe 验证唯一命中，调用目标 RVA 0x2DB450），解除渲染高度 ≤ 显示高度限制以支持 >100% 超采样。
+        private static readonly CompSig RenderSizeSig = new(
+            "E8 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? B9");
+        private delegate void RenderSizeDelegate(nint renderTargetManager, uint* size, byte allocate);
+
         private delegate int OptimalSettingsDelegate(nint parameters);
 
         private enum ShimState
@@ -245,13 +271,15 @@ public sealed partial class FrameOptimization
 
         private readonly record struct UpscalerKey
         (
-            nint           Device,
-            UpscaleBackend Backend,
-            uint           MaxRenderWidth,
-            uint           MaxRenderHeight,
-            uint           OutputWidth,
-            uint           OutputHeight,
-            bool           LockResolution
+            nint                  Device,
+            TemporalExecutionMode ExecutionMode,
+            uint                  MaxRenderWidth,
+            uint                  MaxRenderHeight,
+            uint                  OutputWidth,
+            uint                  OutputHeight,
+            bool                  LockResolution,
+            DLSSModelPreset       ModelPreset,
+            bool                  EnableDLSS5Neural
         );
 
         private const byte   UPSCALE_TYPE_FSR            = 1;
@@ -264,9 +292,10 @@ public sealed partial class FrameOptimization
         private const int    MAX_RESTARTS       = 3;
         private const double RESTART_WINDOW_SEC = 60.0;
 
-        private readonly string?                xessDLLPath;
+        private readonly TemporalRuntimePaths   runtimePaths;
         private readonly Func<EffectiveProfile> profileProvider;
         private readonly ResolvedNativeLayout   nativeLayout;
+        private readonly FrameGenFrameMailbox?  frameGenMailbox;
         private readonly NGXParameterStore      parameters = new();
         private readonly FSREffectMask          effectMask = new();
         private readonly object                 upscalerGate = new();
@@ -281,6 +310,7 @@ public sealed partial class FrameOptimization
         private readonly Hook<NGXHandleDelegate>?       releaseHook;
         private readonly Hook<NGXHandleDelegate>?       destroyParametersHook;
         private readonly Hook<NGXHandleDelegate>?       shutdownHook;
+        private readonly Hook<RenderSizeDelegate>?      renderSizeHook;
         private readonly MemAllocDelegate?              memAlloc;
         private readonly nint                           fakeFeatureHandle = Marshal.AllocHGlobal(16);
 
@@ -291,6 +321,8 @@ public sealed partial class FrameOptimization
         private int                rejections;
 
         private volatile float  desiredRenderScale;
+        private volatile float  supersampleFactor = 1.0f;
+        private float           allocatedSupersample = 1.0f;
         private volatile bool   lockResolution = true;
         private volatile bool   sharpen        = true;
         private volatile float  sharpness      = 0.4f;
@@ -299,9 +331,15 @@ public sealed partial class FrameOptimization
         private volatile float  cameraFar  = 1000.0f;
         private volatile float  cameraFov  = 1.0f;
         private volatile bool   infiniteFar;
+        private Vector3         cameraPosition;
+        private Vector3         cameraUp;
+        private Vector3         cameraRight;
+        private Vector3         cameraForward;
         private volatile bool   needFeatureRecreate;
         private volatile string? renderThreadFailure;
-        private (DLSSResolutionMode Mode, float Scale, bool Lock)? failedProfileKey;
+        private (DLSSResolutionMode Mode, float Scale, bool Lock, DLSSModelPreset ModelPreset, bool DLSS5)? failedProfileKey;
+        private DLSSModelPreset lastAppliedModelPreset;
+        private bool            lastAppliedDLSS5;
 
         private int  requestedRenderHeight;
         private byte savedFlags;
@@ -309,8 +347,11 @@ public sealed partial class FrameOptimization
         private nint savedFeature;
         private nint savedRenderSizeCallback;
 
-        private ITemporalUpscaler? upscaler;
-        private UpscalerKey?       createdKey;
+        private ITemporalUpscaler?      upscaler;
+        private SupersampleDownsampler? downsampler;
+        private UpscalerKey?            createdKey;
+        private uint                    displayOutputWidth;
+        private uint                    displayOutputHeight;
         private long          lastEvaluateQPC;
         private bool          loggedEvaluateError;
         private bool          loggedMissingInputs;
@@ -329,6 +370,15 @@ public sealed partial class FrameOptimization
 
         public UpscaleBackend Backend { get; }
 
+        public TemporalExecutionMode ExecutionMode { get; }
+
+        public bool MatchesRuntime
+        (
+            TemporalExecutionMode mode,
+            string?               dlss5Path
+        ) => ExecutionMode == mode &&
+            string.Equals(runtimePaths.DLSS5Path, dlss5Path, StringComparison.OrdinalIgnoreCase);
+
         public bool HooksReady { get; }
 
         public bool IsStopped => stopping && state == ShimState.Idle;
@@ -339,20 +389,37 @@ public sealed partial class FrameOptimization
 
         public bool DriverOldWarning { get; private set; }
 
-        private string BackendTag => Backend == UpscaleBackend.IntelXeSS ? "Intel XeSS" : "FSR 3.1";
+        public string ActiveRuntimeLabel { get; private set; }
+
+        public string NeuralStatusLabel { get; private set; } = string.Empty;
+
+        private string BackendTag => ExecutionMode switch
+        {
+            TemporalExecutionMode.FSR4DX12       => "FSR 4 (DX12)",
+            TemporalExecutionMode.XeSSNativeDX11 => "Intel XeSS",
+            TemporalExecutionMode.XeSSDX12       => "Intel XeSS (DX12)",
+            TemporalExecutionMode.DLSSNativeDX11 => "DLSS",
+            TemporalExecutionMode.DLSSDX12       => "DLSS (DX12)",
+            _                                    => "FSR 3.1"
+        };
 
         public TemporalShimController
         (
             UpscaleBackend         backend,
-            string?                xessDLLPath,
+            TemporalExecutionMode  executionMode,
+            TemporalRuntimePaths   runtimePaths,
             Func<EffectiveProfile> profileProvider,
-            ResolvedNativeLayout   nativeLayout
+            ResolvedNativeLayout   nativeLayout,
+            FrameGenFrameMailbox?  frameGenMailbox = null
         )
         {
             Backend              = backend;
-            this.xessDLLPath     = xessDLLPath;
+            ExecutionMode        = executionMode;
+            this.runtimePaths    = runtimePaths;
             this.profileProvider = profileProvider;
             this.nativeLayout    = nativeLayout;
+            this.frameGenMailbox = frameGenMailbox;
+            ActiveRuntimeLabel   = BackendTag;
 
             parameters.SetNumber("SuperSampling.Available", 1);
             parameters.SetNumber("SuperSampling.NeedsUpdatedDriver", 0);
@@ -376,6 +443,15 @@ public sealed partial class FrameOptimization
                 destroyParametersHook = NGXDestroyParametersSig.GetHook<NGXHandleDelegate>(DestroyParametersDetour);
                 shutdownHook          = NGXShutdownSig.GetHook<NGXHandleDelegate>(static _ => NGXParameterStore.NGX_SUCCESS);
                 memAlloc              = MemAllocSig.GetDelegate<MemAllocDelegate>();
+
+                try
+                {
+                    renderSizeHook = RenderSizeSig.GetHook<RenderSizeDelegate>(RenderSizeDetour);
+                }
+                catch (Exception renderSizeEx)
+                {
+                    DalamudServices.PluginLog.Warning(renderSizeEx, $"[FrameOptimization] {BackendTag} supersampling hook unavailable; scales above 100% will be capped.");
+                }
 
                 HooksReady = true;
                 Status     = new(true, 0U, 0U, 0U, 0U, false);
@@ -425,7 +501,7 @@ public sealed partial class FrameOptimization
             }
 
             var profile = profileProvider();
-            var profileKey = (profile.Mode, profile.CustomScalePercent, profile.LockResolution);
+            var profileKey = (profile.Mode, profile.CustomScalePercent, profile.LockResolution, profile.ModelPreset, profile.EnableDLSS5Neural);
             if (failedProfileKey.HasValue && failedProfileKey.Value != profileKey)
             {
                 failedProfileKey = null;
@@ -529,6 +605,8 @@ public sealed partial class FrameOptimization
             SetHooksEnabled(true);
             rejections              = 0;
             desiredRenderScale      = 0f;
+            supersampleFactor       = 1.0f;
+            allocatedSupersample    = 1.0f;
             requestedRenderHeight   = 0;
             resetFrames             = RESET_FRAMES_START;
             state                   = ShimState.Active;
@@ -553,12 +631,23 @@ public sealed partial class FrameOptimization
             else if (++rejections >= MAX_REJECTIONS)
             {
                 LastError        = "Engine rejected temporal upscaler override.";
-                failedProfileKey = (profile.Mode, profile.CustomScalePercent, profile.LockResolution);
+                failedProfileKey = (profile.Mode, profile.CustomScalePercent, profile.LockResolution, profile.ModelPreset, profile.EnableDLSS5Neural);
                 BeginRelease();
                 return;
             }
 
             graphics->GraphicsRezoUpscaleType = UPSCALE_TYPE_DLSS;
+            var presetChanged = ExecutionMode is TemporalExecutionMode.DLSSDX12 or TemporalExecutionMode.DLSSNativeDX11 &&
+                profile.ModelPreset != lastAppliedModelPreset;
+            var dlss5Changed = ExecutionMode == TemporalExecutionMode.DLSSDX12 &&
+                profile.EnableDLSS5Neural != lastAppliedDLSS5;
+            if (presetChanged || dlss5Changed)
+            {
+                lastAppliedModelPreset = profile.ModelPreset;
+                lastAppliedDLSS5       = profile.EnableDLSS5Neural;
+                needFeatureRecreate    = true;
+            }
+
             if (needFeatureRecreate && postEffects->Dlss != null && ((byte)postEffects->Dlss->Flags & DLSS_FLAG_PENDING_OR_CREATE) == 0)
             {
                 needFeatureRecreate = false;
@@ -576,9 +665,18 @@ public sealed partial class FrameOptimization
                 targetScale = 1.0f;
             }
 
+            if (renderSizeHook is null && targetScale > 1.0f)
+            {
+                targetScale = 1.0f;
+            }
+
+            var nextSupersample = targetScale > 1.0005f ? targetScale : 1.0f;
+            var supersampleChanged = MathF.Abs(nextSupersample - allocatedSupersample) > 0.0005f;
+            supersampleFactor = nextSupersample;
+
             var scaleChanged = MathF.Abs(targetScale - desiredRenderScale) > 0.0005f || wantLock != lockResolution;
             lockResolution = wantLock;
-            if (scaleChanged)
+            if (scaleChanged || supersampleChanged)
             {
                 desiredRenderScale = targetScale;
                 resetFrames        = RESET_FRAMES_START;
@@ -591,7 +689,16 @@ public sealed partial class FrameOptimization
                 }
             }
 
-            RequestReallocationIfStale(postEffects->Dlss, rtm, device);
+            if (supersampleChanged)
+            {
+                allocatedSupersample            = nextSupersample;
+                requestedRenderHeight           = 0;
+                device->RequestResolutionChange = 1;
+            }
+            else if (nextSupersample <= 1.0005f)
+            {
+                RequestReallocationIfStale(postEffects->Dlss, rtm, device);
+            }
         }
 
         private void RequestReallocationIfStale
@@ -660,6 +767,8 @@ public sealed partial class FrameOptimization
                 device->RequestResolutionChange = 1;
             }
 
+            supersampleFactor     = 1.0f;
+            allocatedSupersample  = 1.0f;
             requestedRenderHeight = 0;
             releaseFramesLeft     = RELEASE_FRAMES;
             state                 = ShimState.Releasing;
@@ -711,8 +820,12 @@ public sealed partial class FrameOptimization
             lock (upscalerGate)
             {
                 upscaler?.Dispose();
-                upscaler   = null;
-                createdKey = null;
+                upscaler = null;
+                downsampler?.Dispose();
+                downsampler         = null;
+                createdKey          = null;
+                displayOutputWidth  = 0U;
+                displayOutputHeight = 0U;
             }
 
             DisposeRetired();
@@ -739,18 +852,25 @@ public sealed partial class FrameOptimization
 
         private void SampleCamera()
         {
-            var camMgr = CameraManager.Instance();
-            var sceneCam = camMgr != null ? camMgr->CurrentCamera : null;
-            var renderCam = sceneCam != null ? sceneCam->RenderCamera : null;
-            if (renderCam == null)
+            if (FrameGenFrameMailbox.TrySampleCamera(
+                    out var fov,
+                    out var near,
+                    out var far,
+                    out var infFar,
+                    out var pos,
+                    out var up,
+                    out var right,
+                    out var forward))
             {
-                return;
+                cameraFov      = fov;
+                cameraNear     = near;
+                cameraFar      = far;
+                infiniteFar    = infFar;
+                cameraPosition = pos;
+                cameraUp       = up;
+                cameraRight    = right;
+                cameraForward  = forward;
             }
-
-            cameraFov   = renderCam->FoV;
-            cameraNear  = renderCam->NearPlane;
-            cameraFar   = renderCam->FarPlane;
-            infiniteFar = !renderCam->FiniteFarPlane;
         }
 
         private bool ConsumeResetFrame()
@@ -779,6 +899,7 @@ public sealed partial class FrameOptimization
             ToggleHook(releaseHook, enable);
             ToggleHook(destroyParametersHook, enable);
             ToggleHook(shutdownHook, enable);
+            ToggleHook(renderSizeHook, enable);
             hooksEnabled = enable;
         }
 
@@ -813,16 +934,65 @@ public sealed partial class FrameOptimization
             return NGXParameterStore.NGX_SUCCESS;
         }
 
+        internal static (uint Width, uint Height) ComputeSupersampledDimensions
+        (
+            uint  displayWidth,
+            uint  displayHeight,
+            float factor
+        ) =>
+        (
+            (uint)Math.Max(1.0, Math.Round(displayWidth * (double)factor)),
+            (uint)Math.Max(1.0, Math.Round(displayHeight * (double)factor))
+        );
+
+        private void RenderSizeDetour
+        (
+            nint  renderTargetManager,
+            uint* size,
+            byte  allocate
+        )
+        {
+            renderSizeHook!.Original(renderTargetManager, size, allocate);
+            var factor = supersampleFactor;
+            if (factor <= 1.0005f || size == null)
+            {
+                return;
+            }
+
+            var device = Device.Instance();
+            if (device == null || device->Width == 0U || device->Height == 0U)
+            {
+                return;
+            }
+
+            var (scaledW, scaledH) = ComputeSupersampledDimensions(device->Width, device->Height, factor);
+            size[0] = scaledW;
+            size[1] = scaledH;
+        }
+
         private int OptimalSettingsDetour(nint _)
         {
-            var renderScale = desiredRenderScale > 0f ? Math.Clamp(desiredRenderScale, 0.33f, 1.0f) : 1.0f;
+            var renderScale = desiredRenderScale > 0f ? Math.Clamp(desiredRenderScale, 0.33f, 2.0f) : 1.0f;
             var dispW = parameters.GetNumber("Width");
             var dispH = parameters.GetNumber("Height");
-            var optH = Math.Max(1.0, Math.Round(dispH * renderScale));
-            var aspectDerivedW = dispH > 0.0 ? Math.Floor(dispW * optH / dispH) : 0.0;
-            var optW = Math.Max(1.0, Math.Max(Math.Round(dispW * renderScale), aspectDerivedW));
-            var minW = lockResolution ? optW : Math.Max(1.0, Math.Floor(optW * (2.0 / 3.0)));
-            var minH = lockResolution ? optH : Math.Max(1.0, Math.Floor(optH * (2.0 / 3.0)));
+            double optW;
+            double optH;
+            if (renderScale > 1.0005f && dispW >= 1.0 && dispH >= 1.0)
+            {
+                var (scaledW, scaledH) = ComputeSupersampledDimensions((uint)Math.Round(dispW), (uint)Math.Round(dispH), renderScale);
+                optW = scaledW;
+                optH = scaledH;
+            }
+            else
+            {
+                optH = Math.Max(1.0, Math.Round(dispH * renderScale));
+                var aspectDerivedW = dispH > 0.0 ? Math.Floor(dispW * optH / dispH) : 0.0;
+                optW = Math.Max(1.0, Math.Max(Math.Round(dispW * renderScale), aspectDerivedW));
+            }
+
+            var fixedRange = lockResolution || renderScale > 1.0005f;
+            var minW = fixedRange ? optW : Math.Max(1.0, Math.Floor(optW * (2.0 / 3.0)));
+            var minH = fixedRange ? optH : Math.Max(1.0, Math.Floor(optH * (2.0 / 3.0)));
 
             parameters.SetNumber("OutWidth", optW);
             parameters.SetNumber("OutHeight", optH);
@@ -854,7 +1024,8 @@ public sealed partial class FrameOptimization
             var maxRenderH = (uint)Math.Max(1.0, parameters.GetNumber("Height"));
             var outW = (uint)Math.Max(1.0, parameters.GetNumber("OutWidth"));
             var outH = (uint)Math.Max(1.0, parameters.GetNumber("OutHeight"));
-            if (maxRenderW > outW || maxRenderH > outH)
+            var supersampling = maxRenderW > outW || maxRenderH > outH;
+            if (supersampling && (renderSizeHook is null || supersampleFactor <= 1.0005f))
             {
                 return NGXParameterStore.NGX_FAIL;
             }
@@ -873,8 +1044,28 @@ public sealed partial class FrameOptimization
 
             try
             {
+                var profile = profileProvider();
                 var useLockedRange = lockResolution;
-                var key = new UpscalerKey((nint)dev, Backend, maxRenderW, maxRenderH, outW, outH, useLockedRange);
+                var effectivePreset = ExecutionMode is TemporalExecutionMode.DLSSDX12 or TemporalExecutionMode.DLSSNativeDX11
+                    ? profile.ModelPreset
+                    : DLSSModelPreset.Game;
+                var wantNeural = ExecutionMode == TemporalExecutionMode.DLSSDX12 &&
+                    runtimePaths.AllowDLSS5Neural &&
+                    profile.EnableDLSS5Neural &&
+                    !string.IsNullOrEmpty(runtimePaths.DLSS5Path);
+                lastAppliedModelPreset = profile.ModelPreset;
+                lastAppliedDLSS5       = profile.EnableDLSS5Neural;
+
+                var key = new UpscalerKey(
+                    (nint)dev,
+                    ExecutionMode,
+                    maxRenderW,
+                    maxRenderH,
+                    outW,
+                    outH,
+                    useLockedRange,
+                    effectivePreset,
+                    wantNeural);
                 lock (upscalerGate)
                 {
                     if (upscaler is not null && createdKey == key)
@@ -883,40 +1074,63 @@ public sealed partial class FrameOptimization
                     }
 
                     upscaler?.Dispose();
-                    upscaler   = null;
-                    createdKey = null;
+                    upscaler = null;
+                    downsampler?.Dispose();
+                    downsampler         = null;
+                    createdKey          = null;
+                    displayOutputWidth  = 0U;
+                    displayOutputHeight = 0U;
                 }
 
-                ITemporalUpscaler created;
-                if (Backend == UpscaleBackend.IntelXeSS)
+                // 超采样以 1:1 原生抗锯齿在渲染分辨率运行超分器，再经四点双线性降采样写回显示输出有效区域。
+                var upscaleW = supersampling ? maxRenderW : outW;
+                var upscaleH = supersampling ? maxRenderH : outH;
+                ITemporalUpscaler created = CreateUpscaler(dev, context, maxRenderW, maxRenderH, upscaleW, upscaleH, useLockedRange || supersampling, in profile, wantNeural);
+                SupersampleDownsampler? createdDownsampler = null;
+                try
                 {
-                    if (string.IsNullOrEmpty(xessDLLPath))
+                    if (supersampling)
                     {
-                        throw new FileNotFoundException($"Missing {XeSSRuntimeStore.DLL_NAME}.");
+                        createdDownsampler = new(dev, maxRenderW, maxRenderH);
                     }
-
-                    var xess = new XeSSUpscaler(
-                        xessDLLPath,
-                        dev,
-                        maxRenderW,
-                        maxRenderH,
-                        outW,
-                        outH,
-                        useLockedRange,
-                        effectMask.Available);
-                    DriverOldWarning = xess.OldDriverWarning;
-                    created          = xess;
+                }
+                catch
+                {
+                    created.Dispose();
+                    throw;
+                }
+                if (created is D3D12PipelineUpscaler d3d12Upscaler)
+                {
+                    ActiveRuntimeLabel = d3d12Upscaler.ActiveLabel;
+                    DriverOldWarning   = d3d12Upscaler.OldDriverWarning;
+                    NeuralStatusLabel  = d3d12Upscaler.NeuralStatus;
+                }
+                else if (created is DlssD3D11Upscaler dlss11Upscaler)
+                {
+                    ActiveRuntimeLabel = dlss11Upscaler.ActiveLabel;
+                    DriverOldWarning   = false;
+                    NeuralStatusLabel  = string.Empty;
+                }
+                else if (created is XeSSUpscaler xessUpscaler)
+                {
+                    ActiveRuntimeLabel = "XeSS (DX11)";
+                    DriverOldWarning   = xessUpscaler.OldDriverWarning;
+                    NeuralStatusLabel  = string.Empty;
                 }
                 else
                 {
-                    DriverOldWarning = false;
-                    created          = new FSR3Upscaler(dev, maxRenderW, maxRenderH, outW, outH);
+                    ActiveRuntimeLabel = "FSR 3.1";
+                    DriverOldWarning   = false;
+                    NeuralStatusLabel  = string.Empty;
                 }
 
                 lock (upscalerGate)
                 {
-                    upscaler   = created;
-                    createdKey = key;
+                    upscaler            = created;
+                    downsampler         = createdDownsampler;
+                    createdKey          = key;
+                    displayOutputWidth  = outW;
+                    displayOutputHeight = outH;
                 }
 
                 loggedEvaluateError = false;
@@ -950,9 +1164,15 @@ public sealed partial class FrameOptimization
             lastEvaluateQPC = now;
 
             ITemporalUpscaler? current;
+            SupersampleDownsampler? currentDownsampler;
+            uint targetDisplayW;
+            uint targetDisplayH;
             lock (upscalerGate)
             {
-                current = upscaler;
+                current            = upscaler;
+                currentDownsampler = downsampler;
+                targetDisplayW     = displayOutputWidth;
+                targetDisplayH     = displayOutputHeight;
             }
 
             var dispatch = new TemporalDispatchInput
@@ -1010,6 +1230,24 @@ public sealed partial class FrameOptimization
                 dispatch.RenderHeight = Math.Min(dispatch.RenderHeight, current.MaxRenderHeight);
             }
 
+            var gameOutput = dispatch.Output;
+            var reportedOutW = current.UpscaleWidth;
+            var reportedOutH = current.UpscaleHeight;
+            if (currentDownsampler is not null)
+            {
+                var colorDesc = FSRD3D11.GetDesc(dispatch.Color);
+                if (colorDesc.Width < current.MaxRenderWidth || colorDesc.Height < current.MaxRenderHeight)
+                {
+                    return NGXParameterStore.NGX_FAIL;
+                }
+
+                // 超采样时 RenderSizeDetour 会将游戏 SceneOutput 一并扩大至超采样尺寸，但后处理仅读取左上角显示分辨率区域，必须按显示输出尺寸降采样。
+                var gameOutDesc = FSRD3D11.GetDesc(gameOutput);
+                reportedOutW    = targetDisplayW != 0U ? Math.Min(targetDisplayW, gameOutDesc.Width) : gameOutDesc.Width;
+                reportedOutH    = targetDisplayH != 0U ? Math.Min(targetDisplayH, gameOutDesc.Height) : gameOutDesc.Height;
+                dispatch.Output = currentDownsampler.EnsureIntermediate(gameOutDesc.Format);
+            }
+
             try
             {
                 var savedOM = default(FSRD3D11.SavedOutputMerger);
@@ -1018,15 +1256,56 @@ public sealed partial class FrameOptimization
                 {
                     dispatch.Reactive = effectMask.Resolve(context, dispatch.Color);
                     current.Dispatch(context, in dispatch);
-                    CopyOutputToSceneColor(context, dispatch.Output, dispatch.Color);
+                    if (current is D3D12PipelineUpscaler d3d12Pipe)
+                    {
+                        NeuralStatusLabel = d3d12Pipe.NeuralStatus;
+                    }
+
+                    if (currentDownsampler is not null)
+                    {
+                        currentDownsampler.Dispatch(
+                            context,
+                            dispatch.Output,
+                            current.UpscaleWidth,
+                            current.UpscaleHeight,
+                            gameOutput,
+                            reportedOutW,
+                            reportedOutH);
+                    }
+                    else
+                    {
+                        CopyOutputToSceneColor(context, gameOutput, dispatch.Color);
+                    }
                 }
                 finally
                 {
                     savedOM.Restore(context);
                 }
 
-                var outW = current.UpscaleWidth;
-                var outH = current.UpscaleHeight;
+                frameGenMailbox?.Publish(new FrameGenFrameInputs
+                {
+                    Depth              = dispatch.Depth,
+                    MotionVectors      = dispatch.MotionVectors,
+                    RenderWidth        = dispatch.RenderWidth,
+                    RenderHeight       = dispatch.RenderHeight,
+                    JitterX            = dispatch.JitterX,
+                    JitterY            = dispatch.JitterY,
+                    MotionVectorScaleX = dispatch.MotionVectorScaleX == 0f ? 1f : dispatch.MotionVectorScaleX,
+                    MotionVectorScaleY = dispatch.MotionVectorScaleY == 0f ? 1f : dispatch.MotionVectorScaleY,
+                    FrameTimeMS        = dispatch.FrameTimeMS,
+                    CameraNear         = dispatch.CameraNear,
+                    CameraFar          = dispatch.CameraFar,
+                    CameraFovY         = dispatch.CameraFovY,
+                    InfiniteFar        = dispatch.InfiniteFar,
+                    Reset              = dispatch.Reset,
+                    CameraPosition     = cameraPosition,
+                    CameraUp           = cameraUp,
+                    CameraRight        = cameraRight,
+                    CameraForward      = cameraForward
+                });
+
+                var outW = reportedOutW;
+                var outH = reportedOutH;
                 var renderW = dispatch.RenderWidth;
                 var renderH = dispatch.RenderHeight;
                 lock (statsGate)
@@ -1070,6 +1349,156 @@ public sealed partial class FrameOptimization
             return NGXParameterStore.NGX_SUCCESS;
         }
 
+        private ITemporalUpscaler CreateUpscaler
+        (
+            ID3D11Device*        dev,
+            ID3D11DeviceContext* context,
+            uint                 maxRenderW,
+            uint                 maxRenderH,
+            uint                 outW,
+            uint                 outH,
+            bool                 useLockedRange,
+            in EffectiveProfile  profile,
+            bool                 wantNeural
+        )
+        {
+            switch (ExecutionMode)
+            {
+                case TemporalExecutionMode.XeSSNativeDX11:
+                    if (string.IsNullOrEmpty(runtimePaths.XeSSPath))
+                    {
+                        throw new FileNotFoundException($"Missing {XeSSRuntimeStore.DX11_DLL_NAME}.");
+                    }
+
+                    return new XeSSUpscaler(
+                        runtimePaths.XeSSPath,
+                        dev,
+                        maxRenderW,
+                        maxRenderH,
+                        outW,
+                        outH,
+                        useLockedRange,
+                        effectMask.Available);
+
+                case TemporalExecutionMode.XeSSDX12:
+                    if (string.IsNullOrEmpty(runtimePaths.XeSSPath))
+                    {
+                        throw new FileNotFoundException($"Missing {XeSSRuntimeStore.DX12_DLL_NAME}.");
+                    }
+
+                    return new D3D12PipelineUpscaler(
+                        dev,
+                        maxRenderW,
+                        maxRenderH,
+                        outW,
+                        outH,
+                        profileProvider,
+                        bridge => new XeSSD3D12Backend(
+                            runtimePaths.XeSSPath,
+                            bridge,
+                            maxRenderW,
+                            maxRenderH,
+                            outW,
+                            outH,
+                            useLockedRange,
+                            effectMask.Available));
+
+                case TemporalExecutionMode.FSR4DX12:
+                    if (string.IsNullOrEmpty(runtimePaths.FSR4LoaderPath) || string.IsNullOrEmpty(runtimePaths.FSR4UpscalerPath))
+                    {
+                        throw new FileNotFoundException($"Missing {FSR4RuntimeStore.LOADER_DLL_NAME} or {FSR4RuntimeStore.UPSCALER_DLL_NAME}.");
+                    }
+
+                    return new D3D12PipelineUpscaler(
+                        dev,
+                        maxRenderW,
+                        maxRenderH,
+                        outW,
+                        outH,
+                        profileProvider,
+                        bridge => new FfxD3D12Backend(
+                            runtimePaths.FSR4LoaderPath,
+                            runtimePaths.FSR4UpscalerPath,
+                            bridge.Device12,
+                            maxRenderW,
+                            maxRenderH,
+                            outW,
+                            outH,
+                            infiniteFar,
+                            useLockedRange));
+
+                case TemporalExecutionMode.DLSSNativeDX11:
+                {
+                    var searchDirs = BuildNGXSearchDirectories(dlss5DLLPath: null);
+                    return new DlssD3D11Upscaler(
+                        dev,
+                        context,
+                        searchDirs,
+                        maxRenderW,
+                        maxRenderH,
+                        outW,
+                        outH,
+                        in profile,
+                        runtimePaths.DLSSFileVersion);
+                }
+
+                case TemporalExecutionMode.DLSSDX12:
+                {
+                    var searchDirs = BuildNGXSearchDirectories(runtimePaths.DLSS5Path);
+                    var profileCopy = profile;
+                    return new D3D12PipelineUpscaler(
+                        dev,
+                        maxRenderW,
+                        maxRenderH,
+                        outW,
+                        outH,
+                        profileProvider,
+                        bridge => new DlssD3D12Backend(
+                            bridge,
+                            searchDirs,
+                            maxRenderW,
+                            maxRenderH,
+                            outW,
+                            outH,
+                            in profileCopy,
+                            runtimePaths.DLSSFileVersion),
+                        wantNeural
+                            ? bridge => new DlssNrD3D12Pass(bridge, searchDirs, runtimePaths.DLSS5FileVersion)
+                            : null);
+                }
+
+                default:
+                    return new FSR3Upscaler(dev, maxRenderW, maxRenderH, outW, outH);
+            }
+        }
+
+        private static List<string> BuildNGXSearchDirectories(string? dlss5DLLPath)
+        {
+            var dirs = new List<string>(3);
+            if (!string.IsNullOrEmpty(dlss5DLLPath))
+            {
+                var nrDir = Path.GetDirectoryName(dlss5DLLPath);
+                if (!string.IsNullOrEmpty(nrDir))
+                {
+                    dirs.Add(nrDir);
+                }
+            }
+
+            var gameDir = PEBinaryValidator.TryGetGameDirectory();
+            if (!string.IsNullOrEmpty(gameDir))
+            {
+                dirs.Add(gameDir);
+            }
+
+            var assemblyDir = DalamudServices.PluginInterface.AssemblyLocation.DirectoryName;
+            if (!string.IsNullOrEmpty(assemblyDir))
+            {
+                dirs.Add(assemblyDir);
+            }
+
+            return dirs;
+        }
+
         private static void CopyOutputToSceneColor
         (
             ID3D11DeviceContext* context,
@@ -1105,9 +1534,18 @@ public sealed partial class FrameOptimization
                 if (upscaler is not null)
                 {
                     retired.Add(upscaler);
-                    upscaler   = null;
-                    createdKey = null;
+                    upscaler = null;
                 }
+
+                if (downsampler is not null)
+                {
+                    retired.Add(downsampler);
+                    downsampler = null;
+                }
+
+                createdKey          = null;
+                displayOutputWidth  = 0U;
+                displayOutputHeight = 0U;
             }
         }
 
@@ -1191,12 +1629,17 @@ public sealed partial class FrameOptimization
             releaseHook?.Dispose();
             destroyParametersHook?.Dispose();
             shutdownHook?.Dispose();
+            renderSizeHook?.Dispose();
 
             lock (upscalerGate)
             {
                 upscaler?.Dispose();
-                upscaler   = null;
-                createdKey = null;
+                upscaler = null;
+                downsampler?.Dispose();
+                downsampler         = null;
+                createdKey          = null;
+                displayOutputWidth  = 0U;
+                displayOutputHeight = 0U;
             }
 
             DisposeRetired();

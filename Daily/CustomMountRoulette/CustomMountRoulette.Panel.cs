@@ -25,13 +25,13 @@ public sealed unsafe partial class CustomMountRoulette
         var helpSpacing = OmniTheme.Scale(4f);
         var helpSize = OmniControls.HelpIconSize();
 
-        var pveLabel = $"{string.Format(OmniLoc.Get(this, "Mode.PVE"), config.PVEMounts.Count)}##customMountRoulettePVE";
+        var normalLabel = $"{string.Format(OmniLoc.Get(this, "Mode.Normal"), config.PVEMounts.Count)}##customMountRouletteNormal";
         var pvpLabel = $"{string.Format(OmniLoc.Get(this, "Mode.PVP"), config.PVPMounts.Count)}##customMountRoulettePVP";
-        var pveSize = OmniControls.NavButtonSize(pveLabel);
+        var normalSize = OmniControls.NavButtonSize(normalLabel);
         var pvpSize = OmniControls.NavButtonSize(pvpLabel);
-        var tabSize = new Vector2(MathF.Max(pveSize.X, pvpSize.X), MathF.Max(pveSize.Y, pvpSize.Y));
+        var tabSize = new Vector2(MathF.Max(normalSize.X, pvpSize.X), MathF.Max(normalSize.Y, pvpSize.Y));
 
-        if (OmniControls.NavButton(pveLabel, !editingPVP, tabSize))
+        if (OmniControls.NavButton(normalLabel, !editingPVP, tabSize))
             editingPVP = false;
 
         OmniControls.SameLineOrWrap(tabSize.X + helpSpacing + helpSize.X, spacing);
@@ -45,6 +45,7 @@ public sealed unsafe partial class CustomMountRoulette
         }
 
         var activeMounts = editingPVP ? config.PVPMounts : config.PVEMounts;
+        var targetMounts = editingPVP ? config.PVEMounts : config.PVPMounts;
         var clearLabel = $"{OmniLoc.Get(this, "Clear")}##customMountRouletteClear";
         var clearSize = OmniControls.CompactButtonSize(clearLabel);
         OmniControls.SameLineOrWrap(clearSize.X, spacing);
@@ -57,23 +58,21 @@ public sealed unsafe partial class CustomMountRoulette
             }
         }
 
+        var syncLabel = $"{OmniLoc.Get(this, editingPVP ? "SyncToNormal" : "SyncToPVP")}##customMountRouletteSync";
+        var syncSize = OmniControls.CompactButtonSize(syncLabel);
+        OmniControls.SameLineOrWrap(syncSize.X, spacing);
+        using (ImRaii.Disabled(activeMounts.SetEquals(targetMounts)))
+        {
+            if (OmniControls.SmallButton(syncLabel, false, syncSize))
+            {
+                targetMounts.Clear();
+                targetMounts.UnionWith(activeMounts);
+                changed = true;
+            }
+        }
+
         var playerState = DalamudServices.ClientState.IsLoggedIn ? PlayerState.Instance() : null;
         var hasPlayerState = playerState != null;
-        if (hasPlayerState)
-        {
-            var ownedSelectedCount = 0;
-            foreach (var mountID in activeMounts)
-            {
-                if (playerState->IsMountUnlocked(mountID))
-                    ownedSelectedCount++;
-            }
-
-            ImGui.TextDisabled(string.Format(OmniLoc.Get(this, "Summary"), activeMounts.Count, ownedSelectedCount));
-        }
-        else
-        {
-            ImGui.TextDisabled(string.Format(OmniLoc.Get(this, "SummaryOffline"), activeMounts.Count));
-        }
 
         ImGui.Spacing();
 

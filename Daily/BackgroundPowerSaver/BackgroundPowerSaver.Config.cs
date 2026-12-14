@@ -10,14 +10,17 @@ public sealed partial class BackgroundPowerSaver
 
     public sealed class Settings
     {
-        public PowerSaveMode Mode                  = PowerSaveMode.Disable3DRender;
-        public int           TargetFPS             = DEFAULT_TARGET_FPS;
-        public int           ForegroundTargetFPS   = DEFAULT_FOREGROUND_TARGET_FPS;
-        public bool          PauseDuringLoading    = true;
-        public bool          ShowBlackScreenNotice = true;
-        public bool          ShowDtrBar            = true;
+        public PowerSaveMode Mode                   = PowerSaveMode.Disable3DRender;
+        public int           TargetFPS              = DEFAULT_TARGET_FPS;
+        public int           ForegroundTargetFPS    = DEFAULT_FOREGROUND_TARGET_FPS;
+        public int           BackgroundDelaySeconds = DEFAULT_BACKGROUND_DELAY_SECONDS;
+        public bool          PauseDuringLoading     = true;
+        public bool          ShowBlackScreenNotice  = true;
+        public bool          ShowDtrBar             = true;
 
         internal int ResolveTargetFPS() => ClampTargetFPS(TargetFPS);
+
+        internal int ResolveBackgroundDelaySeconds() => ClampBackgroundDelaySeconds(BackgroundDelaySeconds);
 
         internal int ResolveForegroundSliderValue(int maxRefreshHz)
         {
@@ -42,17 +45,21 @@ public sealed partial class BackgroundPowerSaver
 
         internal void ResetToDefaults()
         {
-            Mode                  = PowerSaveMode.Disable3DRender;
-            TargetFPS             = DEFAULT_TARGET_FPS;
-            ForegroundTargetFPS   = DEFAULT_FOREGROUND_TARGET_FPS;
-            PauseDuringLoading    = true;
-            ShowBlackScreenNotice = true;
-            ShowDtrBar            = true;
+            Mode                   = PowerSaveMode.Disable3DRender;
+            TargetFPS              = DEFAULT_TARGET_FPS;
+            ForegroundTargetFPS    = DEFAULT_FOREGROUND_TARGET_FPS;
+            BackgroundDelaySeconds = DEFAULT_BACKGROUND_DELAY_SECONDS;
+            PauseDuringLoading     = true;
+            ShowBlackScreenNotice  = true;
+            ShowDtrBar             = true;
         }
     }
 
     internal static int ClampTargetFPS(int fps) =>
         Math.Clamp(fps, MIN_TARGET_FPS, MAX_TARGET_FPS);
+
+    internal static int ClampBackgroundDelaySeconds(int seconds) =>
+        Math.Clamp(seconds, MIN_BACKGROUND_DELAY_SECONDS, MAX_BACKGROUND_DELAY_SECONDS);
 
     internal static int ClampMonitorRefreshHz(int refreshHz) =>
         Math.Clamp(refreshHz, MIN_MONITOR_REFRESH_HZ, MAX_MONITOR_REFRESH_HZ);
@@ -77,14 +84,17 @@ public sealed partial class BackgroundPowerSaver
 
     #region 常量
 
-    internal const int MIN_TARGET_FPS                  = 15;
-    internal const int MAX_TARGET_FPS                  = 40;
-    internal const int DEFAULT_TARGET_FPS              = 30;
-    internal const int DEFAULT_FOREGROUND_TARGET_FPS   = 0;
+    internal const int MIN_TARGET_FPS                   = 15;
+    internal const int MAX_TARGET_FPS                   = 40;
+    internal const int DEFAULT_TARGET_FPS               = 30;
+    internal const int MIN_BACKGROUND_DELAY_SECONDS     = 0;
+    internal const int MAX_BACKGROUND_DELAY_SECONDS     = 60;
+    internal const int DEFAULT_BACKGROUND_DELAY_SECONDS = 15;
+    internal const int DEFAULT_FOREGROUND_TARGET_FPS    = 0;
     internal const int UNLIMITED_FOREGROUND_MAX_SENTINEL = int.MaxValue;
-    internal const int DEFAULT_MONITOR_REFRESH_HZ      = 60;
-    internal const int MIN_MONITOR_REFRESH_HZ          = 30;
-    internal const int MAX_MONITOR_REFRESH_HZ          = 1000;
+    internal const int DEFAULT_MONITOR_REFRESH_HZ       = 60;
+    internal const int MIN_MONITOR_REFRESH_HZ           = 30;
+    internal const int MAX_MONITOR_REFRESH_HZ           = 1000;
 
     #endregion
 }

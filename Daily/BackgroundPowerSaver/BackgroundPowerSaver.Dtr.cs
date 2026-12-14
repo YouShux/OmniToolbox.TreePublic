@@ -234,19 +234,21 @@ public sealed unsafe partial class BackgroundPowerSaver
         var modeSectionLabel = Text("ModeSection");
         var fgFPSLabel = Text("ForegroundTargetFPS");
         var fpsLabel = Text("TargetFPS");
-        var maxRefreshHz = GetMonitorRefreshHz();
+        var delayLabel = Text("BackgroundDelay");
         var currentFPSText = FormatDtrFPSText(ReadCurrentFPS());
 
-        var headerWidth = OmniTextMeasurements.Measure(Title).X + headerGap + OmniTextMeasurements.Measure("999 FPS").X;
+        var headerWidth = OmniTextMeasurements.Measure(Title).X + headerGap +
+            MathF.Max(OmniTextMeasurements.Measure("999 FPS").X, OmniTextMeasurements.Measure(currentFPSText).X);
         var disable3DWidth = OmniControls.MeasureCheckbox(disable3DLabel).X + helpSpacing + helpSize.X;
         var frameLimitWidth = OmniControls.MeasureCheckbox(frameLimitLabel).X + helpSpacing + helpSize.X;
         var fgFPSHeaderWidth = OmniTextMeasurements.Measure(fgFPSLabel).X + helpSpacing + helpSize.X;
         var fpsHeaderWidth = OmniTextMeasurements.Measure(fpsLabel).X + helpSpacing + helpSize.X;
+        var delayHeaderWidth = OmniTextMeasurements.Measure(delayLabel).X + helpSpacing + helpSize.X;
         var desiredContentWidth = MathF.Ceiling(MathF.Max(
             MathF.Max(OmniTheme.Scale(220f), headerWidth),
             MathF.Max(
                 MathF.Max(disable3DWidth, frameLimitWidth),
-                MathF.Max(fgFPSHeaderWidth, fpsHeaderWidth))));
+                MathF.Max(MathF.Max(fgFPSHeaderWidth, fpsHeaderWidth), delayHeaderWidth))));
 
         var anchorQueryPoint = dtrPopupHasAnchorRect
             ? (dtrPopupAnchorMin + dtrPopupAnchorMax) * 0.5f
@@ -258,10 +260,10 @@ public sealed unsafe partial class BackgroundPowerSaver
             ? dtrPopupLastSize.Y
             : MathF.Ceiling(
                 popupPadding.Y * 2f +
-                ImGui.GetTextLineHeight() * 4f +
-                ImGui.GetFrameHeight() * 4f +
-                ImGui.GetStyle().ItemSpacing.Y * 6f +
-                OmniTheme.Scale(18f));
+                ImGui.GetTextLineHeight() * 5f +
+                ImGui.GetFrameHeight() * 5f +
+                ImGui.GetStyle().ItemSpacing.Y * 8f +
+                OmniTheme.Scale(20f));
         var popupSize = new Vector2(popupWidth, MathF.Min(estimatedHeight, MathF.Max(1f, workArea.Size.Y)));
         var popupPos = ComputePopupPosition(
             dtrPopupAnchorMin,
@@ -349,7 +351,7 @@ public sealed unsafe partial class BackgroundPowerSaver
 
             ImGui.TextUnformatted(fgFPSLabel);
             ImGui.SameLine(0f, helpSpacing);
-            OmniControls.HelpIcon(string.Format(Text("ForegroundTargetFPS.Help"), maxRefreshHz), referenceText: fgFPSLabel);
+            OmniControls.HelpIcon(Text("ForegroundTargetFPS.Help"), referenceText: fgFPSLabel);
 
             if (DrawForegroundTargetFPSSlider("##bgPowerSaverDtrForegroundTargetFPS", contentWidth))
             {
@@ -369,6 +371,17 @@ public sealed unsafe partial class BackgroundPowerSaver
             }
 
             if (ImGui.IsItemDeactivatedAfterEdit())
+            {
+                SaveHostConfig?.Invoke();
+            }
+
+            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + OmniTheme.Scale(2f));
+
+            ImGui.TextUnformatted(delayLabel);
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(Text("BackgroundDelay.Help"), referenceText: delayLabel);
+
+            if (DrawBackgroundDelaySlider("##bgPowerSaverDtrBackgroundDelay", contentWidth))
             {
                 SaveHostConfig?.Invoke();
             }
@@ -445,13 +458,16 @@ public sealed unsafe partial class BackgroundPowerSaver
     private static int ReadCurrentFPS()
     {
         var framework = ClientFramework.Instance();
-        return framework == null ? 0 : ResolveDisplayFPS(framework->FrameRate);
+        return framework == null ? 0 : ResolveDisplayFPS(framework->FrameRate, FrameOptimization.ActiveFrameMultiplier);
     }
 
-    internal static int ResolveDisplayFPS(float rawFrameRate) =>
-        !float.IsFinite(rawFrameRate) || rawFrameRate <= 0f
-            ? 0
-            : Math.Clamp((int)MathF.Round(rawFrameRate), 0, MAX_DISPLAY_FPS);
+    internal static int ResolveDisplayFPS
+    (
+        float rawFrameRate,
+        int   frameMultiplier = 1
+    ) => !float.IsFinite(rawFrameRate) || rawFrameRate <= 0f
+        ? 0
+        : Math.Clamp((int)MathF.Round(rawFrameRate * Math.Max(1, frameMultiplier)), 0, MAX_DISPLAY_FPS);
 
     internal static string FormatDtrFPSText(int fps) =>
         $"{Math.Clamp(fps, 0, MAX_DISPLAY_FPS)} FPS";
@@ -502,7 +518,7 @@ public sealed unsafe partial class BackgroundPowerSaver
     private const string DTR_ENTRY_TITLE        = "OmniToolbox-BackgroundPowerSaver";
     private const string DTR_POPUP_WINDOW_ID    = "###OmniBackgroundPowerSaverDtrPopup";
     private const long   DTR_UPDATE_INTERVAL_MS = 500L;
-    private const int    MAX_DISPLAY_FPS        = 999;
+    private const int    MAX_DISPLAY_FPS        = 9999;
 
     #endregion
 }

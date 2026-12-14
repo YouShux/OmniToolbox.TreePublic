@@ -39,7 +39,7 @@ public sealed partial class FrameOptimization
         public bool SupportsBackend(UpscaleBackend backend) => backend switch
         {
             UpscaleBackend.NvidiaDLSS => IsNvidiaRTX,
-            UpscaleBackend.IntelXeSS  => Vendor == GPUVendor.Intel,
+            UpscaleBackend.IntelXeSS  => true,
             _                         => true
         };
     }

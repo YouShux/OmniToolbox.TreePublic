@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Hooking;
@@ -5,6 +6,7 @@ using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
 using FFXIVClientStructs.FFXIV.Client.Graphics.PostEffect;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Render;
 using OmenTools;
+using TerraFX.Interop.DirectX;
 using TreeTools.Lifecycle;
 
 namespace OmniToolbox.TreePublic;
@@ -69,6 +71,7 @@ public sealed partial class FrameOptimization
 
         private readonly Func<EffectiveProfile> profileProvider;
         private readonly ResolvedNativeLayout   nativeLayout;
+        private readonly FrameGenFrameMailbox?  frameGenMailbox;
         private readonly CASSharpener           sharpener;
         private readonly object                 statsGate = new();
 
@@ -105,6 +108,15 @@ public sealed partial class FrameOptimization
         private uint minHeight = uint.MaxValue;
         private uint maxWidth;
         private uint maxHeight;
+        private long lastEvalQPC;
+        private volatile float cameraNear = 0.1f;
+        private volatile float cameraFar  = 1000.0f;
+        private volatile float cameraFov  = 1.0f;
+        private volatile bool  infiniteFar;
+        private Vector3        cameraPosition;
+        private Vector3        cameraUp;
+        private Vector3        cameraRight;
+        private Vector3        cameraForward;
 
         public bool HooksReady { get; }
 
@@ -114,11 +126,13 @@ public sealed partial class FrameOptimization
         (
             Func<EffectiveProfile> profileProvider,
             ResolvedNativeLayout   nativeLayout,
-            FeatureLifetime        activation
+            FeatureLifetime        activation,
+            FrameGenFrameMailbox?  frameGenMailbox = null
         )
         {
             this.profileProvider = profileProvider;
             this.nativeLayout    = nativeLayout;
+            this.frameGenMailbox = frameGenMailbox;
             sharpener            = new();
             activation.Track(sharpener.CompileTask);
 
@@ -190,6 +204,27 @@ public sealed partial class FrameOptimization
 
         public void Update(DateTime nowUTC)
         {
+            if (frameGenMailbox is { Wanted: true } &&
+                FrameGenFrameMailbox.TrySampleCamera(
+                    out var fov,
+                    out var near,
+                    out var far,
+                    out var infFar,
+                    out var pos,
+                    out var up,
+                    out var right,
+                    out var forward))
+            {
+                cameraFov      = fov;
+                cameraNear     = near;
+                cameraFar      = far;
+                infiniteFar    = infFar;
+                cameraPosition = pos;
+                cameraUp       = up;
+                cameraRight    = right;
+                cameraForward  = forward;
+            }
+
             var graphicsConfig = GraphicsConfig.Instance();
             var profile = profileProvider();
             if (graphicsConfig != null)
@@ -680,6 +715,57 @@ public sealed partial class FrameOptimization
                 var outW = evalDLSS != null ? evalDLSS->Requested.OutputWidth : 0U;
                 var outH = evalDLSS != null ? evalDLSS->Requested.OutputHeight : 0U;
 
+                if (result != 0 && frameGenMailbox is { Wanted: true } mailbox &&
+                    evalDLSS != null && evalDLSS->NgxParameters != null)
+                {
+                    var nowQPC = Stopwatch.GetTimestamp();
+                    var dtMS = lastEvalQPC == 0L ? 16.6f : (float)((nowQPC - lastEvalQPC) * 1000.0 / Stopwatch.Frequency);
+                    lastEvalQPC = nowQPC;
+
+                    var ngxParams = (nint)evalDLSS->NgxParameters;
+                    var hasDepth = NvNgxD3D12Runtime.IsSuccess(NvNgxParameterProxy.GetVoidPointer(ngxParams, "Depth\0"u8, out var depthPtr)) && depthPtr != null;
+                    var hasMV = NvNgxD3D12Runtime.IsSuccess(NvNgxParameterProxy.GetVoidPointer(ngxParams, "MotionVectors\0"u8, out var mvPtr)) && mvPtr != null;
+                    if (hasDepth && hasMV)
+                    {
+                        var subW = NvNgxD3D12Runtime.IsSuccess(NvNgxParameterProxy.GetUInt(ngxParams, "DLSS.Render.Subrect.Dimensions.Width\0"u8, out var wVal)) && wVal != 0U
+                            ? wVal
+                            : renderW;
+                        var subH = NvNgxD3D12Runtime.IsSuccess(NvNgxParameterProxy.GetUInt(ngxParams, "DLSS.Render.Subrect.Dimensions.Height\0"u8, out var hVal)) && hVal != 0U
+                            ? hVal
+                            : renderH;
+                        _ = NvNgxParameterProxy.GetFloat(ngxParams, "Jitter.Offset.X\0"u8, out var jitterX);
+                        _ = NvNgxParameterProxy.GetFloat(ngxParams, "Jitter.Offset.Y\0"u8, out var jitterY);
+                        _ = NvNgxParameterProxy.GetFloat(ngxParams, "MV.Scale.X\0"u8, out var mvScaleX);
+                        _ = NvNgxParameterProxy.GetFloat(ngxParams, "MV.Scale.Y\0"u8, out var mvScaleY);
+                        _ = NvNgxParameterProxy.GetInt(ngxParams, "Reset\0"u8, out var resetVal);
+
+                        if (subW != 0U && subH != 0U)
+                        {
+                            mailbox.Publish(new FrameGenFrameInputs
+                            {
+                                Depth              = (ID3D11Texture2D*)depthPtr,
+                                MotionVectors      = (ID3D11Texture2D*)mvPtr,
+                                RenderWidth        = subW,
+                                RenderHeight       = subH,
+                                JitterX            = jitterX,
+                                JitterY            = jitterY,
+                                MotionVectorScaleX = mvScaleX == 0f ? 1f : mvScaleX,
+                                MotionVectorScaleY = mvScaleY == 0f ? 1f : mvScaleY,
+                                FrameTimeMS        = dtMS,
+                                CameraNear         = cameraNear,
+                                CameraFar          = cameraFar,
+                                CameraFovY         = cameraFov,
+                                InfiniteFar        = infiniteFar,
+                                Reset              = resetVal != 0,
+                                CameraPosition     = cameraPosition,
+                                CameraUp           = cameraUp,
+                                CameraRight        = cameraRight,
+                                CameraForward      = cameraForward
+                            });
+                        }
+                    }
+                }
+
                 lock (statsGate)
                 {
                     evalCount++;
@@ -807,6 +893,10 @@ public sealed partial class FrameOptimization
             return mode switch
             {
                 DLSSResolutionMode.DLAA             => DlssQualityPreset.DLAA,
+                DLSSResolutionMode.Supersample125   => DlssQualityPreset.DLAA,
+                DLSSResolutionMode.Supersample150   => DlssQualityPreset.DLAA,
+                DLSSResolutionMode.Supersample175   => DlssQualityPreset.DLAA,
+                DLSSResolutionMode.Supersample200   => DlssQualityPreset.DLAA,
                 DLSSResolutionMode.Quality          => DlssQualityPreset.Quality,
                 DLSSResolutionMode.Balanced         => DlssQualityPreset.Balanced,
                 DLSSResolutionMode.Performance      => DlssQualityPreset.Performance,
@@ -877,7 +967,7 @@ public sealed partial class FrameOptimization
                 return false;
             }
 
-            var expectedScale = GetExpectedRenderScale(mode, customScale);
+            var expectedScale = Math.Min(GetExpectedRenderScale(mode, customScale), 1.0);
             if (expectedScale <= 0.0)
             {
                 return false;
@@ -917,6 +1007,10 @@ public sealed partial class FrameOptimization
             DLSSResolutionMode.Balanced         => 0.58,
             DLSSResolutionMode.Performance      => 0.5,
             DLSSResolutionMode.UltraPerformance => 1.0 / 3.0,
+            DLSSResolutionMode.Supersample125   => 1.25,
+            DLSSResolutionMode.Supersample150   => 1.5,
+            DLSSResolutionMode.Supersample175   => 1.75,
+            DLSSResolutionMode.Supersample200   => 2.0,
             DLSSResolutionMode.Custom           => Math.Clamp(customScale, 0.33f, 1.0f),
             _                                   => 0.0
         };
@@ -926,7 +1020,8 @@ public sealed partial class FrameOptimization
             DLSSResolutionMode mode,
             float              customPercent,
             uint               outWidth,
-            uint               outHeight
+            uint               outHeight,
+            bool               allowSupersample = true
         )
         {
             if (outWidth == 0U || outHeight == 0U || mode == DLSSResolutionMode.GameDefault)
@@ -935,6 +1030,11 @@ public sealed partial class FrameOptimization
             }
 
             var scale = GetExpectedRenderScale(mode, customPercent / 100f);
+            if (!allowSupersample)
+            {
+                scale = Math.Min(scale, 1.0);
+            }
+
             return scale > 0.0
                 ? $"{Math.Round(outWidth * scale):0}x{Math.Round(outHeight * scale):0}"
                 : string.Empty;

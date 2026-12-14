@@ -41,6 +41,9 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             ["Feature.BackgroundPowerSaver.ForegroundTargetFPS.UnlimitedRight"] = "Feature.BackgroundPowerSaver.ForegroundTargetFPS.UnlimitedRight",
             ["Feature.BackgroundPowerSaver.TargetFPS"] = "Feature.BackgroundPowerSaver.TargetFPS",
             ["Feature.BackgroundPowerSaver.TargetFPS.Help"] = "Feature.BackgroundPowerSaver.TargetFPS.Help",
+            ["Feature.BackgroundPowerSaver.BackgroundDelay"] = "Feature.BackgroundPowerSaver.BackgroundDelay",
+            ["Feature.BackgroundPowerSaver.BackgroundDelay.Help"] = "Feature.BackgroundPowerSaver.BackgroundDelay.Help",
+            ["Feature.BackgroundPowerSaver.BackgroundDelay.Immediate"] = "Feature.BackgroundPowerSaver.BackgroundDelay.Immediate",
             ["Feature.BackgroundPowerSaver.PauseDuringLoading"] = "Feature.BackgroundPowerSaver.PauseDuringLoading",
             ["Feature.BackgroundPowerSaver.PauseDuringLoading.Help"] = "Feature.BackgroundPowerSaver.PauseDuringLoading.Help",
             ["Feature.BackgroundPowerSaver.ShowBlackScreenNotice"] = "Feature.BackgroundPowerSaver.ShowBlackScreenNotice",
@@ -80,15 +83,18 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     private NvidiaPowerWarningKind                                    nvidiaPowerWarning;
     private DateTime                                                  nextNvidiaPowerCheckUTC = DateTime.MinValue;
 
-    private bool isLoadingPaused;
-    private bool is3DRenderSuppressed;
-    private int  cachedMonitorRefreshHz = DEFAULT_MONITOR_REFRESH_HZ;
-    private long nextRefreshRateCheckTick;
+    private bool  isLoadingPaused;
+    private bool  is3DRenderSuppressed;
+    private long? backgroundEnteredTick;
+    private int   cachedMonitorRefreshHz = DEFAULT_MONITOR_REFRESH_HZ;
+    private long  nextRefreshRateCheckTick;
 
     protected override void OnStart(FeatureLifetime activation)
     {
-        config.TargetFPS = ClampTargetFPS(config.TargetFPS);
-        nextRefreshRateCheckTick = 0L;
+        config.TargetFPS              = ClampTargetFPS(config.TargetFPS);
+        config.BackgroundDelaySeconds = ClampBackgroundDelaySeconds(config.BackgroundDelaySeconds);
+        backgroundEnteredTick         = null;
+        nextRefreshRateCheckTick      = 0L;
         _ = GetMonitorRefreshHz();
 
         activation.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= OnDraw);
@@ -125,6 +131,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             ReleaseSharedRenderData();
             frameWaitHandle?.Dispose();
             frameWaitHandle            = null;
+            backgroundEnteredTick      = null;
             IsControllingBackgroundFPS = false;
             throw;
         }
@@ -134,6 +141,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     {
         IsControllingBackgroundFPS = false;
         isLoadingPaused            = false;
+        backgroundEnteredTick      = null;
 
         DisposeDtrEntry();
         Release3DRenderSuppression();
@@ -149,6 +157,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     public override bool ResetSettings()
     {
         config.ResetToDefaults();
+        backgroundEnteredTick = null;
         if (config.Mode != PowerSaveMode.Disable3DRender)
         {
             Release3DRenderSuppression();
@@ -241,6 +250,30 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         return ImGui.IsItemDeactivatedAfterEdit();
     }
 
+    private bool DrawBackgroundDelaySlider
+    (
+        string sliderID,
+        float  sliderWidth
+    )
+    {
+        var delaySeconds = config.ResolveBackgroundDelaySeconds();
+        var format = delaySeconds <= 0
+            ? Text("BackgroundDelay.Immediate")
+            : OmniNumberFormatter.SecondsFormat("%d");
+        if (OmniControls.SliderInt(
+                sliderID,
+                ref delaySeconds,
+                MIN_BACKGROUND_DELAY_SECONDS,
+                MAX_BACKGROUND_DELAY_SECONDS,
+                format,
+                sliderWidth))
+        {
+            config.BackgroundDelaySeconds = ClampBackgroundDelaySeconds(delaySeconds);
+        }
+
+        return ImGui.IsItemDeactivatedAfterEdit();
+    }
+
     private int GetMonitorRefreshHz()
     {
         var now = Environment.TickCount64;
@@ -311,7 +344,22 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
 
         SyncDtrEntry(force: false);
 
-        if (!IsGameInBackground())
+        var backgroundActive = false;
+        if (IsGameInBackground())
+        {
+            var now = Environment.TickCount64;
+            backgroundEnteredTick ??= now;
+            backgroundActive = IsBackgroundDelayElapsed(
+                backgroundEnteredTick.Value,
+                now,
+                config.ResolveBackgroundDelaySeconds());
+        }
+        else
+        {
+            backgroundEnteredTick = null;
+        }
+
+        if (!backgroundActive)
         {
             isLoadingPaused            = false;
             IsControllingBackgroundFPS = false;
@@ -441,6 +489,22 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         }
 
         return is3DRenderDisabled ? LOADING_FALLBACK_FPS : 0;
+    }
+
+    internal static bool IsBackgroundDelayElapsed
+    (
+        long enteredTickMs,
+        long nowTickMs,
+        int  delaySeconds
+    )
+    {
+        var clampedDelay = ClampBackgroundDelaySeconds(delaySeconds);
+        if (clampedDelay <= 0)
+        {
+            return true;
+        }
+
+        return nowTickMs - enteredTickMs >= clampedDelay * 1000L;
     }
 
     internal static long GetFrameDelayTicks

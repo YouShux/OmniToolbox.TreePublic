@@ -102,6 +102,7 @@ public sealed partial class BackgroundPowerSaver
         var dtrLabel = Text("ShowDtrBar");
         var fgFPSLabel = Text("ForegroundTargetFPS");
         var fpsLabel = Text("TargetFPS");
+        var delayLabel = Text("BackgroundDelay");
         var sliderWidth = OmniTheme.Scale(140f);
         var controlHeight = ImGui.GetFrameHeight();
 
@@ -114,11 +115,14 @@ public sealed partial class BackgroundPowerSaver
         var fpsSize = OmniControls.MeasureGroup(
             [OmniTextMeasurements.Measure(fpsLabel), new Vector2(sliderWidth, controlHeight), helpSize],
             helpSpacing);
+        var delaySize = OmniControls.MeasureGroup(
+            [OmniTextMeasurements.Measure(delayLabel), new Vector2(sliderWidth, controlHeight), helpSize],
+            helpSpacing);
 
         using var table = OmniControls.SettingsTable(
             "##bgPowerSaverOptions",
-            [loadingSize, noticeSize, dtrSize, fgFPSSize, fpsSize],
-            ["##loading", "##notice", "##dtrBar", "##foregroundTargetFPS", "##targetFPS"],
+            [loadingSize, noticeSize, dtrSize, fgFPSSize, fpsSize, delaySize],
+            ["##loading", "##notice", "##dtrBar", "##foregroundTargetFPS", "##targetFPS", "##backgroundDelay"],
             flags: ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX,
             columnsPerRow: 3);
         if (!table)
@@ -173,7 +177,7 @@ public sealed partial class BackgroundPowerSaver
             changed |= DrawForegroundTargetFPSSlider("##bgPowerSaverForegroundTargetFPS", sliderWidth);
 
             ImGui.SameLine(0f, helpSpacing);
-            OmniControls.HelpIcon(string.Format(Text("ForegroundTargetFPS.Help"), GetMonitorRefreshHz()), referenceText: fgFPSLabel);
+            OmniControls.HelpIcon(Text("ForegroundTargetFPS.Help"), referenceText: fgFPSLabel);
         }
 
         // 5. 后台帧率限制（15-40 FPS 滑块，默认 30 FPS；选择建议收纳在帮助图标中）
@@ -194,6 +198,20 @@ public sealed partial class BackgroundPowerSaver
 
             ImGui.SameLine(0f, helpSpacing);
             OmniControls.HelpIcon(Text("TargetFPS.Help"), referenceText: fpsLabel);
+        }
+
+        // 6. 后台触发延迟（0-60 秒滑块，默认 15 秒；0 = 立即生效）
+        ImGui.TableNextColumn();
+        using (ImRaii.Group())
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(delayLabel);
+            ImGui.SameLine(0f, helpSpacing);
+
+            changed |= DrawBackgroundDelaySlider("##bgPowerSaverBackgroundDelay", sliderWidth);
+
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(Text("BackgroundDelay.Help"), referenceText: delayLabel);
         }
 
         return changed;

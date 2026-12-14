@@ -101,6 +101,7 @@ public sealed unsafe partial class AutoLogin
         addonEvents.Register(AddonEvent.PostSetup, "_CharaSelectListMenu", OnLoginLobby);
         addonEvents.Register(AddonEvent.PreDraw, "_CharaSelectListMenu", OnLoginLobby);
         addonEvents.Register(AddonEvent.PreDraw, "Dialogue", OnLoginDialogue);
+        StartLoginLockBypass(activation);
         if (GameState.IsLoggedIn)
             GetCurrentAccountTargets();
         OnLoginDialogue(AddonEvent.PreDraw, null);
@@ -109,6 +110,7 @@ public sealed unsafe partial class AutoLogin
 
     protected override void OnStop()
     {
+        StopLoginLockBypass();
         if (characterSwitch is { } request)
         {
             CompleteCharacterSwitch(request, OperationState.Cancelled, "ModuleStopped");

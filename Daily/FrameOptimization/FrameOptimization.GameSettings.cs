@@ -186,16 +186,16 @@ public sealed partial class FrameOptimization
                 return null;
             }
 
-            if (profile.Backend == UpscaleBackend.AmdFSR)
+            if (profile.Backend is UpscaleBackend.AmdFSR or UpscaleBackend.IntelXeSS)
             {
                 return IsUpscaleMappingValid(allowTemporalShimOverride: true)
                     ? VALUE_FSR
                     : null;
             }
 
-            if (profile.Backend == UpscaleBackend.IntelXeSS)
+            if (profile.UsesTemporalShim)
             {
-                return hardware.Vendor == GPUVendor.Intel && IsUpscaleMappingValid(allowTemporalShimOverride: true)
+                return hardware.IsNvidiaRTX && IsUpscaleMappingValid(allowTemporalShimOverride: true)
                     ? VALUE_FSR
                     : null;
             }

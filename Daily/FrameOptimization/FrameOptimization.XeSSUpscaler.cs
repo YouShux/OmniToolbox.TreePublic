@@ -1,17 +1,14 @@
-using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using OmenTools;
 using OmenTools.OmenService;
 using TerraFX.Interop.DirectX;
-using TerraFX.Interop.Windows;
 using TreeTools.Lifecycle;
-using static TerraFX.Interop.DirectX.D3D11_BIND_FLAG;
+using static TerraFX.Interop.DirectX.D3D12_RESOURCE_STATES;
 using static TerraFX.Interop.DirectX.DXGI_FORMAT;
 
 namespace OmniToolbox.TreePublic;
@@ -20,17 +17,24 @@ public sealed partial class FrameOptimization
 {
     internal sealed class XeSSRuntimeStore : IDisposable
     {
-        public const string DLL_NAME             = "libxess_dx11.dll";
+        public const string DX11_DLL_NAME        = "libxess_dx11.dll";
+        public const string DX12_DLL_NAME        = "libxess.dll";
         public const string OFFICIAL_RELEASE_URL = "https://github.com/intel/xess/releases/tag/v3.0.2";
 
-        // 官方 Intel XeSS SDK v3.0.2 bin/libxess_dx11.dll（FileVersion 2.0.2.68，156,016 字节，无 libxess.dll 依赖）。
-        private const string OFFICIAL_DLL_URL     = "https://raw.githubusercontent.com/intel/xess/v3.0.2/bin/libxess_dx11.dll";
-        private const string OFFICIAL_DLL_SHA256  = "C7CFE86F0C9D94E4FB3696D3CD5035E2BBB6A8B1B0572F8B7395A4CDFD0C625E";
-        private const string HTTP_CLIENT_NAME     = "OmniToolbox.FrameOptimization.XeSS";
-        private const int    MAX_DOWNLOAD_BYTES   = 4 * 1024 * 1024;
-        private const int    MAX_IMPORT_BYTES     = 16 * 1024 * 1024;
+        // 官方 Intel XeSS SDK v3.0.2 原生 D3D11 与全显卡 D3D12 运行库。
+        private const string OFFICIAL_DX11_URL        = "https://raw.githubusercontent.com/intel/xess/v3.0.2/bin/libxess_dx11.dll";
+        private const string OFFICIAL_DX11_SHA256     = "C7CFE86F0C9D94E4FB3696D3CD5035E2BBB6A8B1B0572F8B7395A4CDFD0C625E";
+        public const long    OFFICIAL_DX11_BYTES      = 156_016L;
+        private const long   OFFICIAL_DX11_MAX_BYTES  = 4L * 1024 * 1024;
+        private const long   MAX_DX11_IMPORT_BYTES    = 16L * 1024 * 1024;
 
-        private static readonly string[] RequiredExports =
+        private const string OFFICIAL_DX12_URL        = "https://raw.githubusercontent.com/intel/xess/v3.0.2/bin/libxess.dll";
+        public const long    OFFICIAL_DX12_BYTES      = 77_795_704L;
+        private const long   MAX_DX12_IMPORT_BYTES    = 256L * 1024 * 1024;
+
+        private const string HTTP_CLIENT_NAME         = "OmniToolbox.FrameOptimization.XeSS";
+
+        private static readonly string[] RequiredDX11Exports =
         [
             "xessD3D11CreateContext",
             "xessD3D11Init",
@@ -40,35 +44,65 @@ public sealed partial class FrameOptimization
             "xessSetVelocityScale"
         ];
 
+        private static readonly string[] RequiredDX12Exports =
+        [
+            "xessD3D12CreateContext",
+            "xessD3D12Init",
+            "xessD3D12Execute",
+            "xessDestroyContext",
+            "xessGetVersion",
+            "xessGetOptimalInputResolution",
+            "xessForceLegacyScaleFactors",
+            "xessSetVelocityScale",
+            "xessSetLoggingCallback",
+            "xessIsOptimalDriver"
+        ];
+
         private readonly string cacheDirectory;
-        private readonly string cachedDLLPath;
         private readonly object stateGate = new();
 
         private CancellationTokenSource? downloadCTS;
         private volatile bool            isDownloading;
         private float                    downloadProgress;
-        private volatile bool            autoDownloadAttempted;
+        private long                     downloadedBytes;
+        private long                     downloadTotalBytes;
+        private volatile bool            autoDownloadDX11Attempted;
+        private volatile bool            autoDownloadDX12Attempted;
         private volatile string          lastError = string.Empty;
 
         public bool IsDownloading => isDownloading;
 
         public float DownloadProgress => Volatile.Read(ref downloadProgress);
 
+        public long DownloadedBytes => Volatile.Read(ref downloadedBytes);
+
+        public long DownloadTotalBytes => Volatile.Read(ref downloadTotalBytes);
+
         public string LastError => lastError;
+
+        public static long GetPackageBytes(bool useD3D12) =>
+            useD3D12 ? OFFICIAL_DX12_BYTES : OFFICIAL_DX11_BYTES;
 
         public XeSSRuntimeStore()
         {
             var configRoot = DalamudServices.PluginInterface.GetPluginConfigDirectory();
             cacheDirectory = Path.Combine(configRoot, nameof(FrameOptimization));
-            cachedDLLPath  = Path.Combine(cacheDirectory, DLL_NAME);
         }
 
-        public bool TryResolveDLLPath(out string path)
+        public static string GetDLLName(bool useD3D12) =>
+            useD3D12 ? DX12_DLL_NAME : DX11_DLL_NAME;
+
+        public bool TryResolveDLLPath
+        (
+            bool       useD3D12,
+            out string path
+        )
         {
-            var gameDir = TryGetGameDirectory();
+            var dllName = GetDLLName(useD3D12);
+            var gameDir = PEBinaryValidator.TryGetGameDirectory();
             if (!string.IsNullOrEmpty(gameDir))
             {
-                var gameCandidate = Path.Combine(gameDir, DLL_NAME);
+                var gameCandidate = Path.Combine(gameDir, dllName);
                 if (File.Exists(gameCandidate))
                 {
                     path = gameCandidate;
@@ -76,16 +110,17 @@ public sealed partial class FrameOptimization
                 }
             }
 
-            if (File.Exists(cachedDLLPath))
+            var cachedPath = Path.Combine(cacheDirectory, dllName);
+            if (File.Exists(cachedPath))
             {
-                path = cachedDLLPath;
+                path = cachedPath;
                 return true;
             }
 
             var assemblyDir = DalamudServices.PluginInterface.AssemblyLocation.DirectoryName;
             if (!string.IsNullOrEmpty(assemblyDir))
             {
-                var pluginCandidate = Path.Combine(assemblyDir, DLL_NAME);
+                var pluginCandidate = Path.Combine(assemblyDir, dllName);
                 if (File.Exists(pluginCandidate))
                 {
                     path = pluginCandidate;
@@ -97,43 +132,39 @@ public sealed partial class FrameOptimization
             return false;
         }
 
-        public string ReadInstalledVersion()
-        {
-            if (!TryResolveDLLPath(out var path))
-            {
-                return string.Empty;
-            }
-
-            try
-            {
-                var info = FileVersionInfo.GetVersionInfo(path);
-                return info.FileMajorPart > 0 || info.FileMinorPart > 0 || info.FileBuildPart > 0
-                    ? $"{info.FileMajorPart}.{info.FileMinorPart}.{info.FileBuildPart}"
-                    : string.Empty;
-            }
-            catch
-            {
-                return string.Empty;
-            }
-        }
+        public string ReadInstalledVersion(bool useD3D12) =>
+            TryResolveDLLPath(useD3D12, out var path)
+                ? PEBinaryValidator.ReadFileVersion(path)
+                : string.Empty;
 
         public void EnsureAutoDownloadStarted
         (
+            bool            useD3D12,
             FeatureLifetime lifetime,
             Action          onCompleted
         )
         {
-            if (autoDownloadAttempted || isDownloading || TryResolveDLLPath(out _))
+            var attempted = useD3D12 ? autoDownloadDX12Attempted : autoDownloadDX11Attempted;
+            if (attempted || isDownloading || TryResolveDLLPath(useD3D12, out _))
             {
                 return;
             }
 
-            autoDownloadAttempted = true;
-            StartDownload(lifetime, onCompleted);
+            if (useD3D12)
+            {
+                autoDownloadDX12Attempted = true;
+            }
+            else
+            {
+                autoDownloadDX11Attempted = true;
+            }
+
+            StartDownload(useD3D12, lifetime, onCompleted);
         }
 
         public void StartDownload
         (
+            bool            useD3D12,
             FeatureLifetime lifetime,
             Action          onCompleted
         )
@@ -148,12 +179,14 @@ public sealed partial class FrameOptimization
 
                 isDownloading = true;
                 Volatile.Write(ref downloadProgress, 0f);
+                Volatile.Write(ref downloadedBytes, 0L);
+                Volatile.Write(ref downloadTotalBytes, GetPackageBytes(useD3D12));
                 lastError   = string.Empty;
                 cts         = new();
                 downloadCTS = cts;
             }
 
-            var task = Task.Run(() => DownloadAsync(cts.Token, onCompleted), cts.Token);
+            var task = Task.Run(() => DownloadAsync(useD3D12, cts.Token, onCompleted), cts.Token);
             lifetime.Track(task);
         }
 
@@ -166,6 +199,8 @@ public sealed partial class FrameOptimization
                 downloadCTS   = null;
                 isDownloading = false;
                 Volatile.Write(ref downloadProgress, 0f);
+                Volatile.Write(ref downloadedBytes, 0L);
+                Volatile.Write(ref downloadTotalBytes, 0L);
             }
 
             if (cts is not null)
@@ -185,6 +220,7 @@ public sealed partial class FrameOptimization
 
         public bool ImportLocalDLL
         (
+            bool       useD3D12,
             string     sourcePath,
             out string error
         )
@@ -198,20 +234,21 @@ public sealed partial class FrameOptimization
 
             try
             {
+                var maxBytes = useD3D12 ? MAX_DX12_IMPORT_BYTES : MAX_DX11_IMPORT_BYTES;
                 var fileInfo = new FileInfo(sourcePath);
-                if (fileInfo.Length is <= 0 or > MAX_IMPORT_BYTES)
+                if (fileInfo.Length <= 0L || fileInfo.Length > maxBytes)
                 {
                     error = "File size out of valid range.";
                     return false;
                 }
 
                 var data = File.ReadAllBytes(sourcePath);
-                if (!ValidateXeSSD3D11PE(data, out error))
+                if (!ValidateXeSSPE(data, useD3D12, out error))
                 {
                     return false;
                 }
 
-                WriteAtomically(data);
+                PEBinaryValidator.WriteAtomically(Path.Combine(cacheDirectory, GetDLLName(useD3D12)), data);
                 lastError = string.Empty;
                 return true;
             }
@@ -222,157 +259,94 @@ public sealed partial class FrameOptimization
             }
         }
 
-        internal static bool ValidateXeSSD3D11PE
+        internal static bool ValidateXeSSPE
         (
             ReadOnlySpan<byte> peBytes,
+            bool               useD3D12,
             out string         error
-        )
-        {
-            error = string.Empty;
-            if (peBytes.Length < 0x100 || peBytes[0] != (byte)'M' || peBytes[1] != (byte)'Z')
-            {
-                error = "Not a valid PE binary.";
-                return false;
-            }
-
-            var peOffset = BitConverter.ToInt32(peBytes.Slice(0x3C, 4));
-            if (peOffset < 0 || peOffset + 24 + 120 > peBytes.Length ||
-                peBytes[peOffset] != (byte)'P' || peBytes[peOffset + 1] != (byte)'E' ||
-                peBytes[peOffset + 2] != 0 || peBytes[peOffset + 3] != 0)
-            {
-                error = "Invalid PE header.";
-                return false;
-            }
-
-            var machine = BitConverter.ToUInt16(peBytes.Slice(peOffset + 4, 2));
-            var numSections = BitConverter.ToUInt16(peBytes.Slice(peOffset + 6, 2));
-            var optSize = BitConverter.ToUInt16(peBytes.Slice(peOffset + 20, 2));
-            var optOffset = peOffset + 24;
-            var optMagic = BitConverter.ToUInt16(peBytes.Slice(optOffset, 2));
-            if (machine != 0x8664 || optMagic != 0x20B || optSize < 120)
-            {
-                error = "Expected 64-bit Windows DLL.";
-                return false;
-            }
-
-            var sectionOffset = optOffset + optSize;
-            if (numSections == 0 || sectionOffset + numSections * 40 > peBytes.Length)
-            {
-                error = "Invalid PE section table.";
-                return false;
-            }
-
-            var exportRVA = BitConverter.ToUInt32(peBytes.Slice(optOffset + 112, 4));
-            if (exportRVA == 0U)
-            {
-                error = "Missing PE export directory.";
-                return false;
-            }
-
-            var exportOffset = RVAToFileOffset(peBytes, sectionOffset, numSections, exportRVA);
-            if (exportOffset < 0 || exportOffset + 40 > peBytes.Length)
-            {
-                error = "Invalid PE export directory.";
-                return false;
-            }
-
-            var nameCount = BitConverter.ToUInt32(peBytes.Slice(exportOffset + 24, 4));
-            var namesRVA = BitConverter.ToUInt32(peBytes.Slice(exportOffset + 32, 4));
-            var namesOffset = RVAToFileOffset(peBytes, sectionOffset, numSections, namesRVA);
-            if (namesOffset < 0 || nameCount == 0U || nameCount > 4096U || namesOffset + nameCount * 4L > peBytes.Length)
-            {
-                error = "Invalid PE export name table.";
-                return false;
-            }
-
-            var found = new HashSet<string>(StringComparer.Ordinal);
-            for (var index = 0U; index < nameCount; index++)
-            {
-                var nameRVA = BitConverter.ToUInt32(peBytes.Slice(namesOffset + (int)(index * 4U), 4));
-                var nameOffset = RVAToFileOffset(peBytes, sectionOffset, numSections, nameRVA);
-                if (nameOffset < 0)
-                {
-                    continue;
-                }
-
-                var end = nameOffset;
-                while (end < peBytes.Length && peBytes[end] != 0 && end - nameOffset < 128)
-                {
-                    end++;
-                }
-
-                found.Add(Encoding.ASCII.GetString(peBytes.Slice(nameOffset, end - nameOffset)));
-            }
-
-            foreach (var required in RequiredExports)
-            {
-                if (!found.Contains(required))
-                {
-                    error = $"Missing export '{required}'.";
-                    return false;
-                }
-            }
-
-            return true;
-        }
+        ) => PEBinaryValidator.Validate64BitDLL(
+            peBytes,
+            useD3D12 ? RequiredDX12Exports : RequiredDX11Exports,
+            out error);
 
         private async Task DownloadAsync
         (
+            bool              useD3D12,
             CancellationToken cancellationToken,
             Action            onCompleted
         )
         {
+            var dllName = GetDLLName(useD3D12);
             try
             {
                 var client = HTTPClientHelper.Instance().Get(
                     HTTP_CLIENT_NAME,
                     new HTTPClientOptions
                     {
-                        Timeout   = TimeSpan.FromSeconds(45),
+                        Timeout   = useD3D12 ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(45),
                         UserAgent = "OmniToolbox/1.0"
                     });
 
-                using var response = await client.GetAsync(OFFICIAL_DLL_URL, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                var url = useD3D12 ? OFFICIAL_DX12_URL : OFFICIAL_DX11_URL;
+                var maxBytes = useD3D12 ? OFFICIAL_DX12_BYTES : OFFICIAL_DX11_MAX_BYTES;
+                using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
 
                 var contentLength = response.Content.Headers.ContentLength;
-                if (contentLength is > MAX_DOWNLOAD_BYTES)
+                if (useD3D12 && contentLength.HasValue && contentLength.Value != OFFICIAL_DX12_BYTES)
                 {
-                    throw new InvalidDataException($"Unexpected {DLL_NAME} size ({contentLength.Value} bytes).");
+                    throw new InvalidDataException($"Unexpected {dllName} size ({contentLength.Value} bytes, expected {OFFICIAL_DX12_BYTES}).");
+                }
+
+                if (!useD3D12 && contentLength is > OFFICIAL_DX11_MAX_BYTES)
+                {
+                    throw new InvalidDataException($"Unexpected {dllName} size ({contentLength.Value} bytes).");
                 }
 
                 await using var netStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-                using var memory = new MemoryStream(contentLength is > 0 ? (int)contentLength.Value : 256 * 1024);
-                var buffer = new byte[32 * 1024];
+                var capacity = contentLength is > 0 and <= int.MaxValue ? (int)contentLength.Value : 256 * 1024;
+                using var memory = new MemoryStream(capacity);
+                var buffer = new byte[64 * 1024];
                 int bytesRead;
                 while ((bytesRead = await netStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
                 {
-                    if (memory.Length + bytesRead > MAX_DOWNLOAD_BYTES)
+                    if (memory.Length + bytesRead > maxBytes)
                     {
-                        throw new InvalidDataException($"{DLL_NAME} download exceeded size limit.");
+                        throw new InvalidDataException($"{dllName} download exceeded size limit.");
                     }
 
                     memory.Write(buffer, 0, bytesRead);
-                    if (contentLength is > 0)
+                    var denom = contentLength is > 0 ? contentLength.Value : GetPackageBytes(useD3D12);
+                    Volatile.Write(ref downloadTotalBytes, denom);
+                    Volatile.Write(ref downloadedBytes, memory.Length);
+                    if (denom > 0L)
                     {
-                        Volatile.Write(ref downloadProgress, Math.Clamp((float)memory.Length / contentLength.Value, 0f, 1f));
+                        Volatile.Write(ref downloadProgress, Math.Clamp((float)memory.Length / denom, 0f, 1f));
                     }
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
-                var data = memory.ToArray();
-                var sha256 = Convert.ToHexString(SHA256.HashData(data));
-                if (!string.Equals(sha256, OFFICIAL_DLL_SHA256, StringComparison.OrdinalIgnoreCase))
+                if (useD3D12 && memory.Length != OFFICIAL_DX12_BYTES)
                 {
-                    throw new InvalidDataException($"{DLL_NAME} SHA-256 verification failed.");
+                    throw new InvalidDataException($"{dllName} download truncated ({memory.Length}/{OFFICIAL_DX12_BYTES} bytes).");
                 }
 
-                if (!ValidateXeSSD3D11PE(data, out var peError))
+                var data = memory.ToArray();
+                if (!useD3D12)
+                {
+                    var sha256 = Convert.ToHexString(SHA256.HashData(data));
+                    if (!string.Equals(sha256, OFFICIAL_DX11_SHA256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidDataException($"{dllName} SHA-256 verification failed.");
+                    }
+                }
+
+                if (!ValidateXeSSPE(data, useD3D12, out var peError))
                 {
                     throw new InvalidDataException(peError);
                 }
 
-                WriteAtomically(data);
+                PEBinaryValidator.WriteAtomically(Path.Combine(cacheDirectory, dllName), data);
                 lastError = string.Empty;
                 onCompleted();
             }
@@ -382,7 +356,7 @@ public sealed partial class FrameOptimization
             catch (Exception exception)
             {
                 lastError = exception.Message;
-                DalamudServices.PluginLog.Warning(exception, $"[FrameOptimization] Failed to download {DLL_NAME}.");
+                DalamudServices.PluginLog.Warning(exception, $"[FrameOptimization] Failed to download {dllName}.");
             }
             finally
             {
@@ -390,73 +364,11 @@ public sealed partial class FrameOptimization
                 {
                     isDownloading = false;
                     Volatile.Write(ref downloadProgress, 0f);
+                    Volatile.Write(ref downloadedBytes, 0L);
+                    Volatile.Write(ref downloadTotalBytes, 0L);
                     downloadCTS?.Dispose();
                     downloadCTS = null;
                 }
-            }
-        }
-
-        private void WriteAtomically(byte[] data)
-        {
-            Directory.CreateDirectory(cacheDirectory);
-            var tempPath = $"{cachedDLLPath}.{Guid.NewGuid():N}.tmp";
-            try
-            {
-                File.WriteAllBytes(tempPath, data);
-                File.Move(tempPath, cachedDLLPath, overwrite: true);
-            }
-            finally
-            {
-                try
-                {
-                    if (File.Exists(tempPath))
-                    {
-                        File.Delete(tempPath);
-                    }
-                }
-                catch
-                {
-                    // 忽略临时文件清理异常。
-                }
-            }
-        }
-
-        private static int RVAToFileOffset
-        (
-            ReadOnlySpan<byte> peBytes,
-            int                sectionOffset,
-            int                sectionCount,
-            uint               rva
-        )
-        {
-            for (var index = 0; index < sectionCount; index++)
-            {
-                var off = sectionOffset + index * 40;
-                var virtualSize = BitConverter.ToUInt32(peBytes.Slice(off + 8, 4));
-                var virtualAddress = BitConverter.ToUInt32(peBytes.Slice(off + 12, 4));
-                var rawSize = BitConverter.ToUInt32(peBytes.Slice(off + 16, 4));
-                var rawPtr = BitConverter.ToUInt32(peBytes.Slice(off + 20, 4));
-                var span = Math.Max(virtualSize, rawSize);
-                if (rva >= virtualAddress && rva < virtualAddress + span)
-                {
-                    var fileOff = (long)(rva - virtualAddress) + rawPtr;
-                    return fileOff >= 0 && fileOff < peBytes.Length ? (int)fileOff : -1;
-                }
-            }
-
-            return -1;
-        }
-
-        private static string TryGetGameDirectory()
-        {
-            try
-            {
-                var exePath = Process.GetCurrentProcess().MainModule?.FileName;
-                return exePath is not null ? Path.GetDirectoryName(exePath) ?? string.Empty : string.Empty;
-            }
-            catch
-            {
-                return string.Empty;
             }
         }
 
@@ -527,7 +439,7 @@ public sealed partial class FrameOptimization
         internal const int RESULT_ERROR_UNSUPPORTED_DEVICE   = -1;
         internal const int RESULT_ERROR_UNSUPPORTED_DRIVER   = -2;
 
-        private const int LOG_LEVEL_WARNING = 2;
+        internal const int LOG_LEVEL_WARNING = 2;
 
         private static readonly (float MaxRatio, int Quality)[] LegacyQualityLadder =
         [
@@ -539,7 +451,7 @@ public sealed partial class FrameOptimization
             (float.MaxValue, QUALITY_ULTRA_PERFORMANCE)
         ];
 
-        private static readonly int[] DynamicStepDownOrder =
+        internal static readonly int[] DynamicStepDownOrder =
         [
             QUALITY_AA,
             QUALITY_ULTRA_QUALITY,
@@ -550,28 +462,25 @@ public sealed partial class FrameOptimization
         ];
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate void XeSSLogCallbackDelegate(byte* message, int level);
+        internal delegate void XeSSLogCallbackDelegate(byte* message, int level);
 
         private sealed class NativeAPI
         {
-            private static readonly object                  Gate        = new();
-            private static readonly XeSSLogCallbackDelegate LogCallback = OnXeSSLog;
+            private static readonly object                  Gate           = new();
+            private static readonly XeSSLogCallbackDelegate LogCallback    = OnXeSSLog;
             private static readonly nint                    LogCallbackPtr = Marshal.GetFunctionPointerForDelegate(LogCallback);
 
             private static NativeAPI? instance;
-            private static string?    loadedPath;
 
             public readonly delegate* unmanaged<ID3D11Device*, nint*, int>                                        CreateContext;
             public readonly delegate* unmanaged<nint, XeSSD3D11InitParams*, int>                                  Init;
             public readonly delegate* unmanaged<nint, XeSSD3D11ExecuteParams*, int>                               Execute;
             public readonly delegate* unmanaged<nint, int>                                                        DestroyContext;
-            public readonly delegate* unmanaged<XeSSVersion*, int>                                                GetVersion;
             public readonly delegate* unmanaged<nint, XeSS2D*, int, XeSS2D*, XeSS2D*, XeSS2D*, int>               GetOptimalInputResolution;
             public readonly delegate* unmanaged<nint, byte, int>                                                  ForceLegacyScaleFactors;
             public readonly delegate* unmanaged<nint, float, float, int>                                          SetVelocityScale;
             public readonly delegate* unmanaged<nint, int, nint, int>                                             SetLoggingCallback;
             public readonly delegate* unmanaged<nint, int>                                                        IsOptimalDriver;
-            public readonly delegate* unmanaged<nint, XeSSVersion*, int>                                          GetIntelXeFXVersion;
 
             public nint LogPointer => LogCallbackPtr;
 
@@ -581,81 +490,40 @@ public sealed partial class FrameOptimization
                 Init                      = (delegate* unmanaged<nint, XeSSD3D11InitParams*, int>)NativeLibrary.GetExport(handle, "xessD3D11Init");
                 Execute                   = (delegate* unmanaged<nint, XeSSD3D11ExecuteParams*, int>)NativeLibrary.GetExport(handle, "xessD3D11Execute");
                 DestroyContext            = (delegate* unmanaged<nint, int>)NativeLibrary.GetExport(handle, "xessDestroyContext");
-                GetVersion                = (delegate* unmanaged<XeSSVersion*, int>)NativeLibrary.GetExport(handle, "xessGetVersion");
                 GetOptimalInputResolution = (delegate* unmanaged<nint, XeSS2D*, int, XeSS2D*, XeSS2D*, XeSS2D*, int>)NativeLibrary.GetExport(handle, "xessGetOptimalInputResolution");
                 ForceLegacyScaleFactors   = (delegate* unmanaged<nint, byte, int>)NativeLibrary.GetExport(handle, "xessForceLegacyScaleFactors");
                 SetVelocityScale          = (delegate* unmanaged<nint, float, float, int>)NativeLibrary.GetExport(handle, "xessSetVelocityScale");
                 SetLoggingCallback        = (delegate* unmanaged<nint, int, nint, int>)NativeLibrary.GetExport(handle, "xessSetLoggingCallback");
                 IsOptimalDriver           = (delegate* unmanaged<nint, int>)NativeLibrary.GetExport(handle, "xessIsOptimalDriver");
-                GetIntelXeFXVersion       = NativeLibrary.TryGetExport(handle, "xessGetIntelXeFXVersion", out var xeFX)
-                    ? (delegate* unmanaged<nint, XeSSVersion*, int>)xeFX
-                    : null;
             }
 
             public static NativeAPI Load(string dllPath)
             {
                 lock (Gate)
                 {
-                    if (instance is not null && string.Equals(loadedPath, dllPath, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return instance;
-                    }
-
                     if (instance is not null)
                     {
                         return instance;
                     }
 
                     var handle = NativeLibrary.Load(dllPath);
-                    instance   = new(handle);
-                    loadedPath = dllPath;
+                    instance = new(handle);
                     return instance;
-                }
-            }
-
-            private static void OnXeSSLog
-            (
-                byte* message,
-                int   level
-            )
-            {
-                var text = Marshal.PtrToStringUTF8((nint)message);
-                if (string.IsNullOrWhiteSpace(text))
-                {
-                    return;
-                }
-
-                if (level > LOG_LEVEL_WARNING)
-                {
-                    DalamudServices.PluginLog.Warning($"[FrameOptimization] XeSS: {text}");
-                }
-                else
-                {
-                    DalamudServices.PluginLog.Debug($"[FrameOptimization] XeSS: {text}");
                 }
             }
         }
 
-        private readonly NativeAPI                  api;
-        private readonly bool                       useResponsiveMask;
-        private readonly uint                       minInputWidth;
-        private readonly uint                       minInputHeight;
-        private readonly uint                       maxInputWidth;
-        private readonly uint                       maxInputHeight;
-        private readonly Dictionary<nint, nint>     outputUAVs = [];
+        private readonly NativeAPI         api;
+        private readonly bool              useResponsiveMask;
+        private readonly uint              minInputWidth;
+        private readonly uint              minInputHeight;
+        private readonly uint              maxInputWidth;
+        private readonly uint              maxInputHeight;
+        private readonly RCASPostSharpener rcasSharpener;
 
-        private ID3D11Device*                       device;
-        private nint                                context;
-        private ID3D11Texture2D*                    defaultReactive;
-        private ID3D11ComputeShader*                rcasShader;
-        private FSRShaderBundle.ResourceBinding[]?  rcasBindings;
-        private ID3D11Buffer*                       rcasBuffer;
-        private ID3D11Texture2D*                    defaultExposureTex;
-        private ID3D11ShaderResourceView*           defaultExposureSRV;
-        private ID3D11Texture2D*                    sharpenSourceTex;
-        private ID3D11ShaderResourceView*           sharpenSourceSRV;
-        private DXGI_FORMAT                         sharpenSourceFormat;
-        private bool                                rcasInitFailed;
+        private ID3D11Device*    device;
+        private nint             context;
+        private ID3D11Texture2D* defaultReactive;
 
         public uint MaxRenderWidth { get; }
 
@@ -687,15 +555,16 @@ public sealed partial class FrameOptimization
             UpscaleWidth           = upscaleWidth;
             UpscaleHeight          = upscaleHeight;
             device->AddRef();
+            rcasSharpener = new(device, upscaleWidth, upscaleHeight);
 
             try
             {
                 nint created = nint.Zero;
-                Check(api.CreateContext(device, &created), "xessD3D11CreateContext");
+                CheckResult(api.CreateContext(device, &created), "xessD3D11CreateContext", isD3D12: false);
                 context = created;
 
                 _ = api.SetLoggingCallback(created, LOG_LEVEL_WARNING, api.LogPointer);
-                Check(api.ForceLegacyScaleFactors(created, 1), "xessForceLegacyScaleFactors");
+                CheckResult(api.ForceLegacyScaleFactors(created, 1), "xessForceLegacyScaleFactors", isD3D12: false);
 
                 OldDriverWarning = api.IsOptimalDriver(created) == RESULT_WARNING_OLD_DRIVER;
                 if (OldDriverWarning)
@@ -706,7 +575,7 @@ public sealed partial class FrameOptimization
                 var minExpectedW = lockResolution ? maxRenderWidth : Math.Max(1U, (uint)Math.Floor(maxRenderWidth * (2.0 / 3.0)));
                 var minExpectedH = lockResolution ? maxRenderHeight : Math.Max(1U, (uint)Math.Floor(maxRenderHeight * (2.0 / 3.0)));
                 var quality = SelectQualityForRuntime(
-                    api,
+                    api.GetOptimalInputResolution,
                     created,
                     minExpectedW,
                     minExpectedH,
@@ -728,22 +597,34 @@ public sealed partial class FrameOptimization
                                        INIT_FLAG_LDR_INPUT_COLOR |
                                        (useResponsiveMask ? INIT_FLAG_RESPONSIVE_PIXEL_MASK : 0U)
                 };
-                Check(api.Init(created, &initParams), "xessD3D11Init");
-
-                if (api.GetIntelXeFXVersion != null)
-                {
-                    XeSSVersion xeFXVer = default;
-                    if (api.GetIntelXeFXVersion(created, &xeFXVer) >= 0)
-                    {
-                        DalamudServices.PluginLog.Debug(
-                            $"[FrameOptimization] Intel XeSS D3D11 initialized (XeFX {xeFXVer.Major}.{xeFXVer.Minor}.{xeFXVer.Patch}, quality={quality}, {maxRenderWidth}x{maxRenderHeight} -> {upscaleWidth}x{upscaleHeight}, range={minInputWidth}x{minInputHeight}..{maxInputWidth}x{maxInputHeight}).");
-                    }
-                }
+                CheckResult(api.Init(created, &initParams), "xessD3D11Init", isD3D12: false);
             }
             catch
             {
                 Dispose();
                 throw;
+            }
+        }
+
+        internal static void OnXeSSLog
+        (
+            byte* message,
+            int   level
+        )
+        {
+            var text = Marshal.PtrToStringUTF8((nint)message);
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return;
+            }
+
+            if (level > LOG_LEVEL_WARNING)
+            {
+                DalamudServices.PluginLog.Warning($"[FrameOptimization] XeSS: {text}");
+            }
+            else
+            {
+                DalamudServices.PluginLog.Debug($"[FrameOptimization] XeSS: {text}");
             }
         }
 
@@ -770,21 +651,21 @@ public sealed partial class FrameOptimization
             return QUALITY_ULTRA_PERFORMANCE;
         }
 
-        private static int SelectQualityForRuntime
+        internal static int SelectQualityForRuntime
         (
-            NativeAPI api,
-            nint      ctx,
-            uint      minExpectedW,
-            uint      minExpectedH,
-            uint      maxRenderW,
-            uint      maxRenderH,
-            uint      upscaleW,
-            uint      upscaleH,
-            bool      lockResolution,
-            out uint  supportedMinW,
-            out uint  supportedMinH,
-            out uint  supportedMaxW,
-            out uint  supportedMaxH
+            delegate* unmanaged<nint, XeSS2D*, int, XeSS2D*, XeSS2D*, XeSS2D*, int> getOptimalInputResolution,
+            nint                                                                    ctx,
+            uint                                                                    minExpectedW,
+            uint                                                                    minExpectedH,
+            uint                                                                    maxRenderW,
+            uint                                                                    maxRenderH,
+            uint                                                                    upscaleW,
+            uint                                                                    upscaleH,
+            bool                                                                    lockResolution,
+            out uint                                                                supportedMinW,
+            out uint                                                                supportedMinH,
+            out uint                                                                supportedMaxW,
+            out uint                                                                supportedMaxH
         )
         {
             var chosen = SelectInitialQuality(maxRenderW, upscaleW, lockResolution);
@@ -806,7 +687,7 @@ public sealed partial class FrameOptimization
                 XeSS2D opt = default;
                 XeSS2D min = default;
                 XeSS2D max = default;
-                if (api.GetOptimalInputResolution(ctx, &outRes, candidate, &opt, &min, &max) < 0)
+                if (getOptimalInputResolution(ctx, &outRes, candidate, &opt, &min, &max) < 0)
                 {
                     continue;
                 }
@@ -853,10 +734,14 @@ public sealed partial class FrameOptimization
                 reactiveTex = input.Reactive != null ? input.Reactive : EnsureDefaultReactive(context);
             }
 
-            var wantSharpen = input.Sharpen && input.Sharpness > 0.001f && EnsureRCASResources(input.Output);
-            var xessOutput = wantSharpen ? sharpenSourceTex : input.Output;
+            ID3D11Texture2D* sharpenInput = null;
+            if (input.Sharpen && input.Sharpness > 0.001f)
+            {
+                sharpenInput = rcasSharpener.PrepareTarget(input.Output);
+            }
 
-            Check(api.SetVelocityScale(this.context, input.MotionVectorScaleX, input.MotionVectorScaleY), "xessSetVelocityScale");
+            var xessOutput = sharpenInput != null ? sharpenInput : input.Output;
+            CheckResult(api.SetVelocityScale(this.context, input.MotionVectorScaleX, input.MotionVectorScaleY), "xessSetVelocityScale", isD3D12: false);
 
             var execParams = new XeSSD3D11ExecuteParams
             {
@@ -874,12 +759,12 @@ public sealed partial class FrameOptimization
                 InputHeight                = clampedH
             };
 
-            Check(api.Execute(this.context, &execParams), "xessD3D11Execute");
+            CheckResult(api.Execute(this.context, &execParams), "xessD3D11Execute", isD3D12: false);
             FSRD3D11.UnbindComputeStage(context);
 
-            if (wantSharpen)
+            if (sharpenInput != null)
             {
-                DispatchRCAS(context, input.Output, input.Sharpness);
+                rcasSharpener.Dispatch(context, input.Output, input.Sharpness);
             }
         }
 
@@ -910,125 +795,11 @@ public sealed partial class FrameOptimization
             return tex;
         }
 
-        private bool EnsureRCASResources(ID3D11Texture2D* output)
-        {
-            if (rcasInitFailed || output == null)
-            {
-                return false;
-            }
-
-            var outDesc = FSRD3D11.GetDesc(output);
-            if ((outDesc.BindFlags & (uint)D3D11_BIND_UNORDERED_ACCESS) == 0U)
-            {
-                return false;
-            }
-
-            try
-            {
-                if (rcasShader == null)
-                {
-                    var entry = FSRShaderBundle.Load()["rcas"];
-                    rcasShader   = FSRD3D11.CreateComputeShader(device, entry.Bytecode, "rcas");
-                    rcasBindings = entry.Bindings;
-                    rcasBuffer   = FSRD3D11.CreateDynamicConstantBuffer(device, (uint)sizeof(FSRD3D11.RCASConstants));
-
-                    var exposure = stackalloc float[2];
-                    exposure[0]        = 0f;
-                    exposure[1]        = 0f;
-                    defaultExposureTex = FSRD3D11.CreateTexture(device, 1U, 1U, DXGI_FORMAT_R32G32_FLOAT, 1U, (uint)D3D11_BIND_SHADER_RESOURCE, exposure, 8U);
-                    defaultExposureSRV = FSRD3D11.CreateSRV(device, defaultExposureTex);
-                }
-
-                if (sharpenSourceTex == null || sharpenSourceFormat != outDesc.Format)
-                {
-                    FSRD3D11.Release(sharpenSourceSRV);
-                    FSRD3D11.Release(sharpenSourceTex);
-                    sharpenSourceSRV    = null;
-                    sharpenSourceTex    = null;
-                    sharpenSourceTex    = FSRD3D11.CreateTexture(device, UpscaleWidth, UpscaleHeight, outDesc.Format, 1U, FSRD3D11.BIND_SRV_AND_UAV);
-                    sharpenSourceSRV    = FSRD3D11.CreateSRV(device, sharpenSourceTex);
-                    sharpenSourceFormat = outDesc.Format;
-                }
-
-                return true;
-            }
-            catch (Exception exception)
-            {
-                rcasInitFailed = true;
-                DalamudServices.PluginLog.Warning(exception, "[FrameOptimization] XeSS RCAS post-sharpening unavailable; continuing without sharpening.");
-                return false;
-            }
-        }
-
-        private void DispatchRCAS
-        (
-            ID3D11DeviceContext* context,
-            ID3D11Texture2D*     output,
-            float                sharpness
-        )
-        {
-            if (rcasShader == null || rcasBindings is null || sharpenSourceSRV == null || defaultExposureSRV == null)
-            {
-                return;
-            }
-
-            var outputUAV = GetOrCreateOutputUAV(output);
-            var rcasConsts = FSRD3D11.BuildRCASConstants(sharpness);
-            FSRD3D11.UploadConstantBuffer(context, rcasBuffer, in rcasConsts);
-
-            var srvs = stackalloc ID3D11ShaderResourceView*[8];
-            var uavs = stackalloc ID3D11UnorderedAccessView*[4];
-            var cbs = stackalloc ID3D11Buffer*[4];
-            new Span<nint>(srvs, 8).Clear();
-            new Span<nint>(uavs, 4).Clear();
-            new Span<nint>(cbs, 4).Clear();
-
-            var srvCount = 0U;
-            var uavCount = 0U;
-            var cbCount = 0U;
-            foreach (var binding in rcasBindings)
-            {
-                switch (binding.Kind)
-                {
-                    case FSRShaderBundle.BindingKind.SRV:
-                        srvs[binding.Slot] = binding.Name == "r_rcas_input" ? sharpenSourceSRV : defaultExposureSRV;
-                        srvCount           = Math.Max(srvCount, (uint)binding.Slot + 1U);
-                        break;
-                    case FSRShaderBundle.BindingKind.UAV:
-                        uavs[binding.Slot] = outputUAV;
-                        uavCount           = Math.Max(uavCount, (uint)binding.Slot + 1U);
-                        break;
-                    case FSRShaderBundle.BindingKind.CBuffer:
-                        cbs[binding.Slot] = rcasBuffer;
-                        cbCount           = Math.Max(cbCount, (uint)binding.Slot + 1U);
-                        break;
-                }
-            }
-
-            context->CSSetShaderResources(0U, Math.Max(1U, srvCount), srvs);
-            context->CSSetUnorderedAccessViews(0U, Math.Max(1U, uavCount), uavs, null);
-            context->CSSetConstantBuffers(0U, Math.Max(1U, cbCount), cbs);
-            context->CSSetShader(rcasShader, null, 0U);
-            context->Dispatch((UpscaleWidth + 15U) / 16U, (UpscaleHeight + 15U) / 16U, 1U);
-            FSRD3D11.UnbindComputeStage(context);
-        }
-
-        private ID3D11UnorderedAccessView* GetOrCreateOutputUAV(ID3D11Texture2D* texture)
-        {
-            var key = (nint)texture;
-            if (!outputUAVs.TryGetValue(key, out var uavPtr))
-            {
-                uavPtr          = (nint)FSRD3D11.CreateUAV(device, texture, FSRD3D11.GetDesc(texture).Format);
-                outputUAVs[key] = uavPtr;
-            }
-
-            return (ID3D11UnorderedAccessView*)uavPtr;
-        }
-
-        private static void Check
+        internal static void CheckResult
         (
             int    result,
-            string operation
+            string operation,
+            bool   isD3D12
         )
         {
             if (result >= 0)
@@ -1038,12 +809,16 @@ public sealed partial class FrameOptimization
 
             var detail = result switch
             {
-                RESULT_ERROR_UNSUPPORTED_DEVICE => "unsupported GPU (requires Intel Arc Graphics)",
-                RESULT_ERROR_UNSUPPORTED_DRIVER => "unsupported Intel Graphics driver (update required)",
+                RESULT_ERROR_UNSUPPORTED_DEVICE => isD3D12
+                    ? "unsupported GPU (requires SM 6.4 / DP4a capable D3D12 GPU)"
+                    : "unsupported GPU (requires Intel Arc Graphics)",
+                RESULT_ERROR_UNSUPPORTED_DRIVER => isD3D12
+                    ? "unsupported graphics driver (update required)"
+                    : "unsupported Intel Graphics driver (update required)",
                 -3                              => "uninitialized",
                 -4                              => "invalid argument",
                 -5                              => "device out of memory",
-                -6                              => "D3D11 device error",
+                -6                              => isD3D12 ? "D3D12 device error" : "D3D11 device error",
                 -8                              => "invalid context",
                 -10                             => "unsupported configuration",
                 -11                             => "cannot load XeSS driver runtime",
@@ -1071,29 +846,324 @@ public sealed partial class FrameOptimization
                 context = nint.Zero;
             }
 
-            foreach (var view in outputUAVs.Values)
-            {
-                FSRD3D11.Release((IUnknown*)view);
-            }
-
-            outputUAVs.Clear();
-
-            FSRD3D11.Release(sharpenSourceSRV);
-            FSRD3D11.Release(sharpenSourceTex);
-            FSRD3D11.Release(defaultExposureSRV);
-            FSRD3D11.Release(defaultExposureTex);
-            FSRD3D11.Release(rcasBuffer);
-            FSRD3D11.Release(rcasShader);
+            rcasSharpener.Dispose();
             FSRD3D11.Release(defaultReactive);
             FSRD3D11.Release(device);
-            sharpenSourceSRV   = null;
-            sharpenSourceTex   = null;
-            defaultExposureSRV = null;
-            defaultExposureTex = null;
-            rcasBuffer         = null;
-            rcasShader         = null;
-            defaultReactive    = null;
-            device             = null;
+            defaultReactive = null;
+            device          = null;
+        }
+    }
+
+    internal sealed unsafe class XeSSD3D12Backend : ID3D12UpscaleBackend
+    {
+        [StructLayout(LayoutKind.Sequential, Pack = 8)]
+        private struct XeSSD3D12InitParams
+        {
+            public uint  OutputWidth;
+            public uint  OutputHeight;
+            public int   QualitySetting;
+            public uint  InitFlags;
+            public uint  CreationNodeMask;
+            public uint  VisibleNodeMask;
+            public void* TempBufferHeap;
+            public ulong BufferHeapOffset;
+            public void* TempTextureHeap;
+            public ulong TextureHeapOffset;
+            public void* PipelineLibrary;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 8)]
+        private struct XeSSD3D12ExecuteParams
+        {
+            public ID3D12Resource* ColorTexture;
+            public ID3D12Resource* VelocityTexture;
+            public ID3D12Resource* DepthTexture;
+            public ID3D12Resource* ExposureScaleTexture;
+            public ID3D12Resource* ResponsivePixelMaskTexture;
+            public ID3D12Resource* OutputTexture;
+            public float           JitterOffsetX;
+            public float           JitterOffsetY;
+            public float           ExposureScale;
+            public uint            ResetHistory;
+            public uint            InputWidth;
+            public uint            InputHeight;
+            public uint            InputColorBaseX;
+            public uint            InputColorBaseY;
+            public uint            InputMotionVectorBaseX;
+            public uint            InputMotionVectorBaseY;
+            public uint            InputDepthBaseX;
+            public uint            InputDepthBaseY;
+            public uint            InputResponsiveMaskBaseX;
+            public uint            InputResponsiveMaskBaseY;
+            public uint            Reserved0X;
+            public uint            Reserved0Y;
+            public uint            OutputColorBaseX;
+            public uint            OutputColorBaseY;
+            public void*           DescriptorHeap;
+            public uint            DescriptorHeapOffset;
+        }
+
+        private sealed class NativeAPI
+        {
+            private static readonly object                               Gate           = new();
+            private static readonly XeSSUpscaler.XeSSLogCallbackDelegate LogCallback    = XeSSUpscaler.OnXeSSLog;
+            private static readonly nint                                 LogCallbackPtr = Marshal.GetFunctionPointerForDelegate(LogCallback);
+
+            private static NativeAPI? instance;
+
+            public readonly delegate* unmanaged<ID3D12Device*, nint*, int>                                                                    CreateContext;
+            public readonly delegate* unmanaged<nint, XeSSD3D12InitParams*, int>                                                              Init;
+            public readonly delegate* unmanaged<nint, ID3D12GraphicsCommandList*, XeSSD3D12ExecuteParams*, int>                               Execute;
+            public readonly delegate* unmanaged<nint, int>                                                                                    DestroyContext;
+            public readonly delegate* unmanaged<XeSSUpscaler.XeSSVersion*, int>                                                               GetVersion;
+            public readonly delegate* unmanaged<nint, XeSSUpscaler.XeSS2D*, int, XeSSUpscaler.XeSS2D*, XeSSUpscaler.XeSS2D*, XeSSUpscaler.XeSS2D*, int> GetOptimalInputResolution;
+            public readonly delegate* unmanaged<nint, byte, int>                                                                              ForceLegacyScaleFactors;
+            public readonly delegate* unmanaged<nint, float, float, int>                                                                      SetVelocityScale;
+            public readonly delegate* unmanaged<nint, int, nint, int>                                                                         SetLoggingCallback;
+            public readonly delegate* unmanaged<nint, int>                                                                                    IsOptimalDriver;
+
+            public nint LogPointer => LogCallbackPtr;
+
+            private NativeAPI(nint handle)
+            {
+                CreateContext             = (delegate* unmanaged<ID3D12Device*, nint*, int>)NativeLibrary.GetExport(handle, "xessD3D12CreateContext");
+                Init                      = (delegate* unmanaged<nint, XeSSD3D12InitParams*, int>)NativeLibrary.GetExport(handle, "xessD3D12Init");
+                Execute                   = (delegate* unmanaged<nint, ID3D12GraphicsCommandList*, XeSSD3D12ExecuteParams*, int>)NativeLibrary.GetExport(handle, "xessD3D12Execute");
+                DestroyContext            = (delegate* unmanaged<nint, int>)NativeLibrary.GetExport(handle, "xessDestroyContext");
+                GetVersion                = (delegate* unmanaged<XeSSUpscaler.XeSSVersion*, int>)NativeLibrary.GetExport(handle, "xessGetVersion");
+                GetOptimalInputResolution = (delegate* unmanaged<nint, XeSSUpscaler.XeSS2D*, int, XeSSUpscaler.XeSS2D*, XeSSUpscaler.XeSS2D*, XeSSUpscaler.XeSS2D*, int>)NativeLibrary.GetExport(handle, "xessGetOptimalInputResolution");
+                ForceLegacyScaleFactors   = (delegate* unmanaged<nint, byte, int>)NativeLibrary.GetExport(handle, "xessForceLegacyScaleFactors");
+                SetVelocityScale          = (delegate* unmanaged<nint, float, float, int>)NativeLibrary.GetExport(handle, "xessSetVelocityScale");
+                SetLoggingCallback        = (delegate* unmanaged<nint, int, nint, int>)NativeLibrary.GetExport(handle, "xessSetLoggingCallback");
+                IsOptimalDriver           = (delegate* unmanaged<nint, int>)NativeLibrary.GetExport(handle, "xessIsOptimalDriver");
+            }
+
+            public static NativeAPI Load(string dllPath)
+            {
+                lock (Gate)
+                {
+                    if (instance is not null)
+                    {
+                        return instance;
+                    }
+
+                    var handle = NativeLibrary.Load(dllPath);
+                    instance = new(handle);
+                    return instance;
+                }
+            }
+        }
+
+        private readonly NativeAPI          api;
+        private readonly D3D12InteropBridge bridge;
+        private readonly bool               useResponsiveMask;
+        private readonly uint               maxRenderWidth;
+        private readonly uint               maxRenderHeight;
+        private readonly uint               minInputWidth;
+        private readonly uint               minInputHeight;
+        private readonly uint               maxInputWidth;
+        private readonly uint               maxInputHeight;
+
+        private nint              context;
+        private D3D12TextureInput fallbackReactive;
+
+        public string ActiveLabel { get; }
+
+        public bool SupportsBuiltInSharpening => false;
+
+        public bool OldDriverWarning { get; }
+
+        public XeSSD3D12Backend
+        (
+            string             dllPath,
+            D3D12InteropBridge bridge,
+            uint               maxRenderWidth,
+            uint               maxRenderHeight,
+            uint               upscaleWidth,
+            uint               upscaleHeight,
+            bool               lockResolution,
+            bool               useResponsiveMask
+        )
+        {
+            api                    = NativeAPI.Load(dllPath);
+            this.bridge            = bridge;
+            this.useResponsiveMask = useResponsiveMask;
+            this.maxRenderWidth    = maxRenderWidth;
+            this.maxRenderHeight   = maxRenderHeight;
+
+            try
+            {
+                nint created = nint.Zero;
+                XeSSUpscaler.CheckResult(api.CreateContext(bridge.Device12, &created), "xessD3D12CreateContext", isD3D12: true);
+                context = created;
+
+                _ = api.SetLoggingCallback(created, XeSSUpscaler.LOG_LEVEL_WARNING, api.LogPointer);
+                XeSSUpscaler.CheckResult(api.ForceLegacyScaleFactors(created, 1), "xessForceLegacyScaleFactors", isD3D12: true);
+
+                OldDriverWarning = api.IsOptimalDriver(created) == XeSSUpscaler.RESULT_WARNING_OLD_DRIVER;
+
+                var minExpectedW = lockResolution ? maxRenderWidth : Math.Max(1U, (uint)Math.Floor(maxRenderWidth * (2.0 / 3.0)));
+                var minExpectedH = lockResolution ? maxRenderHeight : Math.Max(1U, (uint)Math.Floor(maxRenderHeight * (2.0 / 3.0)));
+                var quality = XeSSUpscaler.SelectQualityForRuntime(
+                    api.GetOptimalInputResolution,
+                    created,
+                    minExpectedW,
+                    minExpectedH,
+                    maxRenderWidth,
+                    maxRenderHeight,
+                    upscaleWidth,
+                    upscaleHeight,
+                    lockResolution,
+                    out minInputWidth,
+                    out minInputHeight,
+                    out maxInputWidth,
+                    out maxInputHeight);
+
+                var initParams = new XeSSD3D12InitParams
+                {
+                    OutputWidth      = upscaleWidth,
+                    OutputHeight     = upscaleHeight,
+                    QualitySetting   = quality,
+                    InitFlags        = XeSSUpscaler.INIT_FLAG_INVERTED_DEPTH |
+                                       XeSSUpscaler.INIT_FLAG_LDR_INPUT_COLOR |
+                                       (useResponsiveMask ? XeSSUpscaler.INIT_FLAG_RESPONSIVE_PIXEL_MASK : 0U),
+                    CreationNodeMask = 1U,
+                    VisibleNodeMask  = 1U
+                };
+                XeSSUpscaler.CheckResult(api.Init(created, &initParams), "xessD3D12Init", isD3D12: true);
+
+                XeSSUpscaler.XeSSVersion ver = default;
+                ActiveLabel = api.GetVersion(&ver) >= 0
+                    ? $"XeSS {ver.Major}.{ver.Minor}.{ver.Patch} (DX12)"
+                    : "XeSS (DX12)";
+                DalamudServices.PluginLog.Information(
+                    $"[FrameOptimization] Intel {ActiveLabel} initialized (quality={quality}, {maxRenderWidth}x{maxRenderHeight} -> {upscaleWidth}x{upscaleHeight}, range={minInputWidth}x{minInputHeight}..{maxInputWidth}x{maxInputHeight}).");
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public void Record
+        (
+            ID3D12GraphicsCommandList* list,
+            in D3D12TextureInput       color,
+            in D3D12TextureInput       motionVectors,
+            in D3D12TextureInput       depth,
+            in D3D12TextureInput       reactive,
+            in D3D12TextureInput       output,
+            in TemporalDispatchInput   dispatch,
+            uint                       upscaleWidth,
+            uint                       upscaleHeight
+        )
+        {
+            if (context == nint.Zero)
+            {
+                throw new ObjectDisposedException(nameof(XeSSD3D12Backend));
+            }
+
+            var clampedW = Math.Clamp(dispatch.RenderWidth, minInputWidth, maxInputWidth);
+            var clampedH = Math.Clamp(dispatch.RenderHeight, minInputHeight, maxInputHeight);
+
+            ID3D12Resource* reactiveRes = null;
+            if (useResponsiveMask)
+            {
+                if (reactive.Resource != null)
+                {
+                    reactiveRes = reactive.Resource;
+                }
+                else
+                {
+                    if (fallbackReactive.Resource == null)
+                    {
+                        fallbackReactive = bridge.CreateD3D12Scratch(DXGI_FORMAT_R8_UNORM, maxRenderWidth, maxRenderHeight);
+                    }
+
+                    reactiveRes = fallbackReactive.Resource;
+                }
+            }
+
+            XeSSUpscaler.CheckResult(api.SetVelocityScale(context, dispatch.MotionVectorScaleX, dispatch.MotionVectorScaleY), "xessSetVelocityScale", isD3D12: true);
+
+            TransitionResources(
+                list,
+                color.Resource,
+                motionVectors.Resource,
+                depth.Resource,
+                reactiveRes,
+                D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                output.Resource,
+                D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+            var execParams = new XeSSD3D12ExecuteParams
+            {
+                ColorTexture               = color.Resource,
+                VelocityTexture            = motionVectors.Resource,
+                DepthTexture               = depth.Resource,
+                ResponsivePixelMaskTexture = reactiveRes,
+                OutputTexture              = output.Resource,
+                JitterOffsetX              = dispatch.JitterX,
+                JitterOffsetY              = dispatch.JitterY,
+                ExposureScale              = 1.0f,
+                ResetHistory               = dispatch.Reset ? 1U : 0U,
+                InputWidth                 = clampedW,
+                InputHeight                = clampedH
+            };
+            XeSSUpscaler.CheckResult(api.Execute(context, list, &execParams), "xessD3D12Execute", isD3D12: true);
+
+            TransitionResources(
+                list,
+                color.Resource,
+                motionVectors.Resource,
+                depth.Resource,
+                reactiveRes,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_COMMON,
+                output.Resource,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_COMMON);
+        }
+
+        private static void TransitionResources
+        (
+            ID3D12GraphicsCommandList* list,
+            ID3D12Resource*            color,
+            ID3D12Resource*            motionVectors,
+            ID3D12Resource*            depth,
+            ID3D12Resource*            reactive,
+            D3D12_RESOURCE_STATES      inputFrom,
+            D3D12_RESOURCE_STATES      inputTo,
+            ID3D12Resource*            output,
+            D3D12_RESOURCE_STATES      outputFrom,
+            D3D12_RESOURCE_STATES      outputTo
+        )
+        {
+            var barriers = stackalloc D3D12_RESOURCE_BARRIER[5]
+            {
+                D3D12_RESOURCE_BARRIER.InitTransition(color, inputFrom, inputTo),
+                D3D12_RESOURCE_BARRIER.InitTransition(motionVectors, inputFrom, inputTo),
+                D3D12_RESOURCE_BARRIER.InitTransition(depth, inputFrom, inputTo),
+                D3D12_RESOURCE_BARRIER.InitTransition(output, outputFrom, outputTo),
+                reactive != null
+                    ? D3D12_RESOURCE_BARRIER.InitTransition(reactive, inputFrom, inputTo)
+                    : default
+            };
+            list->ResourceBarrier(reactive != null ? 5U : 4U, barriers);
+        }
+
+        public void Dispose()
+        {
+            if (context != nint.Zero)
+            {
+                _       = api.DestroyContext(context);
+                context = nint.Zero;
+            }
+
+            D3D12InteropBridge.ReleaseScratch(ref fallbackReactive);
         }
     }
 }
