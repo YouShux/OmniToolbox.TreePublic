@@ -505,7 +505,7 @@ public sealed partial class BetterCharacterPanel
                     Position = new(collision->X, rowY),
                     Size = new(parent->AtkResNode.Width, valueTemplate->AtkResNode.Height)
                 };
-                tooltipNode.SetTextTooltip(BetterCharacterPanelState.BuildTooltip(entry, default));
+                tooltipNode.TextTooltip = BetterCharacterPanelState.BuildTooltip(entry, default);
                 tooltipNode.AttachNode(label.Node, NodePosition.AfterTarget);
                 injectedNodes.Add(tooltipNode);
             }
@@ -564,7 +564,7 @@ public sealed partial class BetterCharacterPanel
                 Position = new(source->X, source->Y),
                 Size = new(source->Width, source->Height)
             };
-            collision.SetTextTooltip(BetterCharacterPanelState.BuildTooltip(tooltip, default));
+            collision.TextTooltip = BetterCharacterPanelState.BuildTooltip(tooltip, default);
             collision.AttachNode(source, NodePosition.AfterTarget);
             injectedNodes.Add(collision);
         }
@@ -759,7 +759,7 @@ public sealed partial class BetterCharacterPanel
             {
                 if (row.Tooltip is not null)
                 {
-                    row.Tooltip.SetTextTooltip(BetterCharacterPanelState.BuildTooltip(tooltip, stats));
+                    row.Tooltip.TextTooltip = BetterCharacterPanelState.BuildTooltip(tooltip, stats);
                 }
             }
         }

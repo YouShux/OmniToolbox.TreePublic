@@ -94,11 +94,12 @@ public sealed partial class MitigationMonitor
             {
                 ProcessActionEffect(casterEntityID, caster, header, effects, targetEntityIds);
             }
-            catch (Exception)
+            catch (Exception exception)
             {
                 if (Environment.TickCount64 >= nextEffectWarningTick)
                 {
                     nextEffectWarningTick = Environment.TickCount64 + 10_000;
+                    DalamudServices.PluginLog.Warning(exception, "[MitigationMonitor] ActionEffect hook failed.");
                 }
             }
             finally

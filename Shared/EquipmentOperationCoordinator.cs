@@ -1,3 +1,6 @@
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using OmenTools.Info.Game.Data;
+
 namespace OmniToolbox.TreePublic;
 
 public sealed class EquipmentOperationCoordinator
@@ -71,6 +74,24 @@ public sealed class EquipmentOperationCoordinator
                 return true;
         }
         return false;
+    }
+
+    public static unsafe bool IsNativeMaintenanceOpen()
+    {
+        if (IsNativeRepairOpen())
+            return true;
+        var materialize = Addons.Materialize;
+        var dialog = Addons.MaterializeDialog;
+        return (materialize != null && materialize->IsVisible) || (dialog != null && dialog->IsVisible);
+    }
+
+    internal static unsafe bool IsNativeRepairOpen()
+    {
+        if ((Addons.Repair != null && Addons.Repair->IsVisible) ||
+            (Addons.RepairRequest != null && Addons.RepairRequest->IsVisible))
+            return true;
+        var repairAgent = AgentRepair.Instance();
+        return repairAgent != null && repairAgent->RepairAutoAddonId != 0;
     }
 
     private readonly record struct AutoParticipant(object Owner, int Priority, Func<bool> HasPendingAutoWork);

@@ -34,7 +34,6 @@ namespace OmniToolbox.TreePublic;
 [ModuleApiVersion(1)]
 public sealed unsafe partial class AutoHandlePartyInvite : OmniModuleBase
 {
-    private const uint ADDON_TEXT_LOG_FILTERS              = 370;
     private const uint ADDON_TEXT_TELEPORT_ACCEPT          = 1801;
     private const uint ADDON_TEXT_TELEPORT_DECLINE         = 1802;
     private const uint ADDON_TEXT_TELEPORT_HOLD            = 1803;
@@ -454,7 +453,7 @@ public sealed unsafe partial class AutoHandlePartyInvite : OmniModuleBase
             DalamudServices.IsUnloading ||
             !featureGate.CanUsePrivateFeature(out _) ||
             !TryGetCurrentCharacterID(out var ownerContentID) ||
-            !TryResolveTargetPlayer(args, ownerContentID, out var playerName, out var worldID))
+            !OmniContextMenu.TryResolveOtherPlayer(args, ownerContentID, out var playerName, out var worldID, includePartyList: false))
         {
             return null;
         }
@@ -735,83 +734,6 @@ public sealed unsafe partial class AutoHandlePartyInvite : OmniModuleBase
         return text.Length > 0;
     }
 
-    private static bool TryResolveTargetPlayer
-    (
-        ContextMenuOpenedArgs args,
-        ulong                 ownerContentID,
-        out string            playerName,
-        out ushort            worldID
-    )
-    {
-        playerName = string.Empty;
-        worldID    = 0;
-
-        if (args.DefaultAgentContext == null)
-        {
-            return false;
-        }
-
-        var addonName = args.Addon == null ? null : args.Addon->NameString;
-        if (!IsSupportedAddon(addonName))
-        {
-            return false;
-        }
-
-        if (IsChatLogAddon(addonName) && IsChatTabMenu(args.DefaultAgentContext))
-        {
-            return false;
-        }
-
-        if (!OmniContextMenu.TryGetTargetPlayer(args, out var targetPlayer) ||
-            targetPlayer.IsLocalPlayer ||
-            (targetPlayer.ContentID != 0 && targetPlayer.ContentID == ownerContentID))
-        {
-            return false;
-        }
-
-        playerName = targetPlayer.Name;
-        worldID    = (ushort)targetPlayer.HomeWorldID;
-        if (DalamudServices.ObjectTable.LocalPlayer is { } localPlayer &&
-            localPlayer.HomeWorld.RowId == worldID &&
-            string.Equals(localPlayer.Name, playerName, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        return true;
-    }
-
-    private static bool IsSupportedAddon(string? addonName) =>
-        addonName is null or
-            "_TargetInfo" or
-            "_TargetInfoMainTarget" or
-            "_TargetInfoTargetTarget" or
-            "_FocusTargetInfo" or
-            "ChatLog" or
-            "ChatLogPanel_0" or
-            "ChatLogPanel_1" or
-            "ChatLogPanel_2" or
-            "ChatLogPanel_3";
-
-    private static bool IsChatLogAddon(string? addonName) =>
-        addonName is "ChatLog" or
-            "ChatLogPanel_0" or
-            "ChatLogPanel_1" or
-            "ChatLogPanel_2" or
-            "ChatLogPanel_3";
-
-    private static bool IsChatTabMenu(AgentContext* agentContext)
-    {
-        var contextMenu = agentContext->CurrentContextMenu;
-        if (contextMenu == null || contextMenu->EventParams[0].Int <= 0)
-        {
-            return false;
-        }
-
-        var firstText = contextMenu->EventParams[8].GetValueAsString();
-        return firstText.Equals(LuminaWrapper.GetAddonText(ADDON_TEXT_LOG_FILTERS), StringComparison.OrdinalIgnoreCase);
-    }
-
     private string GetActionText(HandleAction action) =>
         OmniLoc.Get(this, action == HandleAction.Accept ? "Action.Accept" : "Action.Decline");
 
@@ -823,7 +745,7 @@ public sealed unsafe partial class AutoHandlePartyInvite : OmniModuleBase
         string? secondArg = null
     )
     {
-        var playerDisplay = BuildPlayerSeString(playerName, worldID);
+        var playerDisplay = OmniContextMenu.BuildPlayerLinkSeString(playerName, worldID);
         using var rented = new RentedSeStringBuilder();
         var builder = rented.Builder;
 
@@ -853,27 +775,6 @@ public sealed unsafe partial class AutoHandlePartyInvite : OmniModuleBase
         }
 
         return builder.ToReadOnlySeString().ToDalamudString();
-    }
-
-    private static ReadOnlySeString BuildPlayerSeString
-    (
-        string playerName,
-        ushort worldID
-    )
-    {
-        var worldName = LuminaWrapper.GetWorldName(worldID);
-        if (string.IsNullOrWhiteSpace(worldName))
-        {
-            using var fallback = new RentedSeStringBuilder();
-            return fallback.Builder.Append($"{playerName} (#{worldID})").ToReadOnlySeString();
-        }
-
-        using var display = new RentedSeStringBuilder();
-        display.Builder
-            .Append(playerName)
-            .AppendIcon((uint)BitmapFontIcon.CrossWorld)
-            .Append(worldName);
-        return ReadOnlySeString.CreatePlayerLink(playerName, worldID, display.ToReadOnlySeString());
     }
 
     private void ResetTracking()

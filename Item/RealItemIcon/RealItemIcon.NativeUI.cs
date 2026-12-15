@@ -1,13 +1,12 @@
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
-using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using FFXIVClientStructs.Interop;
 using OmenTools.Extensions;
 using OmniToolbox.Items;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -29,10 +28,14 @@ public sealed partial class RealItemIcon
         private readonly RealItemIconShopHandler                              shopHandler;
         private readonly RealItemIconInterfaceHandler                         interfaceHandler;
         private readonly RealItemIconInventoryIndex                           inventoryIndex;
+        private readonly InventoryGridAddonHelper.InventoryGridVisitor        inventoryGridVisitor;
+        private readonly InventoryGridAddonHelper.InventorySlotVisitor        inventorySlotVisitor;
+        private readonly InventoryGridAddonHelper.InventorySlotItemResolver   inventoryItemResolver;
         private readonly AddonEventRegistry                                   addonEvents;
         private readonly Dictionary<nint, ReplacementEntry>                   replacements = [];
         private readonly List<nint>                                           keysToRemove = [];
         private readonly Dictionary<nint, Dictionary<nint, CachedIconTarget>> targetCaches = [];
+        private bool                                                          activeInventoryScopeEnabled;
         private bool                                                          disposed;
 
         public RealItemIconNativeUI
@@ -41,11 +44,14 @@ public sealed partial class RealItemIcon
             IInventorySnapshotReader inventoryService
         )
         {
-            this.config      = config;
-            shopHandler      = new(config, resolver);
-            interfaceHandler = new(config, resolver);
-            inventoryIndex   = new(inventoryService);
-            addonEvents      = new(DalamudServices.AddonLifecycle);
+            this.config           = config;
+            shopHandler           = new(config, resolver);
+            interfaceHandler      = new(config, resolver);
+            inventoryIndex        = new(inventoryService);
+            inventoryGridVisitor  = ApplyToInventoryGrid;
+            inventorySlotVisitor  = ApplyToInventorySlot;
+            inventoryItemResolver = inventoryIndex.TryGetItemID;
+            addonEvents           = new(DalamudServices.AddonLifecycle);
             try
             {
                 shopHandler.Register(addonEvents);
@@ -342,149 +348,70 @@ public sealed partial class RealItemIcon
                 return;
             }
 
-            var itemOrderModule = ItemOrderModule.Instance();
-            var sorter = itemOrderModule == null
-                ? null
-                : InventoryGridAddonHelper.GetInventorySorter(addon, addonName, itemOrderModule);
-            if (sorter == null)
+            if (!InventoryGridAddonHelper.TryGetInventorySorter(addon, addonName, out var sorter))
             {
                 RestoreAddon((nint)addon);
                 return;
             }
 
             inventoryIndex.Refresh();
-
-            if (InventoryGridAddonHelper.IsRetainerInventoryParent(addonName))
-            {
-                ApplyToRetainerInventoryParent(addon, addonName, sorter);
-                return;
-            }
-
-            ApplyToInventorySlots(addon, addonName, sorter);
+            InventoryGridAddonHelper.ForEachInventoryGrid(addon, addonName, sorter, inventoryGridVisitor);
         }
 
-        private void ApplyToRetainerInventoryParent
+        private void ApplyToInventoryGrid
         (
             AtkUnitBase*           addon,
             string                 addonName,
-            ItemOrderModuleSorter* sorter
-        )
-        {
-            var parentTab = InventoryGridAddonHelper.GetInventoryTab(addon);
-            switch (addonName)
-            {
-                case "InventoryRetainer":
-                    ApplyToChildInventorySlots(((AddonInventoryRetainer*)addon)->AddonControl, sorter, parentTab);
-                    break;
-                case "InventoryRetainerLarge":
-                    ApplyToChildInventorySlots(((AddonInventoryRetainerLarge*)addon)->AddonControl, sorter, parentTab);
-                    break;
-            }
-        }
-
-        private void ApplyToChildInventorySlots
-        (
-            AtkAddonControl        addonControl,
             ItemOrderModuleSorter* sorter,
             int                    parentTab
         )
         {
-            foreach (var child in addonControl.ChildAddons)
-            {
-                if (child.Value == null || child.Value->AtkUnitBase == null)
-                {
-                    continue;
-                }
-
-                var childAddon = child.Value->AtkUnitBase;
-                var childName = childAddon->NameString;
-                if (InventoryGridAddonHelper.IsRetainerGridAddon(childName))
-                {
-                    ApplyToInventorySlots(childAddon, childName, sorter, parentTab);
-                }
-            }
+            activeInventoryScopeEnabled = HasAnyGenericOverride && IsInventoryScopeEnabled(addonName);
+            InventoryGridAddonHelper.ForEachInventorySlot(addon, addonName, sorter, parentTab, inventorySlotVisitor);
         }
 
-        private void ApplyToInventorySlots
+        private void ApplyToInventorySlot
         (
             AtkUnitBase*           addon,
-            string                 addonName,
-            ItemOrderModuleSorter* sorter,
-            int                    parentTabOverride = int.MinValue
-        )
-        {
-            var slotCount = addonName is "InventoryBuddy" or "InventoryBuddy2" ? 70 : 35;
-            var parentTab = parentTabOverride == int.MinValue
-                ? InventoryGridAddonHelper.GetParentInventoryTab(addon)
-                : parentTabOverride;
-            var holderID = InventoryGridAddonHelper.GetInventoryHolderID(addonName);
-            var scopeEnabled = HasAnyGenericOverride && IsInventoryScopeEnabled(addonName);
-            for (var index = 0; index < slotCount; index++)
-            {
-                var dragDrop = InventoryGridAddonHelper.GetInventorySlot(addon, addonName, index);
-                if (dragDrop == null)
-                {
-                    continue;
-                }
-
-                var target = CreateTarget(dragDrop);
-                if (!TryGetInventoryItemID(addonName, sorter, index, parentTab, holderID, out var itemID))
-                {
-                    RestoreTarget((nint)addon, target);
-                    continue;
-                }
-
-                if (!scopeEnabled || !resolver.TryGetEnabledByItemID(itemID, config, out var replacement))
-                {
-                    RestoreTarget((nint)addon, target);
-                    if (resolver.TryGetAnyByItemID(itemID, out var disabledReplacement) &&
-                        disabledReplacement.VanillaIconID != 0 &&
-                        resolver.IsReplacementIcon(disabledReplacement, GetCurrentIconID(target)))
-                    {
-                        LoadIcon(target, disabledReplacement.VanillaIconID);
-                    }
-
-                    continue;
-                }
-
-                if (!ApplyReplacement((nint)addon, target, replacement.IconID, replacement.VanillaIconID))
-                {
-                    RestoreTarget((nint)addon, target);
-                }
-            }
-        }
-
-        private bool TryGetInventoryItemID
-        (
             string                 addonName,
             ItemOrderModuleSorter* sorter,
             int                    visibleSlot,
             int                    parentTab,
             ulong                  holderID,
-            out uint               itemID
+            AtkComponentDragDrop*  dragDrop
         )
         {
-            itemID = 0;
-            var sortedIndex = RealItemIconInventoryIndex.GetSortedIndex(
-                addonName,
-                parentTab,
-                visibleSlot);
-            if (sortedIndex < 0 || sortedIndex >= sorter->Items.LongCount)
+            var target = CreateTarget(dragDrop);
+            if (!InventoryGridAddonHelper.TryGetInventoryItemID(
+                    addonName,
+                    sorter,
+                    visibleSlot,
+                    parentTab,
+                    holderID,
+                    inventoryItemResolver,
+                    out var itemID))
             {
-                return false;
+                RestoreTarget((nint)addon, target);
+                return;
             }
 
-            var entry = sorter->Items[sortedIndex].Value;
-            if (entry == null)
+            if (!activeInventoryScopeEnabled || !resolver.TryGetEnabledByItemID(itemID, config, out var replacement))
             {
-                return false;
+                RestoreTarget((nint)addon, target);
+                if (resolver.TryGetAnyByItemID(itemID, out var disabledReplacement) &&
+                    disabledReplacement.VanillaIconID != 0 &&
+                    resolver.IsReplacementIcon(disabledReplacement, GetCurrentIconID(target)))
+                {
+                    LoadIcon(target, disabledReplacement.VanillaIconID);
+                }
+
+                return;
             }
 
-            return holderID != 0 && inventoryIndex.TryGetItemID(
-                holderID,
-                (InventoryType)((uint)sorter->InventoryType + entry->Page),
-                (ushort)entry->Slot,
-                out itemID);
+            if (!ApplyReplacement((nint)addon, target, replacement.IconID, replacement.VanillaIconID))
+            {
+                RestoreTarget((nint)addon, target);
+            }
         }
 
         private static IconTarget FindBestRendererIconTarget(AtkComponentListItemRenderer* renderer)

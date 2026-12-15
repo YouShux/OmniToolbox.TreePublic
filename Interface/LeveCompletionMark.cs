@@ -5,8 +5,6 @@ using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using AddonToolkit.Enums;
-using AddonToolkit.Nodes;
 using Lumina.Excel.Sheets;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
@@ -43,10 +41,9 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
             ["Description"] = "LeveCompletionMarkDescription"
         });
 
-    private readonly Dictionary<nint, OverlayEntry>              overlays             = [];
+    private readonly AddonImageOverlayHost                       overlayHost          = new(detachOnAddonMismatch: false);
     private readonly HashSet<nint>                               activeNodesForAddon  = [];
     private readonly HashSet<nint>                               visitedNodesForAddon = [];
-    private readonly List<nint>                                  keysToRemove         = [];
     private readonly Dictionary<(string Name, ushort Level), ushort> handlerByNameLevel = [];
     private readonly Dictionary<string, ushort>                  handlerByName        = new(StringComparer.Ordinal);
     private Dictionary<(string Name, ushort Level), ushort>?     exdByNameLevel;
@@ -76,10 +73,16 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
     {
         addonEvents = null;
         ClearAllOverlays();
+        overlayHost.Dispose();
         InvalidateHandlerCache();
         activeNodesForAddon.Clear();
         visitedNodesForAddon.Clear();
-        keysToRemove.Clear();
+    }
+
+    protected override void OnDestroy()
+    {
+        ClearAllOverlays();
+        overlayHost.Dispose();
     }
 
     private void OnAddon
@@ -96,7 +99,7 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
 
         if (eventType == AddonEvent.PreFinalize)
         {
-            ClearOverlaysForAddon(addonAddress);
+            overlayHost.ClearOverlaysForAddon(addonAddress);
             InvalidateHandlerCache();
             return;
         }
@@ -116,14 +119,14 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
             !addon->IsFullyLoaded() ||
             !DalamudServices.ClientState.IsLoggedIn)
         {
-            HideAllOverlaysForAddon(addonAddress);
+            overlayHost.HideAllOverlaysForAddon(addonAddress);
             return;
         }
 
         var questManager = QuestManager.Instance();
         if (questManager == null)
         {
-            HideAllOverlaysForAddon(addonAddress);
+            overlayHost.HideAllOverlaysForAddon(addonAddress);
             return;
         }
 
@@ -134,7 +137,7 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
         // GuildLeve.uld 含两个 TreeList：Node 7 为佣兵/大国防联军理符，Node 23 为采集/制作理符（下方避让职业按钮栏）。
         ApplyToTreeList(addon, BATTLE_TREE_LIST_NODE_ID, questManager);
         ApplyToTreeList(addon, CRAFT_TREE_LIST_NODE_ID, questManager);
-        HideInactiveOverlaysForAddon(addonAddress);
+        overlayHost.HideInactiveOverlaysForAddon(addonAddress, activeNodesForAddon);
     }
 
     private void ApplyToTreeList
@@ -242,12 +245,14 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
 
             if (TryResolveLeveID(entry, out var leveID) && questManager->IsLevequestComplete(leveID))
             {
-                ApplyOverlay(levelNode, addonAddress);
-                activeNodesForAddon.Add(targetKey);
+                if (ApplyOverlay(levelNode, addonAddress))
+                {
+                    activeNodesForAddon.Add(targetKey);
+                }
             }
             else
             {
-                HideOverlay(levelNode);
+                overlayHost.HideOverlay(levelNode);
             }
         }
     }
@@ -553,168 +558,32 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
         return true;
     }
 
-    private void ApplyOverlay
+    private bool ApplyOverlay
     (
         AtkResNode* levelNode,
         nint        addonAddress
     )
     {
-        var stage = AtkStage.Instance();
-        if (stage == null || stage->AtkUIColorHolder == null || stage->AtkTextureResourceManager == null)
-        {
-            return;
-        }
-
-        var key = (nint)levelNode;
-        if (overlays.TryGetValue(key, out var existing) && existing.AddonAddress != addonAddress)
-        {
-            // 旧窗口实例未经过 PreFinalize 即被替换时，直接放弃旧节点引用避免访问已释放原生节点。
-            overlays.Remove(key);
-        }
-
-        var dirty = false;
-        if (!overlays.TryGetValue(key, out var entry))
-        {
-            var node = new ImageNode
-            {
-                NodeFlags = NodeFlags.Visible | NodeFlags.Enabled,
-                WrapMode  = WrapMode.Stretch
-            };
-            node.AttachNode(levelNode, NodePosition.AfterTarget);
-            entry         = new(node, addonAddress);
-            overlays[key] = entry;
-            dirty         = true;
-        }
-
-        var overlay = entry.Node;
-        var desiredFlags = NodeFlags.Visible | NodeFlags.Enabled;
-        if (overlay.NodeFlags != desiredFlags)
-        {
-            overlay.NodeFlags = desiredFlags;
-            dirty             = true;
-        }
-
-        var textureTheme = stage->AtkUIColorHolder->ActiveColorThemeType;
-        var textureScale = stage->AtkTextureResourceManager->DefaultTextureScale;
-        if (entry.TextureTheme != textureTheme ||
-            entry.TextureScale != textureScale ||
-            !overlay.IsTextureReady)
-        {
-            overlay.TexturePath = CHECK_TEXTURE_PATH;
-            overlays[key]       = entry with { TextureTheme = textureTheme, TextureScale = textureScale };
-            dirty               = true;
-        }
-
-        if (overlay.TextureCoordinates != CheckTextureCoordinates)
-        {
-            overlay.TextureCoordinates = CheckTextureCoordinates;
-            dirty                      = true;
-        }
-
-        if (overlay.TextureSize != CheckTextureSize)
-        {
-            overlay.TextureSize = CheckTextureSize;
-            dirty               = true;
-        }
-
         var checkHeight = CHECK_DISPLAY_WIDTH * CheckTextureSize.Y / CheckTextureSize.X;
         var targetSize = new Vector2(CHECK_DISPLAY_WIDTH, checkHeight);
         // Comp 1015 的等级文本（Node 4，x=352 w=62 右对齐）左侧留白宽裕，将绿勾对齐于其左缘构成整齐纵列。
         var targetPosition = new Vector2(
             levelNode->GetXFloat() - CHECK_DISPLAY_WIDTH + CHECK_HORIZONTAL_OFFSET,
             levelNode->GetYFloat() + MathF.Max(0f, (levelNode->GetHeight() - checkHeight) * 0.5f));
-        if (overlay.Size != targetSize)
-        {
-            overlay.Size = targetSize;
-            dirty        = true;
-        }
-
-        if (overlay.Position != targetPosition)
-        {
-            overlay.Position = targetPosition;
-            dirty            = true;
-        }
-
-        if (!overlay.IsVisible)
-        {
-            overlay.IsVisible = true;
-            dirty             = true;
-        }
-
-        if (dirty)
-        {
-            overlay.MarkDirty();
-        }
-    }
-
-    // 窗口存活期间仅切换可见性而不拆卸节点，避免触发原生节点列表重建与闪烁。
-    private void HideOverlay(AtkResNode* levelNode)
-    {
-        if (levelNode != null && overlays.TryGetValue((nint)levelNode, out var entry) && entry.Node.IsVisible)
-        {
-            entry.Node.IsVisible = false;
-            entry.Node.MarkDirty();
-        }
-    }
-
-    private void HideInactiveOverlaysForAddon(nint addonAddress)
-    {
-        foreach (var pair in overlays)
-        {
-            if (pair.Value.AddonAddress == addonAddress &&
-                !activeNodesForAddon.Contains(pair.Key) &&
-                pair.Value.Node.IsVisible)
-            {
-                pair.Value.Node.IsVisible = false;
-                pair.Value.Node.MarkDirty();
-            }
-        }
-    }
-
-    private void HideAllOverlaysForAddon(nint addonAddress)
-    {
-        foreach (var pair in overlays)
-        {
-            if (pair.Value.AddonAddress == addonAddress && pair.Value.Node.IsVisible)
-            {
-                pair.Value.Node.IsVisible = false;
-                pair.Value.Node.MarkDirty();
-            }
-        }
-    }
-
-    private void ClearOverlaysForAddon(nint addonAddress)
-    {
-        keysToRemove.Clear();
-        foreach (var pair in overlays)
-        {
-            if (pair.Value.AddonAddress == addonAddress)
-            {
-                NativeNodeDetach.DetachAndDispose(pair.Value.Node);
-                keysToRemove.Add(pair.Key);
-            }
-        }
-
-        for (var index = 0; index < keysToRemove.Count; index++)
-        {
-            overlays.Remove(keysToRemove[index]);
-        }
-
-        keysToRemove.Clear();
+        return overlayHost.ApplyOverlay(
+            levelNode,
+            addonAddress,
+            CHECK_TEXTURE_PATH,
+            CheckTextureCoordinates,
+            CheckTextureSize,
+            targetPosition,
+            targetSize);
     }
 
     private void ClearAllOverlays()
     {
         var liveAddon = (nint)GetGuildLeveAddon();
-        foreach (var entry in overlays.Values)
-        {
-            if (liveAddon != nint.Zero && entry.AddonAddress == liveAddon)
-            {
-                NativeNodeDetach.DetachAndDispose(entry.Node);
-            }
-        }
-
-        overlays.Clear();
+        overlayHost.ClearAllOverlays(addonAddress => liveAddon != nint.Zero && addonAddress == liveAddon);
     }
 
     private static AtkUnitBase* GetGuildLeveAddon()
@@ -722,14 +591,6 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
         var unitManager = RaptureAtkUnitManager.Instance();
         return unitManager == null ? null : unitManager->GetAddonByName(GUILD_LEVE_ADDON_NAME);
     }
-
-    private readonly record struct OverlayEntry
-    (
-        ImageNode Node,
-        nint            AddonAddress,
-        byte            TextureTheme = 0,
-        int             TextureScale = 0
-    );
 
     #region 常量
 

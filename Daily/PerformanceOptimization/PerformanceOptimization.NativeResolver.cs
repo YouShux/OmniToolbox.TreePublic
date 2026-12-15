@@ -160,7 +160,7 @@ public sealed partial class PerformanceOptimization
 
     internal static unsafe class EngineLayoutResolver
     {
-        // Verified against ffxiv_dx11.exe (2026.11.25.0000.0000, TimeDateStamp 0x6B05C74F, SizeOfImage 0x3812000).
+        // 已按 ffxiv_dx11.exe（2026.11.25.0000.0000，TimeDateStamp 0x6B05C74F，SizeOfImage 0x3812000）校验。
         private static readonly CompSig WakeSig = new(
             "48 89 5C 24 08 57 48 83 EC 20 33 DB 48 8B F9 39 59 10 76 ?? 0F 1F 40 00 0F 1F 84 00 00 00 00 00 48 8B 4F 08 48 8B 0C D9 0F B6 41 35");
 
@@ -372,7 +372,7 @@ public sealed partial class PerformanceOptimization
             {
                 var callSite   = glyphCallMatch + 13;
                 var callTarget = DecodeRipTarget(callSite, 1, 5);
-                // Cross-verify that sub_14064F090+0x50 calls FontMapEmplace (sub_1406E8A60) and reads [rax+0x18].
+                // 交叉校验 sub_14064F090+0x50 调用 FontMapEmplace（sub_1406E8A60）并读取 [rax+0x18]。
                 var innerTail  = new ReadOnlySpan<byte>((void*)(glyphFnMatch + 0x50), 12);
                 var emplaceRef = innerTail[0] == 0xE8 ? DecodeRipTarget(glyphFnMatch + 0x50, 1, 5) : nint.Zero;
                 if (callTarget == glyphFnMatch &&
@@ -396,7 +396,7 @@ public sealed partial class PerformanceOptimization
             var textNodeByID  = FindUnique(textSpan, textStart, GetTextNodeByIDSig.Signature);
             var imageNodeByID = FindUnique(textSpan, textStart, GetImageNodeByIDSig.Signature);
 
-            // 0x673A60 has 5 bytes of 0xCC hotpatch padding at [-5..-1]; its 3-xref twin 0x6E5FE0 is preceded by C3 at [-5].
+            // 0x673A60 在 [-5..-1] 具备 5 字节 0xCC 热补丁填充；3 处引用的同形函数 0x6E5FE0 在 [-5] 处为 C3。
             nint compObjByID = nint.Zero;
             var compObjMatches = FindAll(textSpan, textStart, GetComponentObjectByIDSig.Signature, maxMatches: 3);
             if (compObjMatches.Count is >= 1 and <= 2)
@@ -426,7 +426,7 @@ public sealed partial class PerformanceOptimization
                 if (IsInModule(callTarget, moduleBase, moduleSize) &&
                     callTarget + 0x4C <= textStart + textLength)
                 {
-                    // sub_140664750+0x45: 44 8B 3D [disp32] (mov r15d, cs:dword_142AA82E0).
+                    // 校验 sub_140664750+0x45：44 8B 3D [disp32]（mov r15d, cs:dword_142AA82E0）。
                     var scaleInsn = new ReadOnlySpan<byte>((void*)(callTarget + 0x45), 7);
                     if (scaleInsn[0] == 0x44 && scaleInsn[1] == 0x8B && scaleInsn[2] == 0x3D)
                     {
@@ -446,20 +446,22 @@ public sealed partial class PerformanceOptimization
                 ? cullingClearMatch + 1
                 : nint.Zero;
 
-            var prepareSlotFn   = SafeAddress(() => (nint)RaptureHotbarModule.Addresses.PrepareSlotForRender.Value);
+            var prepareSlotFn   = (nint)RaptureHotbarModule.Addresses.PrepareSlotForRender.Value;
             var hotbarBarSite   = ResolveHiddenHotbarSite(textSpan, textStart, HiddenHotbarBarSig.Signature, prepareSlotFn);
             var hotbarCrossSite = ResolveHiddenHotbarSite(textSpan, textStart, HiddenHotbarCrossSig.Signature, prepareSlotFn);
 
             var waitForSingleObj = ResolveKernel32Export("WaitForSingleObject");
+            var argArrayVt       = JobListArgArrayAndIndex.StaticVirtualTablePointer;
             var prepareArgSite   = ResolvePrepareWaitSite(
-                SafeAddress(() => (nint)JobListArgArrayAndIndex.StaticVirtualTablePointer->Prepare),
+                argArrayVt == null ? nint.Zero : (nint)argArrayVt->Prepare,
                 waitForSingleObj,
                 textStart,
                 textLength,
                 moduleBase,
                 moduleSize);
+            var noArgVt          = JobListNoArg.StaticVirtualTablePointer;
             var prepareNoArgSite = ResolvePrepareWaitSite(
-                SafeAddress(() => (nint)JobListNoArg.StaticVirtualTablePointer->Prepare),
+                noArgVt == null ? nint.Zero : (nint)noArgVt->Prepare,
                 waitForSingleObj,
                 textStart,
                 textLength,
@@ -469,7 +471,7 @@ public sealed partial class PerformanceOptimization
             var claimPerItemOffset = (int)Marshal.OffsetOf<JobSystem>(nameof(JobSystem.ClaimPerItem));
             nint animHelpPerItem   = nint.Zero;
             nint animHelpBlocks    = nint.Zero;
-            var sampleAnimAddr     = SafeAddress(() => (nint)SkeletonUpdater.Addresses.SampleAnimations.Value);
+            var sampleAnimAddr     = (nint)SkeletonUpdater.Addresses.SampleAnimations.Value;
             if (sampleAnimAddr != nint.Zero)
             {
                 TryDecodeClaimPerItemHelpCalls(
@@ -483,7 +485,7 @@ public sealed partial class PerformanceOptimization
             }
 
             var animSlopeIkCheck = ResolveSlopeIkCheckFunction(
-                SafeAddress(() => (nint)Skeleton.Addresses.FinishAnimation.Value),
+                (nint)Skeleton.Addresses.FinishAnimation.Value,
                 (int)Marshal.OffsetOf<Skeleton>(nameof(Skeleton.SlopeIkModule)),
                 textStart,
                 textLength);
@@ -510,12 +512,13 @@ public sealed partial class PerformanceOptimization
                 out var setupCullBlock);
 
             var renderCmdMergeSort = ResolveRenderCommandMergeSort(
-                SafeAddress(() => (nint)Context.Addresses.GatherCommands.Value),
+                (nint)Context.Addresses.GatherCommands.Value,
                 textStart,
                 textLength);
 
+            var allocatorPoolVt       = AllocatorPool.StaticVirtualTablePointer;
             var allocPoolFreeVerified = VerifyAllocatorPoolFreeLayout(
-                SafeAddress(() => (nint)AllocatorPool.StaticVirtualTablePointer->Free),
+                allocatorPoolVt == null ? nint.Zero : (nint)allocatorPoolVt->Free,
                 textStart,
                 textLength);
 
@@ -598,18 +601,6 @@ public sealed partial class PerformanceOptimization
                 nint.Zero, nint.Zero, nint.Zero,
                 nint.Zero, nint.Zero, nint.Zero, nint.Zero,
                 nint.Zero, false);
-
-        private static nint SafeAddress(Func<nint> getter)
-        {
-            try
-            {
-                return getter();
-            }
-            catch
-            {
-                return nint.Zero;
-            }
-        }
 
         private static nint ResolveKernel32Export(string exportName) =>
             NativeLibrary.TryLoad("kernel32.dll", out var kernel32) &&
@@ -728,7 +719,7 @@ public sealed partial class PerformanceOptimization
                     continue;
                 }
 
-                // Confirm the preceding CMP tests JobSystem.ClaimPerItem (4-byte LE field offset).
+                // 确认前一条 CMP 比较的是 JobSystem.ClaimPerItem（4 字节小端字段偏移）。
                 var hasClaimOffset =
                     (i >= 4 && body.Slice(i - 4, 4).SequenceEqual(offBytes)) ||
                     (i >= 5 && body.Slice(i - 5, 4).SequenceEqual(offBytes));

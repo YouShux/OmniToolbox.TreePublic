@@ -16,22 +16,6 @@ public sealed partial class FrameOptimization
 {
     private sealed unsafe class FramePacingController : IDisposable
     {
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        private struct MonitorInfoEx
-        {
-            public int        Size;
-            public int        MonitorLeft;
-            public int        MonitorTop;
-            public int        MonitorRight;
-            public int        MonitorBottom;
-            public int        WorkLeft;
-            public int        WorkTop;
-            public int        WorkRight;
-            public int        WorkBottom;
-            public uint       Flags;
-            public fixed char DeviceName[32];
-        }
-
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
         private struct DWMTimingInfo
         {
@@ -51,9 +35,6 @@ public sealed partial class FrameOptimization
 
         private sealed record VBlankAnchor(long QPC, double PeriodTicks, long ReadAt);
 
-        private const uint   MONITOR_DEFAULT_TO_NEAREST            = 2U;
-        private const int    ENUM_CURRENT_SETTINGS                 = -1;
-        private const uint   CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002U;
         private const uint   TIMER_ALL_ACCESS                      = 0x001F0003U;
         private const uint   NVIDIA_VENDOR_ID                      = 0x10DEU;
         private const uint   AMD_VENDOR_ID                         = 0x1002U;
@@ -693,7 +674,7 @@ public sealed partial class FrameOptimization
 
             if (hwnd != nint.Zero)
             {
-                var (deviceName, hz) = DescribeMonitor(MonitorFromWindow(hwnd, MONITOR_DEFAULT_TO_NEAREST));
+                var (deviceName, hz) = DescribeMonitor(Win32Interop.MonitorFromWindow(hwnd, Win32Interop.MONITOR_DEFAULT_TO_NEAREST));
                 windowDeviceName = deviceName;
                 windowHz         = hz;
             }
@@ -1039,17 +1020,17 @@ public sealed partial class FrameOptimization
             var remaining = targetQPC - Stopwatch.GetTimestamp();
             if (remaining > freq * 3L / 4000L)
             {
-                lockTimer ??= CreateWaitableTimerExW(
+                lockTimer ??= Win32Interop.CreateWaitableTimerExW(
                     nint.Zero,
                     nint.Zero,
-                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    Win32Interop.CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                     TIMER_ALL_ACCESS);
                 if (!lockTimer.IsInvalid)
                 {
                     var dueTime = -(long)((remaining - freq / 2000L) * 10_000_000.0 / freq);
-                    if (SetWaitableTimer(lockTimer, in dueTime, 0, nint.Zero, nint.Zero, false))
+                    if (Win32Interop.SetWaitableTimer(lockTimer, in dueTime, 0, nint.Zero, nint.Zero, false))
                     {
-                        WaitForSingleObject(lockTimer, 50U);
+                        Win32Interop.WaitForSingleObject(lockTimer, 50U);
                     }
                 }
             }
@@ -1421,11 +1402,11 @@ public sealed partial class FrameOptimization
                 return (string.Empty, 0U);
             }
 
-            var info = new MonitorInfoEx
+            var info = new Win32Interop.MonitorInfoEx
             {
-                Size = sizeof(MonitorInfoEx)
+                Size = sizeof(Win32Interop.MonitorInfoEx)
             };
-            if (!GetMonitorInfoW(monitor, &info))
+            if (!Win32Interop.GetMonitorInfoW(monitor, &info))
             {
                 return (string.Empty, 0U);
             }
@@ -1434,51 +1415,16 @@ public sealed partial class FrameOptimization
             var devMode = stackalloc byte[220];
             new Span<byte>(devMode, 220).Clear();
             ((short*)devMode)[34] = 220;
-            var hz = EnumDisplaySettingsW(info.DeviceName, ENUM_CURRENT_SETTINGS, devMode)
+            var hz = Win32Interop.EnumDisplaySettingsW(info.DeviceName, Win32Interop.ENUM_CURRENT_SETTINGS, devMode)
                 ? ((uint*)devMode)[46]
                 : 0U;
             return (name, hz);
         }
-
-        [DllImport("user32.dll", ExactSpelling = true)]
-        private static extern nint MonitorFromWindow(nint hwnd, uint flags);
-
-        [DllImport("user32.dll", ExactSpelling = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GetMonitorInfoW(nint monitor, MonitorInfoEx* info);
-
-        [DllImport("user32.dll", ExactSpelling = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool EnumDisplaySettingsW(char* deviceName, int modeNum, byte* devMode);
 
         [DllImport("dwmapi.dll", ExactSpelling = true)]
         private static extern int DwmGetCompositionTimingInfo(nint hwnd, DWMTimingInfo* timingInfo);
 
         [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
         private static extern nint GetModuleHandleW(string moduleName);
-
-        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-        private static extern SafeWaitHandle CreateWaitableTimerExW
-        (
-            nint timerAttributes,
-            nint timerName,
-            uint flags,
-            uint desiredAccess
-        );
-
-        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool SetWaitableTimer
-        (
-            SafeWaitHandle timer,
-            in long        dueTime,
-            int            period,
-            nint           completionRoutine,
-            nint           argument,
-            [MarshalAs(UnmanagedType.Bool)] bool resume
-        );
-
-        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-        private static extern uint WaitForSingleObject(SafeWaitHandle handle, uint milliseconds);
     }
 }

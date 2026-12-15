@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.ClientState.Conditions;
@@ -464,7 +463,7 @@ public sealed unsafe partial class TimeCardGuard
 
         if (!isPreview && !GameState.IsForeground)
         {
-            FlashTaskbar();
+            Win32Interop.FlashCurrentProcessTaskbar(5U);
         }
     }
 
@@ -1224,39 +1223,6 @@ public sealed unsafe partial class TimeCardGuard
                 ? value
                 : DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
-    private static void FlashTaskbar()
-    {
-        using var process = Process.GetCurrentProcess();
-        var window = process.MainWindowHandle;
-        if (window == nint.Zero)
-        {
-            return;
-        }
-
-        var info = new FlashWindowInfo
-        {
-            Size = (uint)Marshal.SizeOf<FlashWindowInfo>(),
-            Window = window,
-            Flags = FLASH_ALL | FLASH_TIMER_NO_FOREGROUND,
-            Count = 5
-        };
-        FlashWindowEx(ref info);
-    }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool FlashWindowEx(ref FlashWindowInfo info);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct FlashWindowInfo
-    {
-        public uint Size;
-        public nint Window;
-        public uint Flags;
-        public uint Count;
-        public uint Timeout;
-    }
-
     public enum IdleExitAction
     {
         ReturnToTitle,
@@ -1328,9 +1294,6 @@ public sealed unsafe partial class TimeCardGuard
     private const uint ADDON_QUEUED_LOGOUT_PROMPT = 17531;
     private const uint ADDON_QUEUED_SHUTDOWN_PROMPT = 17532;
     private const string SELECT_YESNO_ADDON = "SelectYesno";
-
-    private const uint FLASH_ALL = 3;
-    private const uint FLASH_TIMER_NO_FOREGROUND = 12;
 
     #endregion
 }

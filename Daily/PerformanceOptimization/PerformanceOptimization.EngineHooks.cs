@@ -87,7 +87,7 @@ public sealed partial class PerformanceOptimization
             public CullJobItem     Item;
             public int             Total;
             public int             Next;
-            public int             State; // 0=idle, 1=publishing, 2=active
+            public int             State; // 0=空闲，1=发布中，2=活跃
         }
 
         private sealed class FrameTuner
@@ -198,8 +198,7 @@ public sealed partial class PerformanceOptimization
             }
         }
 
-        // UnmanagedCallersOnly worker callback for Skeleton.FinishAnimation parallelization.
-        // Always joined synchronously before TailDetour returns on the framework thread.
+        // Skeleton.FinishAnimation 并行化所用的 UnmanagedCallersOnly 工作线程回调；在框架线程退出 TailDetour 前必同步汇合。
         private static delegate* unmanaged<Skeleton*, float, void> animTailOriginal;
         private static float                                       animTailDeltaTime;
 
@@ -222,7 +221,6 @@ public sealed partial class PerformanceOptimization
         private int  disposing;
         private long inFlight;
 
-        // Tier 1 state
         private Hook<SyncModelSpacePosesDelegate>?             syncPosesHook;
         private ulong                                          frameCounter;
         private ulong                                          lastSyncedFrame = ulong.MaxValue;
@@ -251,7 +249,6 @@ public sealed partial class PerformanceOptimization
         private AtomicCodePatch?                               hotbarBarPatch;
         private AtomicCodePatch?                               hotbarCrossPatch;
 
-        // Tier 2 state
         private Hook<UpdateFollowDelegate>?                    minionFollowHook;
         private Hook<ScheduleJobListDelegate>?                 scheduleJobHook;
         private Hook<JobListWaitDelegate>?                     jobListWaitHook;
@@ -265,7 +262,6 @@ public sealed partial class PerformanceOptimization
         private long                                           joinWaitTicks;
         private int                                            joinWaitCount;
 
-        // Tier 3 state
         private AtomicCodePatch?                               prepareWaitArgPatch;
         private AtomicCodePatch?                               prepareWaitNoArgPatch;
         private Hook<AllocatorPoolFreeDelegate>?               allocPoolFreeHook;
@@ -863,10 +859,6 @@ public sealed partial class PerformanceOptimization
             activeTuner.StartMeasuring();
             Array.Clear(cullKickStart);
         }
-
-        // =========================================================================
-        // Detours
-        // =========================================================================
 
         private void SyncModelSpacePosesDetour(Skeleton* first)
         {

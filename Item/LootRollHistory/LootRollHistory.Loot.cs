@@ -418,20 +418,15 @@ public sealed partial class LootRollHistory
         isPersonal = false;
         if (chestID is 0 or 0xE0000000)
             return false;
-        try
-        {
-            var obj = DalamudServices.ObjectTable.SearchByEntityID(chestID);
-            if (obj is null || obj.ObjectKind != ObjectKind.Treasure || obj.Address == 0)
-                return false;
-            var treasure = (NativeTreasure*)obj.Address;
-            // 国服客户端 sub_141755F30 / sub_1417566F0 以 (CofferKind - 1) & 0xFB == 0 区分个人宝箱（PersonalLoot=5, Levequest=1）
-            isPersonal = treasure->CofferKind is NativeTreasure.TreasureKind.PersonalLoot or NativeTreasure.TreasureKind.Levequest;
-            return true;
-        }
-        catch (Exception)
-        {
+
+        var obj = DalamudServices.ObjectTable.SearchByEntityID(chestID);
+        if (obj is null || obj.ObjectKind != ObjectKind.Treasure || obj.Address == 0)
             return false;
-        }
+
+        var treasure = (NativeTreasure*)obj.Address;
+        // 国服客户端 sub_141755F30 / sub_1417566F0 以 (CofferKind - 1) & 0xFB == 0 区分个人宝箱（PersonalLoot=5, Levequest=1）
+        isPersonal = treasure->CofferKind is NativeTreasure.TreasureKind.PersonalLoot or NativeTreasure.TreasureKind.Levequest;
+        return true;
     }
 
     private static bool CanAcceptMessageActor(LootRecord record, uint actorID, uint localEntityID)

@@ -303,31 +303,20 @@ public sealed unsafe partial class AutoUseVariantAction : OmniModuleBase
         }
 
         // 1. 直接扫描 5 个任务技能槽位（不依赖 ActionsPresent，避免特殊副本假阴性）。
-        try
+        for (ushort slot = 0; slot < MAX_DUTY_ACTION_SLOTS; slot++)
         {
-            for (ushort slot = 0; slot < MAX_DUTY_ACTION_SLOTS; slot++)
-            {
-                RecordAction(DutyActionManager.GetDutyActionId(slot));
-            }
-        }
-        catch
-        {
+            RecordAction(DutyActionManager.GetDutyActionId(slot));
         }
 
         // 2. 补充扫描 DutyActionManager 实例数组。
-        try
+        var manager = DutyActionManager.GetInstanceIfReady();
+        if (manager != null)
         {
-            var manager = DutyActionManager.GetInstanceIfReady();
-            if (manager != null)
+            var slotCount = Math.Min(MAX_DUTY_ACTION_SLOTS, manager->ActionId.Length);
+            for (var slot = 0; slot < slotCount; slot++)
             {
-                for (var slot = 0; slot < MAX_DUTY_ACTION_SLOTS; slot++)
-                {
-                    RecordAction(manager->ActionId[slot]);
-                }
+                RecordAction(manager->ActionId[slot]);
             }
-        }
-        catch
-        {
         }
 
         // 3. 兜底根据玩家身上的「设置多变XX」状态与当前副本区域解析，确保即使槽位接口失效也能识别。

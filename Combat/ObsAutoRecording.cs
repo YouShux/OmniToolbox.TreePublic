@@ -491,9 +491,6 @@ public sealed partial class ObsAutoRecording : OmniModuleBase
                     }
                 }
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-            }
             catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
             }
@@ -524,13 +521,7 @@ public sealed partial class ObsAutoRecording : OmniModuleBase
             currentSocket?.Dispose();
             if (listener is not null)
             {
-                try
-                {
-                    await listener;
-                }
-                catch (OperationCanceledException)
-                {
-                }
+                await listener;
             }
 
             cancellation?.Dispose();

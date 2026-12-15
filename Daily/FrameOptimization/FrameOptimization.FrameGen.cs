@@ -1,9 +1,7 @@
 using System.IO;
-using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
@@ -237,424 +235,25 @@ public sealed partial class FrameOptimization
         }
     }
 
-    internal sealed class FSRFrameGenRuntimeStore : IDisposable
+    internal sealed class FSRFrameGenRuntimeStore() : FidelityFXPairRuntimeStore(
+        FG_DLL_NAME,
+        FSR4RuntimeStore.UPSCALER_DLL_NAME,
+        OFFICIAL_FG_URL,
+        OFFICIAL_FG_BYTES,
+        MAX_FG_IMPORT_BYTES,
+        HTTP_CLIENT_NAME,
+        "[FrameOptimization] Failed to download AMD FidelityFX Frame Generation DX12 runtime.")
     {
-        public const string LOADER_DLL_NAME      = FSR4RuntimeStore.LOADER_DLL_NAME;
-        public const string FG_DLL_NAME          = "amd_fidelityfx_framegeneration_dx12.dll";
-        public const string OFFICIAL_RELEASE_URL = FSR4RuntimeStore.OFFICIAL_RELEASE_URL;
+        public const string FG_DLL_NAME   = "amd_fidelityfx_framegeneration_dx12.dll";
+        public const long   PACKAGE_BYTES = OFFICIAL_LOADER_BYTES + OFFICIAL_FG_BYTES;
 
         // 官方 AMD FidelityFX SDK v2.4.0（commit 7539ae8b6568ad29ed78a753404351daf3b5cca7）签名 DLL。
-        private const string OFFICIAL_LOADER_URL  = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_dx12.dll";
-        private const string OFFICIAL_FG_URL      = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin/amd_fidelityfx_framegeneration_dx12.dll";
-        private const long   OFFICIAL_LOADER_BYTES = 39_184L;
-        private const long   OFFICIAL_FG_BYTES     = 29_679_376L;
-        public const long    PACKAGE_BYTES         = OFFICIAL_LOADER_BYTES + OFFICIAL_FG_BYTES;
-        private const long   MAX_LOADER_IMPORT_BYTES = 16L * 1024 * 1024;
-        private const long   MAX_FG_IMPORT_BYTES     = 128L * 1024 * 1024;
-        private const string HTTP_CLIENT_NAME        = "OmniToolbox.FrameOptimization.FSRFG";
+        private const string OFFICIAL_FG_URL     = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin/amd_fidelityfx_framegeneration_dx12.dll";
+        private const long   OFFICIAL_FG_BYTES   = 29_679_376L;
+        private const long   MAX_FG_IMPORT_BYTES = 128L * 1024 * 1024;
+        private const string HTTP_CLIENT_NAME    = "OmniToolbox.FrameOptimization.FSRFG";
 
-        private static readonly string[] LoaderRequiredExports =
-        [
-            "ffxCreateContext",
-            "ffxDestroyContext",
-            "ffxConfigure",
-            "ffxQuery",
-            "ffxDispatch"
-        ];
-
-        private readonly string cacheDirectory;
-        private readonly string cachedLoaderPath;
-        private readonly string cachedFGPath;
-        private readonly string cachedUpscalerPath;
-        private readonly object stateGate = new();
-
-        private CancellationTokenSource? downloadCTS;
-        private volatile bool            isDownloading;
-        private float                    downloadProgress;
-        private long                     downloadedBytes;
-        private long                     downloadTotalBytes = PACKAGE_BYTES;
-        private volatile string          lastError = string.Empty;
-
-        public bool IsDownloading => isDownloading;
-
-        public float DownloadProgress => Volatile.Read(ref downloadProgress);
-
-        public long DownloadedBytes => Volatile.Read(ref downloadedBytes);
-
-        public long DownloadTotalBytes => Volatile.Read(ref downloadTotalBytes);
-
-        public string LastError => lastError;
-
-        public bool HasLoaderOnly =>
-            File.Exists(cachedLoaderPath) && !File.Exists(cachedFGPath) && !File.Exists(cachedUpscalerPath);
-
-        public bool HasFrameGenOnly => !File.Exists(cachedLoaderPath) && File.Exists(cachedFGPath);
-
-        public FSRFrameGenRuntimeStore()
-        {
-            // 与 FSR4RuntimeStore 复用同一目录，保证 loader 与 upscaler / framegeneration 同属官方 SDK v2.4.0 且不产生版本冲突。
-            var configRoot     = DalamudServices.PluginInterface.GetPluginConfigDirectory();
-            cacheDirectory     = Path.Combine(configRoot, nameof(FrameOptimization), "FSR4");
-            cachedLoaderPath   = Path.Combine(cacheDirectory, LOADER_DLL_NAME);
-            cachedFGPath       = Path.Combine(cacheDirectory, FG_DLL_NAME);
-            cachedUpscalerPath = Path.Combine(cacheDirectory, FSR4RuntimeStore.UPSCALER_DLL_NAME);
-        }
-
-        public bool HasValidCachedLoader() =>
-            File.Exists(cachedLoaderPath) &&
-            new FileInfo(cachedLoaderPath).Length == OFFICIAL_LOADER_BYTES &&
-            PEBinaryValidator.Validate64BitDLLFile(cachedLoaderPath, LoaderRequiredExports, out _);
-
-        public long GetPendingDownloadBytes() =>
-            HasValidCachedLoader() ? OFFICIAL_FG_BYTES : PACKAGE_BYTES;
-
-        public bool TryResolvePaths
-        (
-            out string loaderPath,
-            out string fgPath
-        )
-        {
-            var gameDir = PEBinaryValidator.TryGetGameDirectory();
-            if (TryResolvePairInDirectory(gameDir, out loaderPath, out fgPath))
-            {
-                return true;
-            }
-
-            if (TryResolvePairInDirectory(cacheDirectory, out loaderPath, out fgPath))
-            {
-                return true;
-            }
-
-            var assemblyDir = DalamudServices.PluginInterface.AssemblyLocation.DirectoryName;
-            if (TryResolvePairInDirectory(assemblyDir, out loaderPath, out fgPath))
-            {
-                return true;
-            }
-
-            loaderPath = string.Empty;
-            fgPath     = string.Empty;
-            return false;
-        }
-
-        public void StartDownload
-        (
-            FeatureLifetime lifetime,
-            Action          onCompleted
-        )
-        {
-            CancellationTokenSource cts;
-            lock (stateGate)
-            {
-                if (isDownloading)
-                {
-                    return;
-                }
-
-                isDownloading = true;
-                Volatile.Write(ref downloadProgress, 0f);
-                Volatile.Write(ref downloadedBytes, 0L);
-                lastError   = string.Empty;
-                cts         = new();
-                downloadCTS = cts;
-            }
-
-            var task = Task.Run(() => DownloadAsync(cts, onCompleted));
-            lifetime.Track(task);
-        }
-
-        public void CancelDownload()
-        {
-            CancellationTokenSource? cts;
-            lock (stateGate)
-            {
-                cts           = downloadCTS;
-                downloadCTS   = null;
-                isDownloading = false;
-                Volatile.Write(ref downloadProgress, 0f);
-                Volatile.Write(ref downloadedBytes, 0L);
-            }
-
-            if (cts is not null)
-            {
-                try
-                {
-                    cts.Cancel();
-                }
-                catch
-                {
-                    // 忽略取消竞态异常。
-                }
-            }
-        }
-
-        public bool ImportLocalDLL
-        (
-            string     sourcePath,
-            out string error
-        )
-        {
-            error = string.Empty;
-            if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
-            {
-                error = "File not found.";
-                return false;
-            }
-
-            try
-            {
-                var fileName = Path.GetFileName(sourcePath);
-                var sourceDir = Path.GetDirectoryName(sourcePath) ?? string.Empty;
-                var isLoader = string.Equals(fileName, LOADER_DLL_NAME, StringComparison.OrdinalIgnoreCase);
-                var isFG = string.Equals(fileName, FG_DLL_NAME, StringComparison.OrdinalIgnoreCase);
-
-                if (isLoader)
-                {
-                    if (!ImportSingleFile(sourcePath, cachedLoaderPath, MAX_LOADER_IMPORT_BYTES, LoaderRequiredExports, out error))
-                    {
-                        return false;
-                    }
-
-                    var siblingFG = Path.Combine(sourceDir, FG_DLL_NAME);
-                    if (File.Exists(siblingFG))
-                    {
-                        _ = ImportSingleFile(siblingFG, cachedFGPath, MAX_FG_IMPORT_BYTES, [], out _);
-                    }
-
-                    lastError = string.Empty;
-                    return true;
-                }
-
-                if (isFG)
-                {
-                    if (!ImportSingleFile(sourcePath, cachedFGPath, MAX_FG_IMPORT_BYTES, [], out error))
-                    {
-                        return false;
-                    }
-
-                    var siblingLoader = Path.Combine(sourceDir, LOADER_DLL_NAME);
-                    if (!HasValidCachedLoader() && File.Exists(siblingLoader))
-                    {
-                        _ = ImportSingleFile(siblingLoader, cachedLoaderPath, MAX_LOADER_IMPORT_BYTES, LoaderRequiredExports, out _);
-                    }
-
-                    lastError = string.Empty;
-                    return true;
-                }
-
-                var info = new FileInfo(sourcePath);
-                if (info.Length is <= 0L or > MAX_FG_IMPORT_BYTES)
-                {
-                    error = "File size out of valid range.";
-                    return false;
-                }
-
-                var data = File.ReadAllBytes(sourcePath);
-                if (PEBinaryValidator.Validate64BitDLL(data, LoaderRequiredExports, out _))
-                {
-                    PEBinaryValidator.WriteAtomically(cachedLoaderPath, data);
-                    lastError = string.Empty;
-                    return true;
-                }
-
-                error = $"Expected {LOADER_DLL_NAME} or {FG_DLL_NAME}.";
-                return false;
-            }
-            catch (Exception exception)
-            {
-                error = exception.Message;
-                return false;
-            }
-        }
-
-        private static bool ImportSingleFile
-        (
-            string               sourcePath,
-            string               targetPath,
-            long                 maxBytes,
-            ReadOnlySpan<string> requiredExports,
-            out string           error
-        )
-        {
-            var info = new FileInfo(sourcePath);
-            if (info.Length <= 0L || info.Length > maxBytes)
-            {
-                error = "File size out of valid range.";
-                return false;
-            }
-
-            var data = File.ReadAllBytes(sourcePath);
-            if (!PEBinaryValidator.Validate64BitDLL(data, requiredExports, out error))
-            {
-                return false;
-            }
-
-            PEBinaryValidator.WriteAtomically(targetPath, data);
-            return true;
-        }
-
-        private static bool TryResolvePairInDirectory
-        (
-            string?    directory,
-            out string loaderPath,
-            out string fgPath
-        )
-        {
-            if (!string.IsNullOrEmpty(directory))
-            {
-                var loader = Path.Combine(directory, LOADER_DLL_NAME);
-                var fg = Path.Combine(directory, FG_DLL_NAME);
-                if (File.Exists(loader) && File.Exists(fg))
-                {
-                    loaderPath = loader;
-                    fgPath     = fg;
-                    return true;
-                }
-            }
-
-            loaderPath = string.Empty;
-            fgPath     = string.Empty;
-            return false;
-        }
-
-        private async Task DownloadAsync
-        (
-            CancellationTokenSource cts,
-            Action                  onCompleted
-        )
-        {
-            var cancellationToken = cts.Token;
-            try
-            {
-                var client = HTTPClientHelper.Instance().Get(
-                    HTTP_CLIENT_NAME,
-                    new HTTPClientOptions
-                    {
-                        Timeout   = TimeSpan.FromMinutes(5),
-                        UserAgent = "OmniToolbox/1.0"
-                    });
-
-                var needLoader = !HasValidCachedLoader();
-                var totalExpected = needLoader ? PACKAGE_BYTES : OFFICIAL_FG_BYTES;
-                Volatile.Write(ref downloadTotalBytes, totalExpected);
-
-                byte[]? loaderBytes = null;
-                if (needLoader)
-                {
-                    loaderBytes = await DownloadExactFileAsync(
-                        client,
-                        OFFICIAL_LOADER_URL,
-                        LOADER_DLL_NAME,
-                        OFFICIAL_LOADER_BYTES,
-                        0L,
-                        totalExpected,
-                        cancellationToken).ConfigureAwait(false);
-                    if (!PEBinaryValidator.Validate64BitDLL(loaderBytes, LoaderRequiredExports, out var loaderErr))
-                    {
-                        throw new InvalidDataException($"{LOADER_DLL_NAME}: {loaderErr}");
-                    }
-                }
-
-                var fgBytes = await DownloadExactFileAsync(
-                    client,
-                    OFFICIAL_FG_URL,
-                    FG_DLL_NAME,
-                    OFFICIAL_FG_BYTES,
-                    loaderBytes?.Length ?? 0L,
-                    totalExpected,
-                    cancellationToken).ConfigureAwait(false);
-                if (!PEBinaryValidator.Validate64BitDLL(fgBytes, [], out var fgErr))
-                {
-                    throw new InvalidDataException($"{FG_DLL_NAME}: {fgErr}");
-                }
-
-                cancellationToken.ThrowIfCancellationRequested();
-                if (loaderBytes is not null)
-                {
-                    PEBinaryValidator.WriteAtomically(cachedLoaderPath, loaderBytes);
-                }
-
-                PEBinaryValidator.WriteAtomically(cachedFGPath, fgBytes);
-                lastError = string.Empty;
-                onCompleted();
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-            }
-            catch (Exception exception)
-            {
-                lock (stateGate)
-                {
-                    if (ReferenceEquals(downloadCTS, cts))
-                    {
-                        lastError = exception.Message;
-                    }
-                }
-
-                DalamudServices.PluginLog.Warning(exception, "[FrameOptimization] Failed to download AMD FidelityFX Frame Generation DX12 runtime.");
-            }
-            finally
-            {
-                lock (stateGate)
-                {
-                    if (ReferenceEquals(downloadCTS, cts))
-                    {
-                        isDownloading = false;
-                        Volatile.Write(ref downloadProgress, 0f);
-                        Volatile.Write(ref downloadedBytes, 0L);
-                        downloadCTS = null;
-                    }
-                }
-
-                cts.Dispose();
-            }
-        }
-
-        private async Task<byte[]> DownloadExactFileAsync
-        (
-            HttpClient        client,
-            string            url,
-            string            fileName,
-            long              expectedBytes,
-            long              progressBaseBytes,
-            long              totalExpectedBytes,
-            CancellationToken cancellationToken
-        )
-        {
-            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-
-            var contentLength = response.Content.Headers.ContentLength;
-            if (contentLength.HasValue && contentLength.Value != expectedBytes)
-            {
-                throw new InvalidDataException($"Unexpected {fileName} size ({contentLength.Value} bytes, expected {expectedBytes}).");
-            }
-
-            await using var netStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            using var memory = new MemoryStream((int)expectedBytes);
-            var buffer = new byte[64 * 1024];
-            int bytesRead;
-            while ((bytesRead = await netStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-            {
-                if (memory.Length + bytesRead > expectedBytes)
-                {
-                    throw new InvalidDataException($"{fileName} download exceeded expected size.");
-                }
-
-                memory.Write(buffer, 0, bytesRead);
-                var currentBytes = progressBaseBytes + memory.Length;
-                Volatile.Write(ref downloadedBytes, currentBytes);
-                Volatile.Write(ref downloadProgress, Math.Clamp((float)currentBytes / totalExpectedBytes, 0f, 1f));
-            }
-
-            if (memory.Length != expectedBytes)
-            {
-                throw new InvalidDataException($"{fileName} download truncated ({memory.Length}/{expectedBytes} bytes).");
-            }
-
-            return memory.ToArray();
-        }
-
-        public void Dispose() => CancelDownload();
+        public bool HasFrameGenOnly => HasEffectOnly;
     }
 
     internal sealed class DlssFrameGenUnsupportedException(string message) : Exception(message);
@@ -686,7 +285,7 @@ public sealed partial class FrameOptimization
         private const ulong DESC_DISPATCH_PREPARE_V2 = 0x0002000CUL;
         private const ulong DESC_CREATE_FG_VERSION  = 0x0002000EUL;
 
-        // FidelityFX SDK v2.4.0 ffx_framegeneration.h: FFX_FRAMEGENERATION_VERSION 4.0.2.
+        // 对应 FidelityFX SDK v2.4.0 ffx_framegeneration.h 的 FFX_FRAMEGENERATION_VERSION（4.0.2）。
         private const uint FFX_FG_VERSION = (4U << 22) | (0U << 12) | 2U;
 
         private const uint CREATE_DEPTH_INVERTED  = 1U << 3;
@@ -1454,8 +1053,8 @@ public sealed partial class FrameOptimization
             NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.JitterOffsetX\0"u8, frame.JitterX);
             NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.JitterOffsetY\0"u8, frame.JitterY);
             // DLSSG.MvecScale 与 DLSS SR 一致按渲染分辨率像素单位缩放（RTX 5070 Ti 0.5x 与 1.5x 超采样实测确认）。
-            NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.MvecScaleX\0"u8, frame.MotionVectorScaleX == 0f ? 1f : frame.MotionVectorScaleX);
-            NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.MvecScaleY\0"u8, frame.MotionVectorScaleY == 0f ? 1f : frame.MotionVectorScaleY);
+            NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.MvecScaleX\0"u8, D3D12UpscalerHelpers.NormalizeMotionVectorScale(frame.MotionVectorScaleX));
+            NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.MvecScaleY\0"u8, D3D12UpscalerHelpers.NormalizeMotionVectorScale(frame.MotionVectorScaleY));
             NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.CameraPinholeOffsetX\0"u8, 0f);
             NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.CameraPinholeOffsetY\0"u8, 0f);
             NvNgxParameterProxy.SetFloat(evalParams, "DLSSG.CameraPosX\0"u8, frame.CameraPosition.X);

@@ -8,16 +8,14 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
 using OmenTools;
-using OmenTools.OmenService;
 using TerraFX.Interop.DirectX;
-using TreeTools.Lifecycle;
 using static TerraFX.Interop.DirectX.D3D12_RESOURCE_STATES;
 
 namespace OmniToolbox.TreePublic;
 
 public sealed partial class FrameOptimization
 {
-    internal sealed class DLSS5RuntimeStore : IDisposable
+    internal sealed class DLSS5RuntimeStore : RuntimeDLLPackageStore
     {
         public const string DLL_NAME                   = "nvngx_dlssnr.dll";
         public const string COMMUNITY_MIRROR_PAGE_URL  = "https://github.com/RankFTW/rhi-repo/releases/tag/dlssnr-310.9.16-nvidia";
@@ -37,79 +35,15 @@ public sealed partial class FrameOptimization
             "NVSDK_NGX_D3D12_EvaluateFeature"
         ];
 
-        private readonly string cacheDirectory;
         private readonly string cachedDLLPath;
-        private readonly object stateGate = new();
 
-        private CancellationTokenSource? downloadCTS;
-        private volatile bool            isDownloading;
-        private float                    downloadProgress;
-        private long                     downloadedBytes;
-        private volatile string          lastError = string.Empty;
+        public string CacheDirectory => CacheDirectoryPath;
 
-        public string CacheDirectory => cacheDirectory;
+        public DLSS5RuntimeStore() : base("DLSS5", COMMUNITY_ZIP_BYTES) =>
+            cachedDLLPath = Path.Combine(CacheDirectoryPath, DLL_NAME);
 
-        public bool IsDownloading => isDownloading;
-
-        public float DownloadProgress => Volatile.Read(ref downloadProgress);
-
-        public long DownloadedBytes => Volatile.Read(ref downloadedBytes);
-
-        public long DownloadTotalBytes => COMMUNITY_ZIP_BYTES;
-
-        public string LastError => lastError;
-
-        public DLSS5RuntimeStore()
-        {
-            var configRoot = DalamudServices.PluginInterface.GetPluginConfigDirectory();
-            cacheDirectory = Path.Combine(configRoot, nameof(FrameOptimization), "DLSS5");
-            cachedDLLPath  = Path.Combine(cacheDirectory, DLL_NAME);
-        }
-
-        public bool TryResolveDLLPath(out string path)
-        {
-            var gameDir = PEBinaryValidator.TryGetGameDirectory();
-            if (!string.IsNullOrEmpty(gameDir))
-            {
-                var gameCandidate = Path.Combine(gameDir, DLL_NAME);
-                if (File.Exists(gameCandidate))
-                {
-                    path = gameCandidate;
-                    return true;
-                }
-            }
-
-            if (File.Exists(cachedDLLPath))
-            {
-                path = cachedDLLPath;
-                return true;
-            }
-
-            var assemblyDir = DalamudServices.PluginInterface.AssemblyLocation.DirectoryName;
-            if (!string.IsNullOrEmpty(assemblyDir))
-            {
-                var pluginCandidate = Path.Combine(assemblyDir, DLL_NAME);
-                if (File.Exists(pluginCandidate))
-                {
-                    path = pluginCandidate;
-                    return true;
-                }
-            }
-
-            var driverNGXDir = NvNgxD3D12Runtime.GetDriverNGXDirectory();
-            if (!string.IsNullOrEmpty(driverNGXDir))
-            {
-                var driverCandidate = Path.Combine(driverNGXDir, DLL_NAME);
-                if (File.Exists(driverCandidate))
-                {
-                    path = driverCandidate;
-                    return true;
-                }
-            }
-
-            path = string.Empty;
-            return false;
-        }
+        public bool TryResolveDLLPath(out string path) =>
+            TryResolveSingleFile(DLL_NAME, out path, NvNgxD3D12Runtime.GetDriverNGXDirectory());
 
         public string ReadInstalledVersion() =>
             TryResolveDLLPath(out var path)
@@ -120,52 +54,12 @@ public sealed partial class FrameOptimization
         (
             FeatureLifetime lifetime,
             Action          onCompleted
-        )
-        {
-            CancellationTokenSource cts;
-            lock (stateGate)
-            {
-                if (isDownloading)
-                {
-                    return;
-                }
-
-                isDownloading = true;
-                Volatile.Write(ref downloadProgress, 0f);
-                Volatile.Write(ref downloadedBytes, 0L);
-                lastError   = string.Empty;
-                cts         = new();
-                downloadCTS = cts;
-            }
-
-            var task = Task.Run(() => DownloadCommunityMirrorAsync(cts, onCompleted));
-            lifetime.Track(task);
-        }
-
-        public void CancelDownload()
-        {
-            CancellationTokenSource? cts;
-            lock (stateGate)
-            {
-                cts           = downloadCTS;
-                downloadCTS   = null;
-                isDownloading = false;
-                Volatile.Write(ref downloadProgress, 0f);
-                Volatile.Write(ref downloadedBytes, 0L);
-            }
-
-            if (cts is not null)
-            {
-                try
-                {
-                    cts.Cancel();
-                }
-                catch
-                {
-                    // 忽略取消竞态异常。
-                }
-            }
-        }
+        ) => BeginDownload(
+            lifetime,
+            COMMUNITY_ZIP_BYTES,
+            "[FrameOptimization] Failed to download nvngx_dlssnr.dll from community mirror.",
+            DownloadCommunityMirrorAsync,
+            onCompleted);
 
         public bool ImportLocalDLL
         (
@@ -173,32 +67,19 @@ public sealed partial class FrameOptimization
             out string error
         )
         {
-            error = string.Empty;
-            if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
+            if (!TryValidateSourceFile(sourcePath, out error))
             {
-                error = "File not found.";
                 return false;
             }
 
-            var tempPath = $"{cachedDLLPath}.{Guid.NewGuid():N}.tmp";
             try
             {
-                var info = new FileInfo(sourcePath);
-                if (info.Length is <= 0L or > MAX_IMPORT_BYTES)
-                {
-                    error = "File size out of valid range.";
-                    return false;
-                }
-
-                if (!PEBinaryValidator.Validate64BitDLLFile(sourcePath, RequiredExports, out error))
+                if (!ImportLargeFile(sourcePath, CacheDirectoryPath, cachedDLLPath, MAX_IMPORT_BYTES, RequiredExports, out error))
                 {
                     return false;
                 }
 
-                Directory.CreateDirectory(cacheDirectory);
-                File.Copy(sourcePath, tempPath, overwrite: true);
-                File.Move(tempPath, cachedDLLPath, overwrite: true);
-                lastError = string.Empty;
+                ClearError();
                 return true;
             }
             catch (Exception exception)
@@ -206,32 +87,17 @@ public sealed partial class FrameOptimization
                 error = exception.Message;
                 return false;
             }
-            finally
-            {
-                TryDeleteQuietly(tempPath);
-            }
         }
 
-        private async Task DownloadCommunityMirrorAsync
-        (
-            CancellationTokenSource cts,
-            Action                  onCompleted
-        )
+        private async Task DownloadCommunityMirrorAsync(CancellationToken cancellationToken)
         {
-            var cancellationToken = cts.Token;
-            Directory.CreateDirectory(cacheDirectory);
-            var tempZip = Path.Combine(cacheDirectory, $"dlssnr.{Guid.NewGuid():N}.zip.tmp");
+            Directory.CreateDirectory(CacheDirectoryPath);
+            var tempZip = Path.Combine(CacheDirectoryPath, $"dlssnr.{Guid.NewGuid():N}.zip.tmp");
             var tempDLL = $"{cachedDLLPath}.{Guid.NewGuid():N}.tmp";
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var client = HTTPClientHelper.Instance().Get(
-                    HTTP_CLIENT_NAME,
-                    new HTTPClientOptions
-                    {
-                        Timeout   = TimeSpan.FromMinutes(15),
-                        UserAgent = "OmniToolbox/1.0"
-                    });
+                var client = CreateHTTPClient(HTTP_CLIENT_NAME, TimeSpan.FromMinutes(15));
 
                 using var response = await client.GetAsync(COMMUNITY_MIRROR_ZIP_URL, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
@@ -259,8 +125,7 @@ public sealed partial class FrameOptimization
 
                         zipHash.AppendData(buffer, 0, bytesRead);
                         await zipStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
-                        Volatile.Write(ref downloadedBytes, written);
-                        Volatile.Write(ref downloadProgress, Math.Clamp((float)written / COMMUNITY_ZIP_BYTES * 0.90f, 0f, 0.90f));
+                        ReportProgress(written, Math.Clamp((float)written / COMMUNITY_ZIP_BYTES * 0.90f, 0f, 0.90f));
                     }
 
                     if (written != COMMUNITY_ZIP_BYTES)
@@ -310,7 +175,7 @@ public sealed partial class FrameOptimization
 
                             dllHash.AppendData(buffer, 0, bytesRead);
                             await outStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
-                            Volatile.Write(ref downloadProgress, 0.90f + Math.Clamp((float)extracted / COMMUNITY_DLL_BYTES * 0.10f, 0f, 0.10f));
+                            ReportProgressFraction(0.90f + Math.Clamp((float)extracted / COMMUNITY_DLL_BYTES * 0.10f, 0f, 0.10f));
                         }
 
                         if (extracted != COMMUNITY_DLL_BYTES)
@@ -333,59 +198,13 @@ public sealed partial class FrameOptimization
 
                 cancellationToken.ThrowIfCancellationRequested();
                 File.Move(tempDLL, cachedDLLPath, overwrite: true);
-                lastError = string.Empty;
-                onCompleted();
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-            }
-            catch (Exception exception)
-            {
-                lock (stateGate)
-                {
-                    if (ReferenceEquals(downloadCTS, cts))
-                    {
-                        lastError = exception.Message;
-                    }
-                }
-
-                DalamudServices.PluginLog.Warning(exception, "[FrameOptimization] Failed to download nvngx_dlssnr.dll from community mirror.");
             }
             finally
             {
                 TryDeleteQuietly(tempZip);
                 TryDeleteQuietly(tempDLL);
-                lock (stateGate)
-                {
-                    if (ReferenceEquals(downloadCTS, cts))
-                    {
-                        isDownloading = false;
-                        Volatile.Write(ref downloadProgress, 0f);
-                        Volatile.Write(ref downloadedBytes, 0L);
-                        downloadCTS = null;
-                    }
-                }
-
-                cts.Dispose();
             }
         }
-
-        private static void TryDeleteQuietly(string path)
-        {
-            try
-            {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-            }
-            catch
-            {
-                // 忽略临时文件清理异常。
-            }
-        }
-
-        public void Dispose() => CancelDownload();
     }
 
     // 按 MSVC x64 C++ 虚表重载逆序（nvsdk_ngx_params.h）直接调用 _nvngx.dll 返回的 NVSDK_NGX_Parameter 虚表槽。
@@ -1139,8 +958,13 @@ public sealed partial class FrameOptimization
                 ActiveLabel = dlssFileVersion.Length > 0
                     ? $"DLSS {dlssFileVersion} (DX12)"
                     : "DLSS (DX12)";
-                DalamudServices.PluginLog.Information(
-                    $"[FrameOptimization] NVIDIA {ActiveLabel} initialized ({maxRenderWidth}x{maxRenderHeight} -> {upscaleWidth}x{upscaleHeight}, preset={profile.ModelPreset}).");
+                D3D12UpscalerHelpers.LogBackendInitialized(
+                    $"NVIDIA {ActiveLabel}",
+                    maxRenderWidth,
+                    maxRenderHeight,
+                    upscaleWidth,
+                    upscaleHeight,
+                    trailingDetail: $"preset={profile.ModelPreset}");
             }
             catch
             {
@@ -1213,7 +1037,7 @@ public sealed partial class FrameOptimization
                 throw new ObjectDisposedException(nameof(DlssD3D12Backend));
             }
 
-            TransitionResources(
+            D3D12UpscalerHelpers.TransitionResources(
                 list,
                 color.Resource,
                 motionVectors.Resource,
@@ -1234,16 +1058,16 @@ public sealed partial class FrameOptimization
             NvNgxParameterProxy.SetFloat(evalParams, "Jitter.Offset.Y\0"u8, dispatch.JitterY);
             NvNgxParameterProxy.SetFloat(evalParams, "Sharpness\0"u8, 0f);
             NvNgxParameterProxy.SetInt(evalParams, "Reset\0"u8, dispatch.Reset ? 1 : 0);
-            NvNgxParameterProxy.SetFloat(evalParams, "MV.Scale.X\0"u8, dispatch.MotionVectorScaleX == 0f ? 1f : dispatch.MotionVectorScaleX);
-            NvNgxParameterProxy.SetFloat(evalParams, "MV.Scale.Y\0"u8, dispatch.MotionVectorScaleY == 0f ? 1f : dispatch.MotionVectorScaleY);
+            NvNgxParameterProxy.SetFloat(evalParams, "MV.Scale.X\0"u8, D3D12UpscalerHelpers.NormalizeMotionVectorScale(dispatch.MotionVectorScaleX));
+            NvNgxParameterProxy.SetFloat(evalParams, "MV.Scale.Y\0"u8, D3D12UpscalerHelpers.NormalizeMotionVectorScale(dispatch.MotionVectorScaleY));
             NvNgxParameterProxy.SetUInt(evalParams, "DLSS.Render.Subrect.Dimensions.Width\0"u8, dispatch.RenderWidth);
             NvNgxParameterProxy.SetUInt(evalParams, "DLSS.Render.Subrect.Dimensions.Height\0"u8, dispatch.RenderHeight);
-            NvNgxParameterProxy.SetFloat(evalParams, "DLSS.Pre.Exposure\0"u8, dispatch.PreExposure > 0f ? dispatch.PreExposure : 1f);
+            NvNgxParameterProxy.SetFloat(evalParams, "DLSS.Pre.Exposure\0"u8, D3D12UpscalerHelpers.NormalizePreExposure(dispatch.PreExposure));
             NvNgxParameterProxy.SetFloat(evalParams, "DLSS.Exposure.Scale\0"u8, 1f);
             NvNgxParameterProxy.SetFloat(evalParams, "FrameTimeDeltaInMsec\0"u8, dispatch.FrameTimeMS);
 
             var evalResult = runtime.EvaluateFeature(list, featureHandle, evalParams, nint.Zero);
-            TransitionResources(
+            D3D12UpscalerHelpers.TransitionResources(
                 list,
                 color.Resource,
                 motionVectors.Resource,
@@ -1259,33 +1083,6 @@ public sealed partial class FrameOptimization
             {
                 throw new InvalidOperationException($"NVSDK_NGX_D3D12_EvaluateFeature(DLSS) failed: {NvNgxD3D12Runtime.FormatResult(evalResult)}");
             }
-        }
-
-        private static void TransitionResources
-        (
-            ID3D12GraphicsCommandList* list,
-            ID3D12Resource*            color,
-            ID3D12Resource*            motionVectors,
-            ID3D12Resource*            depth,
-            ID3D12Resource*            reactive,
-            D3D12_RESOURCE_STATES      inputFrom,
-            D3D12_RESOURCE_STATES      inputTo,
-            ID3D12Resource*            output,
-            D3D12_RESOURCE_STATES      outputFrom,
-            D3D12_RESOURCE_STATES      outputTo
-        )
-        {
-            var barriers = stackalloc D3D12_RESOURCE_BARRIER[5]
-            {
-                D3D12_RESOURCE_BARRIER.InitTransition(color, inputFrom, inputTo),
-                D3D12_RESOURCE_BARRIER.InitTransition(motionVectors, inputFrom, inputTo),
-                D3D12_RESOURCE_BARRIER.InitTransition(depth, inputFrom, inputTo),
-                D3D12_RESOURCE_BARRIER.InitTransition(output, outputFrom, outputTo),
-                reactive != null
-                    ? D3D12_RESOURCE_BARRIER.InitTransition(reactive, inputFrom, inputTo)
-                    : default
-            };
-            list->ResourceBarrier(reactive != null ? 5U : 4U, barriers);
         }
 
         public void Dispose()
@@ -1451,14 +1248,17 @@ public sealed partial class FrameOptimization
                 return false;
             }
 
-            var pre = stackalloc D3D12_RESOURCE_BARRIER[4]
-            {
-                D3D12_RESOURCE_BARRIER.InitTransition(inputColor.Resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-                D3D12_RESOURCE_BARRIER.InitTransition(depth.Resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-                D3D12_RESOURCE_BARRIER.InitTransition(motionVectors.Resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-                D3D12_RESOURCE_BARRIER.InitTransition(outputColor.Resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
-            };
-            list->ResourceBarrier(4U, pre);
+            D3D12UpscalerHelpers.TransitionResources(
+                list,
+                inputColor.Resource,
+                motionVectors.Resource,
+                depth.Resource,
+                null,
+                D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                outputColor.Resource,
+                D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
             // nvngx_dlssnr.dll 按 Get(void**) 读资源指针、按 Get(int*) 读子矩形与开关，按需在每帧热更新控制参数并自动重置时序历史。
             NvNgxParameterProxy.SetVoidPointer(nrParams, "DLSSNR.Color\0"u8, inputColor.Resource);
@@ -1493,20 +1293,23 @@ public sealed partial class FrameOptimization
             NvNgxParameterProxy.SetInt(nrParams, "DLSSNR.MVecSubrectWidth\0"u8, (int)guideWidth);
             NvNgxParameterProxy.SetInt(nrParams, "DLSSNR.MVecSubrectHeight\0"u8, (int)guideHeight);
             NvNgxParameterProxy.SetFloat(nrParams, "DLSSNR.ScalingRatio\0"u8, 1.0f);
-            NvNgxParameterProxy.SetFloat(nrParams, "DLSSNR.MVecScaleX\0"u8, dispatch.MotionVectorScaleX == 0f ? 1f : dispatch.MotionVectorScaleX);
-            NvNgxParameterProxy.SetFloat(nrParams, "DLSSNR.MVecScaleY\0"u8, dispatch.MotionVectorScaleY == 0f ? 1f : dispatch.MotionVectorScaleY);
+            NvNgxParameterProxy.SetFloat(nrParams, "DLSSNR.MVecScaleX\0"u8, D3D12UpscalerHelpers.NormalizeMotionVectorScale(dispatch.MotionVectorScaleX));
+            NvNgxParameterProxy.SetFloat(nrParams, "DLSSNR.MVecScaleY\0"u8, D3D12UpscalerHelpers.NormalizeMotionVectorScale(dispatch.MotionVectorScaleY));
             SetTuningParameters(nrParams, in profile);
 
             var evalResult = runtime.EvaluateFeature(list, nrFeature, nrParams, nint.Zero);
 
-            var post = stackalloc D3D12_RESOURCE_BARRIER[4]
-            {
-                D3D12_RESOURCE_BARRIER.InitTransition(inputColor.Resource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
-                D3D12_RESOURCE_BARRIER.InitTransition(depth.Resource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
-                D3D12_RESOURCE_BARRIER.InitTransition(motionVectors.Resource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
-                D3D12_RESOURCE_BARRIER.InitTransition(outputColor.Resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON)
-            };
-            list->ResourceBarrier(4U, post);
+            D3D12UpscalerHelpers.TransitionResources(
+                list,
+                inputColor.Resource,
+                motionVectors.Resource,
+                depth.Resource,
+                null,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_COMMON,
+                outputColor.Resource,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_COMMON);
 
             if (!NvNgxD3D12Runtime.IsSuccess(evalResult))
             {
@@ -1876,11 +1679,11 @@ public sealed partial class FrameOptimization
             NvNgxParameterProxy.SetFloat(evalParams, "Jitter.Offset.Y\0"u8, input.JitterY);
             NvNgxParameterProxy.SetFloat(evalParams, "Sharpness\0"u8, 0f);
             NvNgxParameterProxy.SetInt(evalParams, "Reset\0"u8, input.Reset ? 1 : 0);
-            NvNgxParameterProxy.SetFloat(evalParams, "MV.Scale.X\0"u8, input.MotionVectorScaleX == 0f ? 1f : input.MotionVectorScaleX);
-            NvNgxParameterProxy.SetFloat(evalParams, "MV.Scale.Y\0"u8, input.MotionVectorScaleY == 0f ? 1f : input.MotionVectorScaleY);
+            NvNgxParameterProxy.SetFloat(evalParams, "MV.Scale.X\0"u8, D3D12UpscalerHelpers.NormalizeMotionVectorScale(input.MotionVectorScaleX));
+            NvNgxParameterProxy.SetFloat(evalParams, "MV.Scale.Y\0"u8, D3D12UpscalerHelpers.NormalizeMotionVectorScale(input.MotionVectorScaleY));
             NvNgxParameterProxy.SetUInt(evalParams, "DLSS.Render.Subrect.Dimensions.Width\0"u8, input.RenderWidth);
             NvNgxParameterProxy.SetUInt(evalParams, "DLSS.Render.Subrect.Dimensions.Height\0"u8, input.RenderHeight);
-            NvNgxParameterProxy.SetFloat(evalParams, "DLSS.Pre.Exposure\0"u8, input.PreExposure > 0f ? input.PreExposure : 1f);
+            NvNgxParameterProxy.SetFloat(evalParams, "DLSS.Pre.Exposure\0"u8, D3D12UpscalerHelpers.NormalizePreExposure(input.PreExposure));
             NvNgxParameterProxy.SetFloat(evalParams, "DLSS.Exposure.Scale\0"u8, 1f);
             NvNgxParameterProxy.SetFloat(evalParams, "FrameTimeDeltaInMsec\0"u8, input.FrameTimeMS);
 

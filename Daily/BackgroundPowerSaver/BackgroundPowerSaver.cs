@@ -130,10 +130,10 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
 
         try
         {
-            frameWaitHandle = CreateWaitableTimerExW(
+            frameWaitHandle = Win32Interop.CreateWaitableTimerExW(
                 nint.Zero,
                 nint.Zero,
-                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                Win32Interop.CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                 TIMER_MODIFY_STATE | SYNCHRONIZE);
             if (frameWaitHandle.IsInvalid)
             {
@@ -326,17 +326,17 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             return cachedMonitorRefreshHz;
         }
 
-        var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULT_TO_NEAREST);
+        var monitor = Win32Interop.MonitorFromWindow(hwnd, Win32Interop.MONITOR_DEFAULT_TO_NEAREST);
         if (monitor == nint.Zero)
         {
             return cachedMonitorRefreshHz;
         }
 
-        var info = new MonitorInfoEx
+        var info = new Win32Interop.MonitorInfoEx
         {
-            Size = sizeof(MonitorInfoEx)
+            Size = sizeof(Win32Interop.MonitorInfoEx)
         };
-        if (!GetMonitorInfoW(monitor, &info))
+        if (!Win32Interop.GetMonitorInfoW(monitor, &info))
         {
             return cachedMonitorRefreshHz;
         }
@@ -344,7 +344,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         var devMode = stackalloc byte[220];
         new Span<byte>(devMode, 220).Clear();
         ((short*)devMode)[34] = 220;
-        if (!EnumDisplaySettingsW(info.DeviceName, ENUM_CURRENT_SETTINGS, devMode))
+        if (!Win32Interop.EnumDisplaySettingsW(info.DeviceName, Win32Interop.ENUM_CURRENT_SETTINGS, devMode))
         {
             return cachedMonitorRefreshHz;
         }
@@ -817,8 +817,8 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     {
         // 负值表示相对等待时间，单位为 100 纳秒（与 TimeSpan.Ticks 一致）；等待期间挂起线程，零自旋耗电。
         var dueTime = -delayTicks;
-        if (!SetWaitableTimer(timer, in dueTime, 0, nint.Zero, nint.Zero, false) ||
-            WaitForSingleObject(timer, uint.MaxValue) == uint.MaxValue)
+        if (!Win32Interop.SetWaitableTimer(timer, in dueTime, 0, nint.Zero, nint.Zero, false) ||
+            Win32Interop.WaitForSingleObject(timer, uint.MaxValue) == uint.MaxValue)
         {
             throw new Win32Exception(Marshal.GetLastPInvokeError());
         }
@@ -846,50 +846,6 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
 
     private string Text(string suffix) => OmniLoc.Get(this, $"Feature.BackgroundPowerSaver.{suffix}");
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct MonitorInfoEx
-    {
-        public int        Size;
-        public int        MonitorLeft;
-        public int        MonitorTop;
-        public int        MonitorRight;
-        public int        MonitorBottom;
-        public int        WorkLeft;
-        public int        WorkTop;
-        public int        WorkRight;
-        public int        WorkBottom;
-        public uint       Flags;
-        public fixed char DeviceName[32];
-    }
-
-    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-    private static extern SafeWaitHandle CreateWaitableTimerExW
-    (
-        nint timerAttributes,
-        nint timerName,
-        uint flags,
-        uint desiredAccess
-    );
-
-    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetWaitableTimer
-    (
-        SafeWaitHandle timer,
-        in long        dueTime,
-        int            period,
-        nint           completionRoutine,
-        nint           argument,
-        [MarshalAs(UnmanagedType.Bool)] bool resume
-    );
-
-    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-    private static extern uint WaitForSingleObject
-    (
-        SafeWaitHandle handle,
-        uint           milliseconds
-    );
-
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern nint GetForegroundWindow();
 
@@ -904,37 +860,10 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         out uint processID
     );
 
-    [DllImport("user32.dll", ExactSpelling = true)]
-    private static extern nint MonitorFromWindow
-    (
-        nint hwnd,
-        uint flags
-    );
-
-    [DllImport("user32.dll", ExactSpelling = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetMonitorInfoW
-    (
-        nint           monitor,
-        MonitorInfoEx* info
-    );
-
-    [DllImport("user32.dll", ExactSpelling = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool EnumDisplaySettingsW
-    (
-        char* deviceName,
-        int   modeNum,
-        byte* devMode
-    );
-
     #region 常量
 
-    private const uint CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002U;
     private const uint TIMER_MODIFY_STATE                    = 0x00000002U;
     private const uint SYNCHRONIZE                           = 0x00100000U;
-    private const uint MONITOR_DEFAULT_TO_NEAREST            = 2U;
-    private const int  ENUM_CURRENT_SETTINGS                 = -1;
 
     private const int    LOADING_FALLBACK_FPS                = 60;
     private const double NVIDIA_POWER_CHECK_INTERVAL_SECONDS = 10d;

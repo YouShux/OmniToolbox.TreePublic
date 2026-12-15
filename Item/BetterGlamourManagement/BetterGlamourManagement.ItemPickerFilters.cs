@@ -2,7 +2,6 @@ using Lumina.Excel.Sheets;
 using OmenTools.Interop.Game.Lumina;
 using OmniToolbox.Collections;
 using OmniToolbox.Items;
-using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -72,9 +71,9 @@ public sealed partial class BetterGlamourManagement
             if (directionNode is null)
                 return;
 
-            directionNode.CollisionNode.SetTextTooltip(OmniLoc.Get(descending
+            directionNode.CollisionNode.TextTooltip = OmniLoc.Get(descending
                 ? "Feature.BetterGlamourManagement.ItemPicker.Descending"
-                : "Feature.BetterGlamourManagement.ItemPicker.Ascending"));
+                : "Feature.BetterGlamourManagement.ItemPicker.Ascending");
         }
 
         private void SelectFilter(int value)

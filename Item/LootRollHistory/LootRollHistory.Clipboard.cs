@@ -18,16 +18,7 @@ public sealed partial class LootRollHistory
             var owner = feature.characterID;
             if (!feature.IsEnabled || owner == 0 || feature.storage is not { } storage || transfer is not null)
                 return;
-            string content;
-            try
-            {
-                content = importing ? ImGui.GetClipboardText() : string.Empty;
-            }
-            catch (Exception)
-            {
-                OmniNotifier.Popup(feature.Title, Text("TransferFailed"), NotificationType.Error);
-                return;
-            }
+            var content = importing ? ImGui.GetClipboardText() : string.Empty;
             var lifetime = feature.Activation;
             var random = page == HistoryPage.Random;
             transfer = Task.Run(async () =>
@@ -94,16 +85,8 @@ public sealed partial class LootRollHistory
                 OmniNotifier.Popup(feature.Title, errorMessage, NotificationType.Error);
                 return;
             }
-            try
-            {
-                if (result.Content is { } content)
-                    ImGui.SetClipboardText(content);
-            }
-            catch (Exception)
-            {
-                OmniNotifier.Popup(feature.Title, Text("TransferFailed"), NotificationType.Error);
-                return;
-            }
+            if (result.Content is { } content)
+                ImGui.SetClipboardText(content);
             var message = sessions.Length == 0
                 ? Text("NoNewRecords")
                 : string.Join("\n", sessions.Select(session =>

@@ -507,11 +507,12 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
         {
             UpdateVisibility();
         }
-        catch (Exception)
+        catch (Exception exception)
         {
             if (Environment.TickCount64 >= nextVisibilityWarningTick)
             {
                 nextVisibilityWarningTick = Environment.TickCount64 + 10_000;
+                DalamudServices.PluginLog.Warning(exception, "[AutoHideModel] UpdateVisibility failed.");
             }
             RestoreNonPlayerVisibility();
         }
@@ -946,11 +947,12 @@ internal sealed unsafe class AutoHideModel(AutoHideModelConfig config) : OmniMod
                     casterEntityID != localPlayer.EntityID && !IsObjectIDInParty(casterEntityID));
             }
         }
-        catch (Exception)
+        catch (Exception exception)
         {
             if (Environment.TickCount64 >= nextEffectWarningTick)
             {
                 nextEffectWarningTick = Environment.TickCount64 + 10_000;
+                DalamudServices.PluginLog.Warning(exception, "[AutoHideModel] ActionEffect hook failed.");
             }
         }
         finally

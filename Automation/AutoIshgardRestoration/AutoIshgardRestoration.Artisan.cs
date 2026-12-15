@@ -1,38 +1,15 @@
 using System.Globalization;
-using Dalamud.Plugin.Ipc;
-using OmenTools.Dalamud;
+using OmniToolbox.Game.IPC;
 
 namespace OmniToolbox.TreePublic;
 
 public sealed partial class AutoIshgardRestoration
 {
-    private ICallGateSubscriber<ushort, int, object>? craftItem;
-
-    private ICallGateSubscriber<bool>? artisanIsBusy;
-
-    private ICallGateSubscriber<bool>? getStopRequest;
-
-    private ICallGateSubscriber<bool, object>? setStopRequest;
+    private ArtisanIPC.StopRequestState artisanStopState;
 
     private bool artisanStartedByModule;
 
     private int craftCycleStartingItemCount;
-
-    private void InitializeArtisan()
-    {
-        craftItem      = DalamudServices.PluginInterface.GetIpcSubscriber<ushort, int, object>("Artisan.CraftItem");
-        artisanIsBusy  = DalamudServices.PluginInterface.GetIpcSubscriber<bool>("Artisan.IsBusy");
-        getStopRequest = DalamudServices.PluginInterface.GetIpcSubscriber<bool>("Artisan.GetStopRequest");
-        setStopRequest = DalamudServices.PluginInterface.GetIpcSubscriber<bool, object>("Artisan.SetStopRequest");
-    }
-
-    private void ReleaseArtisan()
-    {
-        craftItem      = null;
-        artisanIsBusy  = null;
-        getStopRequest = null;
-        setStopRequest = null;
-    }
 
     private void StartCraftingCycle
     (
@@ -49,26 +26,32 @@ public sealed partial class AutoIshgardRestoration
             return;
         }
 
-        if (artisanIsBusy?.InvokeFunc() == true)
+        if (!ArtisanIPC.IsAvailable())
+        {
+            FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ArtisanUnavailable"));
+            return;
+        }
+
+        if (ArtisanIPC.IsBusy())
         {
             FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ArtisanBusy"));
             return;
         }
 
-        if (getStopRequest?.InvokeFunc() == true)
+        if (!artisanStopState.CaptureAndClear())
         {
-            setStopRequest?.InvokeAction(false);
+            FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ArtisanUnavailable"));
+            return;
         }
 
         craftCycleStartingItemCount = snapshot.ItemCount;
-        if (craftItem is null)
+        if (!ArtisanIPC.TryCraftItem((ushort)recipe.RecipeID, 9999))
         {
             FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ArtisanUnavailable"));
             return;
         }
 
         artisanStartedByModule = true;
-        craftItem.InvokeAction((ushort)recipe.RecipeID, 9999);
         EnterPhase(AutomationPhase.WaitArtisanStart);
         status = string.Format(CultureInfo.InvariantCulture, OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ArtisanStarting"), reason, recipe.ItemName);
     }
@@ -80,15 +63,22 @@ public sealed partial class AutoIshgardRestoration
             return;
         }
 
-        if (getStopRequest?.InvokeFunc() != true)
-        {
-            setStopRequest?.InvokeAction(true);
-        }
+        artisanStopState.RequestStop();
+    }
+
+    private void CompleteArtisanCycle()
+    {
+        artisanStartedByModule = false;
+        artisanStopState.Restore();
     }
 
     private void StopOwnedArtisan()
     {
         RequestArtisanStop();
         artisanStartedByModule = false;
+        if (!ArtisanIPC.IsBusyOrUnknown())
+        {
+            artisanStopState.Restore();
+        }
     }
 }

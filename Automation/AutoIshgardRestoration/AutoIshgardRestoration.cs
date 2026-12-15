@@ -219,7 +219,6 @@ public sealed partial class AutoIshgardRestoration : OmniModuleBase
         StopProduction(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.Disabled"));
         if (!string.IsNullOrEmpty(lastError))
             status = previousStatus;
-        ReleaseArtisan();
         windowOpen           = false;
         windowFocusRequested = false;
     }

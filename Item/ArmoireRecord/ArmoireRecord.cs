@@ -10,7 +10,6 @@ using Lumina.Text.ReadOnly;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.ImGuiOm;
-using OmenTools.Info.Game.Enums;
 using OmenTools.Interop.Game.ExecuteCommand.Implementations;
 using OmenTools.Interop.Game.Helpers;
 using OmenTools.Interop.Game.Lumina;
@@ -21,7 +20,6 @@ using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.Config;
 using OmniToolbox.Items;
-using OmniToolbox.NativeUI;
 using OmniToolbox.Notifications;
 using OmniToolbox.TreeHouse.InterfaceOperation;
 using OmniToolbox.UI.Theme;
@@ -358,7 +356,7 @@ public sealed unsafe partial class ArmoireRecord : OmniModuleBase
         try
         {
             CabinetCommand.Store(rowID);
-            ExecuteCommandManager.Instance().ExecuteCommand(ExecuteCommandFlag.RefreshInventory);
+            InventoryCommand.Refresh();
         }
         catch (Exception)
         {
@@ -725,8 +723,10 @@ public sealed unsafe partial class ArmoireRecord : OmniModuleBase
 
     private static void CloseCabinetInterface()
     {
-        AddonWindowControl.Close("CabinetWithdraw");
-        AddonWindowControl.Close(CABINET_ADDON_NAME);
+        if (AddonHelper.TryGetByName("CabinetWithdraw", out var withdrawAddon) && withdrawAddon->IsVisible)
+            withdrawAddon->Close(true);
+        if (AddonHelper.TryGetByName(CABINET_ADDON_NAME, out var cabinetAddon) && cabinetAddon->IsVisible)
+            cabinetAddon->Close(true);
     }
 
     private static bool IsDirectStoreLocation(ItemInventoryLocation location) =>

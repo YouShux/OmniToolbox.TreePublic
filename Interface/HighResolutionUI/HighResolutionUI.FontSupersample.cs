@@ -158,8 +158,8 @@ public sealed unsafe partial class HighResolutionUI
             return false;
         }
 
-        // +0x00: 83 B9 <FlagsOff:4> 00; +0x0A: F3 0F 10 91 <ScaledSizeYOff:4>;
-        // +0x14: F3 0F 10 91 <BaseSizeYOff:4>; +0x1E: F3 0F 10 89 <OverrideScaleOff:4>.
+        // 校验入口指令布局：+0x00 为 83 B9 <FlagsOff:4> 00，+0x0A 为 F3 0F 10 91 <ScaledSizeYOff:4>，
+        // +0x14 为 F3 0F 10 91 <BaseSizeYOff:4>，+0x1E 为 F3 0F 10 89 <OverrideScaleOff:4>。
         if (fnCode[0] != 0x83 || fnCode[1] != 0xB9 || fnCode[6] != 0x00 ||
             fnCode[10] != 0xF3 || fnCode[11] != 0x0F || fnCode[12] != 0x10 || fnCode[13] != 0x91 ||
             fnCode[20] != 0xF3 || fnCode[21] != 0x0F || fnCode[22] != 0x10 || fnCode[23] != 0x91 ||

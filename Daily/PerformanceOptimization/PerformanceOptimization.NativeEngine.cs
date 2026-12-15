@@ -17,14 +17,14 @@ public sealed partial class PerformanceOptimization
     [StructLayout(LayoutKind.Explicit, Size = 0x380)]
     internal struct NativeEngineState
     {
-        // Cache line 0 (0x000): Read-mostly runtime configuration.
+        // 缓存行 0（0x000）：只读为主的运行时配置。
         [FieldOffset(0x000)] public int  WakeEnabled;
         [FieldOffset(0x004)] public int  WakeMaxActive;
         [FieldOffset(0x008)] public int  SpinEnabled;
         [FieldOffset(0x00C)] public int  SpinIters;
         [FieldOffset(0x010)] public int  RenderEnabled;
         [FieldOffset(0x014)] public int  RenderFilterFlags;
-        [FieldOffset(0x018)] public int  FontMode;             // 0=Off, 1=DirectBucket, 2=FlatCache
+        [FieldOffset(0x018)] public int  FontMode;             // 0=关闭，1=DirectBucket，2=FlatCache
         [FieldOffset(0x01C)] public uint MainThreadID;
         [FieldOffset(0x020)] public int  KerningEnabled;
         [FieldOffset(0x024)] public int  KerningCacheEnabled;
@@ -32,7 +32,7 @@ public sealed partial class PerformanceOptimization
         [FieldOffset(0x02C)] public int  NodeByIDEnabled;
         [FieldOffset(0x030)] public int  TextResizeEnabled;
 
-        // Cache line 1 (0x040): 1A ThreadPool wake throttling.
+        // 缓存行 1（0x040）：1A 线程池唤醒限流。
         [FieldOffset(0x040)] public long WakeInFlight;
         [FieldOffset(0x048)] public long WakeCallCount;
         [FieldOffset(0x050)] public long WakeSetEventCount;
@@ -41,7 +41,7 @@ public sealed partial class PerformanceOptimization
         [FieldOffset(0x068)] public nint QueueWriteIdxPtr;
         [FieldOffset(0x070)] public nint QueueSlotsBase;
 
-        // Cache line 2 (0x080): 1B Worker short spin & 1C idle barrier release.
+        // 缓存行 2（0x080）：1B 工作线程短自旋与 1C 空闲屏障释放。
         [FieldOffset(0x080)] public long SpinInFlight;
         [FieldOffset(0x088)] public long SpinTotalCount;
         [FieldOffset(0x090)] public long SpinHitCount;
@@ -50,7 +50,7 @@ public sealed partial class PerformanceOptimization
         [FieldOffset(0x0A8)] public long BarrierInFlight;
         [FieldOffset(0x0B0)] public nint BarrierTargetFn;
 
-        // Cache line 3 (0x0C0): 2 Render compact arrays (protected by game's stru_1429009C0).
+        // 缓存行 3（0x0C0）：2 渲染紧凑数组（受游戏 stru_1429009C0 临界区保护）。
         [FieldOffset(0x0C0)] public long RenderInFlight;
         [FieldOffset(0x0C8)] public int  RenderDirty;
         [FieldOffset(0x0CC)] public int  RenderWalking;
@@ -63,7 +63,7 @@ public sealed partial class PerformanceOptimization
         [FieldOffset(0x0F8)] public int  Loop2Count;
         [FieldOffset(0x0FC)] public int  Loop2Capacity;
 
-        // Cache line 4 (0x100): 2 Render filter function pointers & rebuild stats.
+        // 缓存行 4（0x100）：2 渲染过滤函数指针与重建统计。
         [FieldOffset(0x100)] public long RenderRebuildCount;
         [FieldOffset(0x108)] public int  RenderTotalNodes;
         [FieldOffset(0x110)] public nint TexLoop1Fn;
@@ -76,7 +76,7 @@ public sealed partial class PerformanceOptimization
         [FieldOffset(0x148)] public nint Buf2Loop2Fn;
         [FieldOffset(0x150)] public nint CBufLoop1Fn;
 
-        // Cache line 6 (0x180): 3 Chinese font fast paths & stats.
+        // 缓存行 6（0x180）：3 中文字体快速路径与统计。
         [FieldOffset(0x180)] public long FontInFlight;
         [FieldOffset(0x188)] public long FontTotalCount;
         [FieldOffset(0x190)] public long FontHitCount;
@@ -89,7 +89,7 @@ public sealed partial class PerformanceOptimization
         [FieldOffset(0x1C8)] public nint FontGlyphTargetFn;
         [FieldOffset(0x1D0)] public long FontGlyphHitCount;
 
-        // Cache line 8 (0x200): 4 Font kerning range-reject & flat cache.
+        // 缓存行 8（0x200）：4 字距范围快拒与扁平缓存。
         [FieldOffset(0x200)] public long KerningInFlight;
         [FieldOffset(0x208)] public long KerningTotalCount;
         [FieldOffset(0x210)] public long KerningHitCount;
@@ -97,7 +97,7 @@ public sealed partial class PerformanceOptimization
         [FieldOffset(0x220)] public nint KerningTablePtr;
         [FieldOffset(0x228)] public nint KerningOrigTrampoline;
 
-        // Cache line 9 (0x240): 5 UI addon lookup fast paths (GetAddonById & GetAddonByName).
+        // 缓存行 9（0x240）：5 UI 窗体查找快速路径（GetAddonById 与 GetAddonByName）。
         [FieldOffset(0x240)] public long AddonByIDTotalCount;
         [FieldOffset(0x248)] public long AddonByIDHitCount;
         [FieldOffset(0x250)] public nint AddonIDHintPtr;
@@ -108,7 +108,7 @@ public sealed partial class PerformanceOptimization
         [FieldOffset(0x278)] public nint AddonByNameAOrigTrampoline;
         [FieldOffset(0x280)] public nint AddonByNameBOrigTrampoline;
 
-        // Cache line 11 (0x2C0): 6 UI node lookup fast paths (Get*NodeById & GetComponent*ById).
+        // 缓存行 11（0x2C0）：6 UI 节点查找快速路径（Get*NodeById 与 GetComponent*ById）。
         [FieldOffset(0x2C0)] public long NodeByIDTotalCount;
         [FieldOffset(0x2C8)] public long NodeByIDHitCount;
         [FieldOffset(0x2D0)] public nint NodeHintTablePtr;
@@ -119,7 +119,7 @@ public sealed partial class PerformanceOptimization
         [FieldOffset(0x2F8)] public nint CompByNodeIDAOrigTrampoline;
         [FieldOffset(0x300)] public nint CompByNodeIDBOrigTrampoline;
 
-        // Cache line 13 (0x340): 7 AtkTextNode::SetText redundant ResizeNodeToText skip.
+        // 缓存行 13（0x340）：7 AtkTextNode::SetText 冗余 ResizeNodeToText 跳过。
         [FieldOffset(0x340)] public long TextResizeTotalCount;
         [FieldOffset(0x348)] public long TextResizeHitCount;
         [FieldOffset(0x350)] public nint TextResizeTablePtr;
@@ -134,7 +134,7 @@ public sealed partial class PerformanceOptimization
         public const int FONT_MODE_FLAT_CACHE           = 2;
         public const int DEFAULT_WORKER_SPIN_ITERATIONS = 4000;
 
-        // 8c/16t+ CPUs benefit from 8 active workers for parallel culling and skeleton passes without triggering JobQueue lock convoy.
+        // 8 核及以上 CPU 保持 8 个活跃工作线程可加速并行剔除与骨骼计算，且不触发 JobQueue 锁护航。
         private static readonly int DefaultMaxActiveWorkers = Math.Clamp(Environment.ProcessorCount / 2, 6, 8);
 
         private const int DEFAULT_RENDER_FILTER_FLAGS   = 1;
@@ -440,7 +440,7 @@ public sealed partial class PerformanceOptimization
             }
             else
             {
-                // Intentionally retain pages if any patch failed to restore or threads remain in-flight to prevent process crash.
+                // 若有补丁未恢复或仍有在途线程则有意保留代码/数据页，防止卸载触发崩溃。
                 DalamudServices.PluginLog.Warning(
                     "[PerformanceOptimization] Retained native stub pages on unload because restore/drain did not fully complete.");
             }
@@ -566,7 +566,7 @@ public sealed partial class PerformanceOptimization
             {
                 emitter.Align16();
                 var wakeOrigOff = emitter.Position;
-                // First instruction at 0x610B0 is 5 bytes (mov [rsp+8], rbx), position-independent.
+                // 0x610B0 首条指令为 5 字节位置无关指令（mov [rsp+8], rbx）。
                 emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.WakeAddress, 5));
                 emitter.JmpAbs(layout.WakeAddress + 5);
 
@@ -623,7 +623,7 @@ public sealed partial class PerformanceOptimization
             {
                 emitter.Align16();
                 var fontOrigOff = emitter.Position;
-                // First instruction at 0x6E8A60 is 5 bytes (mov [rsp+10h], rbx), position-independent.
+                // 0x6E8A60 首条指令为 5 字节位置无关指令（mov [rsp+10h], rbx）。
                 emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.FontMapEmplaceAddress, 5));
                 emitter.JmpAbs(layout.FontMapEmplaceAddress + 5);
                 state->FontOrigTrampoline = codeMem + fontOrigOff;
@@ -651,7 +651,7 @@ public sealed partial class PerformanceOptimization
             {
                 emitter.Align16();
                 var kerningOrigOff = emitter.Position;
-                // First instruction at 0x64F150 is 5 bytes (mov [rsp+8], rbx), position-independent.
+                // 0x64F150 首条指令为 5 字节位置无关指令（mov [rsp+8], rbx）。
                 emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.FontKerningAddress, 5));
                 emitter.JmpAbs(layout.FontKerningAddress + 5);
                 state->KerningOrigTrampoline = codeMem + kerningOrigOff;
@@ -665,7 +665,7 @@ public sealed partial class PerformanceOptimization
             {
                 emitter.Align16();
                 var addonByIDOrigOff = emitter.Position;
-                // First instruction at 0x67D860 is 4 bytes (movzx r9d, dx), position-independent; hotpatched via EB F9 -> [entry - 5].
+                // 0x67D860 首条指令为 4 字节位置无关指令（movzx r9d, dx），经 EB F9 -> [entry - 5] 热补丁跳转。
                 emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.AddonByIDAddress, 4));
                 emitter.JmpAbs(layout.AddonByIDAddress + 4);
                 state->AddonByIDOrigTrampoline = codeMem + addonByIDOrigOff;
@@ -679,7 +679,7 @@ public sealed partial class PerformanceOptimization
             {
                 emitter.Align16();
                 var addonByNameAOrigOff = emitter.Position;
-                // First instruction at 0x67D8C0 is 5 bytes (mov [rsp+8], rbx), position-independent.
+                // 0x67D8C0 首条指令为 5 字节位置无关指令（mov [rsp+8], rbx）。
                 emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.AddonByNameAAddress, 5));
                 emitter.JmpAbs(layout.AddonByNameAAddress + 5);
                 state->AddonByNameAOrigTrampoline = codeMem + addonByNameAOrigOff;
@@ -706,7 +706,7 @@ public sealed partial class PerformanceOptimization
             {
                 emitter.Align16();
                 var origOff = emitter.Position;
-                // First instruction at 0x673940 is 7 bytes (test byte ptr [rcx+0AEh], 1) at qword offset 0.
+                // 0x673940 首条指令为 7 字节（test byte ptr [rcx+0AEh], 1），位于 8 字节对齐偏移 0。
                 emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.NodeByIDAddress, 7));
                 emitter.JmpAbs(layout.NodeByIDAddress + 7);
                 state->NodeByIDOrigTrampoline = codeMem + origOff;
@@ -746,7 +746,7 @@ public sealed partial class PerformanceOptimization
             {
                 emitter.Align16();
                 var origOff = emitter.Position;
-                // First instruction at 0x673A60 is 4 bytes (sub rsp, 8), hotpatched via EB F9 -> [entry - 5].
+                // 0x673A60 首条指令为 4 字节（sub rsp, 8），经 EB F9 -> [entry - 5] 热补丁跳转。
                 emitter.EmitRaw(new ReadOnlySpan<byte>((void*)layout.CompObjByIDAddress, 4));
                 emitter.JmpAbs(layout.CompObjByIDAddress + 4);
                 state->CompObjByIDOrigTrampoline = codeMem + origOff;
@@ -827,7 +827,7 @@ public sealed partial class PerformanceOptimization
             if (renderRebuildOff >= 0)
             {
                 renderLoop1APatch = CreateRel32JumpPatch(layout.RenderLoop1AAddress, codeMem + renderLoop1AOff, requireAtomicQword: true);
-                // Loop1B at +0x226F0C starts at qword offset 4; installed/removed exclusively under RenderListLockAddress.
+                // Loop1B（+0x226F0C）始于 8 字节对齐偏移 4，仅在持有 RenderListLockAddress 期间安装与卸载。
                 renderLoop1BPatch = CreateRel32JumpPatch(layout.RenderLoop1BAddress, codeMem + renderLoop1BOff, requireAtomicQword: false);
                 renderLoop2Patch  = CreateRel32JumpPatch(layout.RenderLoop2Address, codeMem + renderLoop2Off, requireAtomicQword: true);
                 renderUnregPatch  = CreateRel32JumpPatch(layout.RenderUnregExitAddress, codeMem + renderUnregOff, requireAtomicQword: true);
@@ -844,7 +844,7 @@ public sealed partial class PerformanceOptimization
                 if (fontDestroyOff >= 0 &&
                     NativeMemoryHelper.TryBuildRel32Jump(layout.FontMapDestroyAddress, codeMem + fontDestroyOff, out var jmp5))
                 {
-                    // 0x6E9F70 first two instructions are 6 bytes (push rdi; sub rsp, 20h) at qword offset 0 -> single-qword atomic CAS.
+                    // 0x6E9F70 前两条指令共 6 字节（push rdi; sub rsp, 20h）位于偏移 0，可单次 8 字节原子 CAS。
                     var patched6 = new byte[6];
                     jmp5.CopyTo(patched6, 0);
                     patched6[5] = 0x90;
@@ -928,7 +928,7 @@ public sealed partial class PerformanceOptimization
             if (textResizeStubOff >= 0 &&
                 NativeMemoryHelper.TryBuildRel32Disp(layout.SetTextResizeCallAddress, codeMem + textResizeStubOff, out var resizeDispBytes))
             {
-                // 0x6610B2 is E8 rel32 (qword offset 2); its 4-byte disp32 at +1 sits at qword offset 3..6 -> single-qword atomic CAS.
+                // 0x6610B2 为 E8 rel32（对齐偏移 2），+1 处 4 字节 disp32 落于偏移 3..6，可单次 8 字节原子 CAS。
                 var origResizeDisp = new ReadOnlySpan<byte>((void*)(layout.SetTextResizeCallAddress + 1), 4).ToArray();
                 textResizePatch = new AtomicCodePatch(layout.SetTextResizeCallAddress + 1, origResizeDisp, resizeDispBytes, requireAtomicQword: true);
                 textResizeReady = textResizePatch.IsValid;
@@ -1108,7 +1108,7 @@ public sealed partial class PerformanceOptimization
                 return;
             }
 
-            // Tier-2 flat cache shares FontGeneration invalidation from fontDestroyPatch; Tier-1 sorted bounds check needs no invalidation.
+            // 二级扁平缓存复用 fontDestroyPatch 的 FontGeneration 失效机制；一级有序表边界检查无需失效。
             var cacheOk = fontDestroyPatch is { IsEnabled: true } ? 1 : 0;
             Volatile.Write(ref state->KerningCacheEnabled, cacheOk);
             Volatile.Write(ref state->KerningEnabled, 1);
@@ -1255,8 +1255,8 @@ public sealed partial class PerformanceOptimization
             }
         }
 
-        // 1A: ThreadPool wake throttle (replaces sub_1400610B0).
-        // Always resets ForceExitSpin = 0 so workers resume spinning for the new batch.
+        // 1A：线程池唤醒限流（替换 sub_1400610B0）。
+        // 每次唤醒都清零 ForceExitSpin，使工作线程在新批次到来时恢复短自旋。
         internal static void EmitWakeThrottleStub(X64Emitter e, nint statePtr, nint origTrampoline)
         {
             var lblFallback   = e.DefineLabel();
@@ -1278,7 +1278,7 @@ public sealed partial class PerformanceOptimization
             e.LockInc64Mem(Reg64.R10, OFF_WAKE_IN_FLIGHT);
             e.LockInc64Mem(Reg64.R10, OFF_WAKE_CALL_COUNT);
 
-            // Save 7 callee-saved regs (56B) + 8B return addr = 64B (16B aligned); sub rsp, 0x20 for shadow space.
+            // 7 个非易失寄存器（56B）+ 8B 返回地址 = 64B（16B 对齐），再预留 0x20 影子空间。
             e.Push(Reg64.Rbx);
             e.Push(Reg64.Rdi);
             e.Push(Reg64.Rsi);
@@ -1288,13 +1288,12 @@ public sealed partial class PerformanceOptimization
             e.Push(Reg64.R15);
             e.SubImm64(Reg64.Rsp, 0x20);
 
-            e.Mov64(Reg64.R12, Reg64.R10);        // r12 = statePtr
-            e.Mov64(Reg64.Rdi, Reg64.Rcx);        // rdi = ThreadPool*
-            e.Load32(Reg64.R13, Reg64.Rdi, 0x10); // r13d = workerCount
+            e.Mov64(Reg64.R12, Reg64.R10);
+            e.Mov64(Reg64.Rdi, Reg64.Rcx);
+            e.Load32(Reg64.R13, Reg64.Rdi, 0x10); // +0x10 为工作线程数
             e.Test32(Reg64.R13, Reg64.R13);
             e.Jcc(CondCode.E, lblDone);
 
-            // r14d = cap = clamp(WakeMaxActive, 1, workerCount)
             e.Load32(Reg64.R14, Reg64.R12, OFF_WAKE_MAX_ACTIVE);
             e.Cmp32Imm(Reg64.R14, 1);
             var lblCapMinOk = e.DefineLabel();
@@ -1307,7 +1306,7 @@ public sealed partial class PerformanceOptimization
             e.Mov32(Reg64.R14, Reg64.R13);
             e.Bind(lblCapMaxOk);
 
-            // Peek queue depth and head slot[+0x40] (non-zero => parallel batch descriptor).
+            // 窥探队列深度及队首槽位 [+0x40]（非零表示并行批次描述符）。
             e.Load64(Reg64.Rax, Reg64.R12, OFF_QUEUE_READ_IDX_PTR);
             e.Load32(Reg64.Rcx, Reg64.Rax, 0);
             e.Load64(Reg64.Rdx, Reg64.R12, OFF_QUEUE_WRITE_IDX_PTR);
@@ -1338,7 +1337,7 @@ public sealed partial class PerformanceOptimization
             e.Mov32(Reg64.R15, Reg64.R14);
 
             e.Bind(lblCapReady);
-            // Pass 1: reuse already-awake/spinning workers (wakeCount >= 1) first to avoid SetEvent.
+            // 第一轮：优先复用已唤醒或自旋中的工作线程（wakeCount >= 1），避免调用 SetEvent。
             e.Xor32(Reg64.Rbx, Reg64.Rbx);
             e.Load64(Reg64.Rsi, Reg64.Rdi, 0x08);
 
@@ -1371,7 +1370,7 @@ public sealed partial class PerformanceOptimization
             e.Cmp32(Reg64.Rbx, Reg64.R13);
             e.Jcc(CondCode.B, lblPass1Loop);
 
-            // Pass 2: wake sleeping workers until budget reaches 0.
+            // 第二轮：唤醒休眠工作线程直至配额耗尽。
             e.Xor32(Reg64.Rbx, Reg64.Rbx);
 
             e.Bind(lblPass2Loop);
@@ -1420,8 +1419,8 @@ public sealed partial class PerformanceOptimization
             e.JmpAbs(origTrampoline);
         }
 
-        // 1B: Worker short spin before kernel WaitForSingleObject (mid-function 5B patch at 0x60230).
-        // Leaves stub completely BEFORE WaitForSingleObject at +0x0F so unload drain never blocks on sleeping workers.
+        // 1B：内核 WaitForSingleObject 前的短自旋（0x60230 处 5B 函数中段补丁）。
+        // 必须在跳入 +0x0F WaitForSingleObject 之前完全离开桩代码，防止卸载排空阻塞于休眠线程。
         internal static void EmitWorkerSpinStub(X64Emitter e, nint statePtr, nint workerWaitAddr)
         {
             var lblOrigWait    = e.DefineLabel();
@@ -1441,15 +1440,15 @@ public sealed partial class PerformanceOptimization
             e.Test32(Reg64.Rcx, Reg64.Rcx);
             e.Jcc(CondCode.Le, lblOrigWait);
 
-            // Extra wake tokens (wakeCount > 1) must be consumed via lock xadd -1 (lblOrigWait -> +0x20 without sleeping);
-            // skipping the decrement leaves wakeCount stuck at 2 and livelocks WaitAllWorkersIdle.
+            // 额外唤醒令牌（wakeCount > 1）必须经 lock xadd -1 消耗（走 lblOrigWait -> +0x20 不休眠）；
+            // 跳过递减会使 wakeCount 滞留为 2，导致 WaitAllWorkersIdle 活锁。
             e.Cmp32MemImm(Reg64.Rsi, 0x38, 1);
             e.Jcc(CondCode.G, lblOrigWait);
 
             e.Load64(Reg64.R8, Reg64.R10, OFF_QUEUE_READ_IDX_PTR);
             e.Load64(Reg64.R9, Reg64.R10, OFF_QUEUE_WRITE_IDX_PTR);
 
-            // When barrier release is already signaled and queue is empty, drop straight to sleep without spinning.
+            // 若屏障已发出退出信号且队列为空，直接休眠不再自旋。
             e.Cmp32MemImm(Reg64.R10, OFF_FORCE_EXIT_SPIN, 0);
             e.Jcc(CondCode.E, lblEnterSpin);
             e.Load32(Reg64.Rax, Reg64.R8, 0);
@@ -1460,16 +1459,16 @@ public sealed partial class PerformanceOptimization
             e.LockInc64Mem(Reg64.R10, OFF_SPIN_TOTAL_COUNT);
 
             e.Bind(lblSpinLoop);
-            // Check new work first so a fresh batch automatically clears ForceExitSpin even when 1A is disabled.
+            // 优先检查新任务，即使 1A 关闭时新批次也能自动清除 ForceExitSpin。
             e.Load32(Reg64.Rax, Reg64.R8, 0);
             e.Cmp32Mem(Reg64.Rax, Reg64.R9, 0);
             e.Jcc(CondCode.Ne, lblSpinHit);
 
-            // Mid-spin wakeCount bump (1 -> 2) must consume the extra token before jumping back to the queue loop.
+            // 自旋期间若 wakeCount 递增（1 -> 2），须先消耗多余令牌再跳回队列循环。
             e.Cmp32MemImm(Reg64.Rsi, 0x38, 1);
             e.Jcc(CondCode.G, lblWakeBumpHit);
 
-            // Exit spin immediately when main thread enters WaitAllWorkersIdle barrier (1C).
+            // 主线程进入 WaitAllWorkersIdle 屏障（1C）时立即退出自旋。
             e.Cmp32MemImm(Reg64.R10, OFF_FORCE_EXIT_SPIN, 0);
             e.Jcc(CondCode.Ne, lblOrigWait);
 
@@ -1492,10 +1491,10 @@ public sealed partial class PerformanceOptimization
             e.And32Imm(Reg64.Rcx, 1);
             e.Test32(Reg64.Rcx, Reg64.Rcx);
             e.Jcc(CondCode.Ne, lblGoSleep);
-            e.JmpAbs(workerWaitAddr + 0x20); // 0x60250: queue loop
+            e.JmpAbs(workerWaitAddr + 0x20); // 0x60250：队列循环
 
             e.Bind(lblGoSleep);
-            e.JmpAbs(workerWaitAddr + 0x0F); // 0x6023F: original WaitForSingleObject
+            e.JmpAbs(workerWaitAddr + 0x0F); // 0x6023F：原 WaitForSingleObject
 
             e.Bind(lblWakeBumpHit);
             e.MovImm32(Reg64.Rax, -1);
@@ -1503,17 +1502,17 @@ public sealed partial class PerformanceOptimization
             e.Cmp32Imm(Reg64.Rax, 1);
             e.Jcc(CondCode.Ne, lblSpinHit);
             e.LockDec64Mem(Reg64.R10, OFF_SPIN_IN_FLIGHT);
-            e.JmpAbs(workerWaitAddr + 0x0F); // 0x6023F: original WaitForSingleObject
+            e.JmpAbs(workerWaitAddr + 0x0F); // 0x6023F：原 WaitForSingleObject
 
             e.Bind(lblSpinHit);
             e.Store32Imm(Reg64.R10, OFF_FORCE_EXIT_SPIN, 0);
             e.LockInc64Mem(Reg64.R10, OFF_SPIN_HIT_COUNT);
             e.LockDec64Mem(Reg64.R10, OFF_SPIN_IN_FLIGHT);
-            e.JmpAbs(workerWaitAddr + 0x20); // 0x60250: queue loop
+            e.JmpAbs(workerWaitAddr + 0x20); // 0x60250：队列循环
         }
 
-        // 1C: Replaces rel32 target of "call _Thrd_yield" inside sub_140061650 WaitAllWorkersIdle loop.
-        // Signals spinning workers to drop wakeCount to 0 immediately, then tail-jumps to original _Thrd_yield.
+        // 1C：替换 sub_140061650 WaitAllWorkersIdle 循环中 "call _Thrd_yield" 的 rel32 目标。
+        // 通知自旋工作线程立即退出并将 wakeCount 归零，随后尾跳回原 _Thrd_yield。
         internal static void EmitBarrierReleaseStub(X64Emitter e, nint statePtr)
         {
             e.MovImm64(Reg64.R10, statePtr);
@@ -1525,9 +1524,8 @@ public sealed partial class PerformanceOptimization
             e.JmpReg(Reg64.Rax);
         }
 
-        // 2: Unregister exit stub at 0x2166F2 (qword_off=2, single-qword atomic CAS, inside stru_1429009C0 lock).
-        // Removes rbx in-place from the tiny active arrays (O(active) ~15ns) to avoid full 17K+ node rebuilds;
-        // falls back to RenderDirty=1 only during an active walk or when the saved head anchor itself is removed.
+        // 2：0x2166F2 处注销退出桩（对齐偏移 2，单次 8B 原子 CAS，位于 stru_1429009C0 锁内）。
+        // 从紧凑活跃数组原地移除 rbx（O(active)），避免全量重建 17K+ 节点；仅在遍历中或移除了保存的头锚点时标脏。
         internal static void EmitRenderUnregExitStub(X64Emitter e, nint statePtr, nint lockAddr, nint returnAddr)
         {
             var lblCheckLoop2 = e.DefineLabel();
@@ -1555,7 +1553,7 @@ public sealed partial class PerformanceOptimization
             e.Store32Imm(Reg64.R10, OFF_RENDER_DIRTY, 1);
 
             e.Bind(lblDone);
-            // Replay original "lea rcx, stru_1429009C0" and resume at add rsp, 20h; pop rbx; jmp LeaveCriticalSection.
+            // 重放原 "lea rcx, stru_1429009C0"，回到 add rsp, 20h; pop rbx; jmp LeaveCriticalSection。
             e.MovImm64(Reg64.Rcx, lockAddr);
             e.JmpAbs(returnAddr);
         }
@@ -1594,8 +1592,7 @@ public sealed partial class PerformanceOptimization
             e.Jmp(lblShift);
         }
 
-        // Shared Loop1 (vtable + 0x10) classifier.
-        // Inputs: r12 = statePtr, rbx = node, r8 = vtable, r14d = filterFlags. Clobbers rax, r9.
+        // Loop1（虚表 +0x10）节点分类器；输入 r12=statePtr、rbx=node、r8=vtable、r14d=filterFlags，破坏 rax/r9。
         private static void EmitClassifyLoop1(X64Emitter e, AsmLabel lblSkip)
         {
             var lblKeep = e.DefineLabel();
@@ -1618,7 +1615,7 @@ public sealed partial class PerformanceOptimization
             e.Test32(Reg64.R14, Reg64.R14);
             e.Jcc(CondCode.E, lblKeep);
 
-            // Standard mode: TexLoop1 (sub_14021A5F0) is active when ((flags & 0x100010) == 0x100010) || ((flags & 0x2000) != 0).
+            // 标准模式：TexLoop1（sub_14021A5F0）仅在 ((flags & 0x100010) == 0x100010) || ((flags & 0x2000) != 0) 时生效。
             var lblNotTex1 = e.DefineLabel();
             e.Cmp64Mem(Reg64.R9, Reg64.R12, OFF_TEX_LOOP1_FN);
             e.Jcc(CondCode.Ne, lblNotTex1);
@@ -1664,8 +1661,7 @@ public sealed partial class PerformanceOptimization
             e.Bind(lblKeep);
         }
 
-        // Shared Loop2 (vtable + 0x08) classifier.
-        // Inputs: r12 = statePtr, rbx = node, r8 = vtable, r14d = filterFlags. Clobbers rax, r9.
+        // Loop2（虚表 +0x08）节点分类器；输入 r12=statePtr、rbx=node、r8=vtable、r14d=filterFlags，破坏 rax/r9。
         private static void EmitClassifyLoop2(X64Emitter e, AsmLabel lblSkip)
         {
             var lblKeep = e.DefineLabel();
@@ -1722,8 +1718,7 @@ public sealed partial class PerformanceOptimization
             e.Bind(lblKeep);
         }
 
-        // 2: Pure-native compact-array full rebuild routine, invoked under game's stru_1429009C0 lock.
-        // Calling convention: RCX = statePtr. Preserves all callee-saved registers.
+        // 2：纯原生紧凑数组全量重建例程，于 stru_1429009C0 锁内调用；约定 RCX = statePtr，保留所有非易失寄存器。
         internal static void EmitRenderRebuildRoutine(X64Emitter e)
         {
             var lblLoop       = e.DefineLabel();
@@ -1804,9 +1799,8 @@ public sealed partial class PerformanceOptimization
             e.Ret();
         }
 
-        // 2: Incremental head-delta scanner under stru_1429009C0 lock (all 5 game insertion sites are head-prepend only).
-        // Walks only newly prepended nodes up to RenderLastHead, preserving strict head-to-tail array order for 0 or 1 active additions.
-        // Returns EAX = 1 on success, EAX = 0 to request a full rebuild.
+        // 2：stru_1429009C0 锁内的头部增量扫描（游戏全部 5 处插入点均为头插）。
+        // 仅扫描至 RenderLastHead 的新增头节点，在新增 0~1 个活跃项时保持严格从头到尾顺序；返回 EAX=1 成功，0 触发全量重建。
         internal static void EmitRenderDeltaRoutine(X64Emitter e)
         {
             var lblLoop         = e.DefineLabel();
@@ -1839,11 +1833,11 @@ public sealed partial class PerformanceOptimization
 
             e.Load64(Reg64.Rax, Reg64.R12, OFF_RENDER_LIST_HEAD_PTR);
             e.Load64(Reg64.Rbx, Reg64.Rax, 0);
-            e.Xor32(Reg64.Rcx, Reg64.Rcx); // deltaNodes
-            e.Xor32(Reg64.Rdi, Reg64.Rdi); // newL1Count (0 or 1)
-            e.Xor32(Reg64.R13, Reg64.R13); // newL2Count (0 or 1)
-            e.Xor32(Reg64.Rbp, Reg64.Rbp); // newL1Node
-            e.Xor32(Reg64.Rsi, Reg64.Rsi); // newL2Node
+            e.Xor32(Reg64.Rcx, Reg64.Rcx);
+            e.Xor32(Reg64.Rdi, Reg64.Rdi);
+            e.Xor32(Reg64.R13, Reg64.R13);
+            e.Xor32(Reg64.Rbp, Reg64.Rbp);
+            e.Xor32(Reg64.Rsi, Reg64.Rsi);
             e.Load32(Reg64.R14, Reg64.R12, OFF_RENDER_FILTER_FLAGS);
 
             e.Bind(lblLoop);
@@ -1875,7 +1869,7 @@ public sealed partial class PerformanceOptimization
             e.Jmp(lblLoop);
 
             e.Bind(lblCommit);
-            // Validate capacity for both arrays before mutating either so fallback remains clean.
+            // 修改任一数组前先双侧校验容量，保证回退全量重建时状态干净。
             e.Test32(Reg64.Rdi, Reg64.Rdi);
             var lblCap1Ok = e.DefineLabel();
             e.Jcc(CondCode.E, lblCap1Ok);
@@ -1948,8 +1942,8 @@ public sealed partial class PerformanceOptimization
             e.Store64(Reg64.R8, 0, nodeReg);
         }
 
-        // 2: Compact-array traversal stub replacing each loop inside sub_1402267E0.
-        // Guards recursive re-entry via RenderWalking and seamlessly resumes walking the live list if a vfunc mutates it.
+        // 2：替换 sub_1402267E0 内各链表循环的紧凑数组遍历桩。
+        // 通过 RenderWalking 防重入，并在虚函数回调修改链表时无缝接续原生实时链表。
         internal static void EmitRenderLoopStub
         (
             X64Emitter e,
@@ -1973,7 +1967,7 @@ public sealed partial class PerformanceOptimization
             var lblOrigLoop    = e.DefineLabel();
             var lblExit        = e.DefineLabel();
 
-            // 6 pushes (48B) + sub rsp, 0x20 (32B) = 80B => preserves 16B alignment + 32B shadow space.
+            // 6 次 push（48B）+ sub rsp, 0x20（32B）= 80B，维持 16B 栈对齐并提供 32B 影子空间。
             e.Push(Reg64.Rsi);
             e.Push(Reg64.Rdi);
             e.Push(Reg64.R12);
@@ -1988,7 +1982,7 @@ public sealed partial class PerformanceOptimization
             e.Cmp32MemImm(Reg64.R12, OFF_RENDER_ENABLED, 0);
             e.Jcc(CondCode.E, lblFallback);
 
-            // Recursive traversal must not disturb an outer active snapshot.
+            // 重入遍历不得破坏外层活跃快照。
             e.Cmp32MemImm(Reg64.R12, OFF_RENDER_WALKING, 0);
             e.Jcc(CondCode.Ne, lblFallback);
 
@@ -2000,7 +1994,7 @@ public sealed partial class PerformanceOptimization
             e.Cmp64Mem(Reg64.Rax, Reg64.R12, OFF_RENDER_LAST_HEAD);
             e.Jcc(CondCode.E, lblRunCompact);
 
-            // Head moved while RenderDirty == 0: try fast incremental delta scan before falling back to full rebuild.
+            // RenderDirty == 0 但头指针变化：先尝试头部增量扫描，失败再全量重建。
             e.Mov64(Reg64.Rcx, Reg64.R12);
             e.CallLabel(deltaLabel);
             e.Test32(Reg64.Rax, Reg64.Rax);
@@ -2026,7 +2020,7 @@ public sealed partial class PerformanceOptimization
             e.Mov64(Reg64.Rcx, Reg64.Rdi);
             e.CallMem64(Reg64.Rax, slotOffset);
 
-            // If the callback mutated the notifier list, immediately continue from the live next pointer.
+            // 若回调修改了通知链表，立即从当前节点的实时 next 指针接续遍历。
             e.Cmp32MemImm(Reg64.R12, OFF_RENDER_DIRTY, 0);
             e.Jcc(CondCode.Ne, lblResumeList);
 
@@ -2059,7 +2053,7 @@ public sealed partial class PerformanceOptimization
             e.Jcc(CondCode.Ne, lblOrigLoop);
 
             e.Bind(lblExit);
-            e.Xor32(Reg64.Rbx, Reg64.Rbx); // match original post-loop rbx == 0 invariant
+            e.Xor32(Reg64.Rbx, Reg64.Rbx); // 维持原循环结束后的 rbx == 0 不变量
             e.LockDec64Mem(Reg64.R12, OFF_RENDER_IN_FLIGHT);
             e.AddImm64(Reg64.Rsp, 0x20);
             e.Pop(Reg64.R15);
@@ -2071,10 +2065,9 @@ public sealed partial class PerformanceOptimization
             e.JmpAbs(returnAddr);
         }
 
-        // 3: Unified font lookup fast path for sub_1406E8A60(UnorderedMap* rcx, Pair* rdx, uint32* r8).
-        // Mode 1 (DirectBucket, default): zero-cache live bucket probe using 2KB FNV prefix table; thread-safe, zero stale risk.
-        // Mode 2 (FlatCache): 64K 2-probe direct cache on main thread (with generation invalidation), falling back to Mode 1 off main thread.
-        // Main-thread calls skip LOCK FontInFlight barriers because OnStop/Dispose always runs on MainThreadID.
+        // 3：sub_1406E8A60(UnorderedMap* rcx, Pair* rdx, uint32* r8) 字体查找快速路径。
+        // 模式 1（DirectBucket）：用 2KB FNV 前缀表直查实时桶，无缓存过期风险且全线程安全。
+        // 模式 2（FlatCache）：主线程 64K 双探测扁平缓存（随代际失效），非主线程回退模式 1；因卸载必在主线程，主线程省略 LOCK 计数。
         internal static void EmitFontFastPathStub(X64Emitter e, nint statePtr)
         {
             var lblJumpOrig          = e.DefineLabel();
@@ -2106,9 +2099,7 @@ public sealed partial class PerformanceOptimization
             e.Bind(lblJumpOrig);
             e.JmpMem64(Reg64.R10, OFF_FONT_ORIG_TRAMPOLINE);
 
-            // =========================================================================
-            // Mode 1: Direct live-bucket probe (zero shadow cache, all threads safe)
-            // =========================================================================
+            // 模式 1：实时桶直查（无影子缓存，全线程安全）
             e.Bind(lblDirectBucket);
             e.Load64(Reg64.Rax, Reg64.R10, OFF_FONT_PREFIX_TABLE_PTR);
             e.Test64(Reg64.Rax, Reg64.Rax);
@@ -2122,16 +2113,15 @@ public sealed partial class PerformanceOptimization
             e.Bind(lblDirectMainEntered);
             e.Inc64Mem(Reg64.R10, OFF_FONT_TOTAL_COUNT);
 
-            // r9d = key32 (single memory read; remaining bytes extracted via register shifts).
             e.Load32(Reg64.R9, Reg64.R8, 0);
             e.Mov32(Reg64.R11, Reg64.R9);
             e.And32Imm(Reg64.R11, 0xFF);
-            e.Load64Indexed8(Reg64.Rax, Reg64.Rax, Reg64.R11); // rax = (FnvOffset ^ b0) * FnvPrime
+            e.Load64Indexed8(Reg64.Rax, Reg64.Rax, Reg64.R11);
 
             e.Cmp32Imm(Reg64.R9, 0xFFFF);
             e.Jcc(CondCode.A, lblDirectAbove16);
 
-            // 16-bit key fast fold: (hash1 ^ b1) * FnvPrime^3 covers b1 and two zero high bytes in one multiply.
+            // 16 位键折叠：(hash1 ^ b1) * FNV_PRIME^3 一次乘法覆盖 b1 及两个零高位字节。
             e.Mov32(Reg64.R11, Reg64.R9);
             e.Shr32(Reg64.R11, 8);
             e.Xor64(Reg64.Rax, Reg64.R11);
@@ -2139,7 +2129,7 @@ public sealed partial class PerformanceOptimization
             e.Imul64(Reg64.Rax, Reg64.R11);
             e.Jmp(lblDirectLookup);
 
-            // 24/32-bit key (CJK UTF-8 packed uint32): byte 1, then P^2 fold for 24-bit keys (b3 == 0).
+            // 24/32 位键（CJK UTF-8 打包 uint32）：处理 b1，24 位键（b3 == 0）以 P^2 折叠。
             e.Bind(lblDirectAbove16);
             e.Mov32(Reg64.R11, Reg64.R9);
             e.Shr32(Reg64.R11, 8);
@@ -2173,15 +2163,16 @@ public sealed partial class PerformanceOptimization
             e.Imul64(Reg64.Rax, Reg64.R11);
 
             e.Bind(lblDirectLookup);
-            e.And64Mem(Reg64.Rax, Reg64.Rcx, 0x30); // rax = hash & mask
-            e.Add64(Reg64.Rax, Reg64.Rax);          // * 2 pointers per bucket (head, tail)
-            e.Load64(Reg64.R11, Reg64.Rcx, 0x18);   // r11 = buckets
+            // MSVC unordered_map 布局：+0x08 哨兵节点、+0x18 桶数组（每桶 head/tail 双指针）、+0x30 桶掩码、节点 +0x10 为键。
+            e.And64Mem(Reg64.Rax, Reg64.Rcx, 0x30);
+            e.Add64(Reg64.Rax, Reg64.Rax);
+            e.Load64(Reg64.R11, Reg64.Rcx, 0x18);
             e.Test64(Reg64.R11, Reg64.R11);
             e.Jcc(CondCode.E, lblDirectMiss);
-            e.Load64Indexed8Disp8(Reg64.R11, Reg64.R11, Reg64.Rax, 8); // r11 = bucket.tail
-            e.Cmp64Mem(Reg64.R11, Reg64.Rcx, 0x08); // compare against end sentinel
+            e.Load64Indexed8Disp8(Reg64.R11, Reg64.R11, Reg64.Rax, 8);
+            e.Cmp64Mem(Reg64.R11, Reg64.Rcx, 0x08);
             e.Jcc(CondCode.E, lblDirectMiss);
-            e.Cmp32Mem(Reg64.R9, Reg64.R11, 0x10);  // compare key at tail node
+            e.Cmp32Mem(Reg64.R9, Reg64.R11, 0x10);
             e.Jcc(CondCode.Ne, lblDirectChain);
 
             e.Bind(lblDirectHit);
@@ -2197,9 +2188,9 @@ public sealed partial class PerformanceOptimization
             e.Ret();
 
             e.Bind(lblDirectChain);
-            // Walk backward within this bucket only: stop when r11 reaches bucket.head (rax).
+            // 仅在本桶内反向遍历（节点 +0x08 为前驱），至 bucket.head（rax）即止。
             e.Load64(Reg64.R10, Reg64.Rcx, 0x18);
-            e.Load64Indexed8(Reg64.Rax, Reg64.R10, Reg64.Rax); // rax = bucket.head
+            e.Load64Indexed8(Reg64.Rax, Reg64.R10, Reg64.Rax);
 
             e.Bind(lblDirectChainLp);
             e.Cmp64(Reg64.R11, Reg64.Rax);
@@ -2222,9 +2213,7 @@ public sealed partial class PerformanceOptimization
             e.LockDec64Mem(Reg64.R10, OFF_FONT_IN_FLIGHT);
             e.JmpMem64(Reg64.R10, OFF_FONT_ORIG_TRAMPOLINE);
 
-            // =========================================================================
-            // Mode 2: 64K 2-probe flat direct cache (main thread only, zero LOCK barriers)
-            // =========================================================================
+            // 模式 2：主线程 64K 双探测扁平缓存（无 LOCK 屏障）
             e.Bind(lblFlatCache);
             e.LoadGs32(Reg64.Rax, 0x48);
             e.Cmp32Mem(Reg64.Rax, Reg64.R10, OFF_MAIN_THREAD_ID);
@@ -2325,7 +2314,7 @@ public sealed partial class PerformanceOptimization
             e.Ret();
         }
 
-        // 3: Single-point font unordered_map teardown hook (sub_1406E9F70, 6B atomic QWORD patch at offset 0).
+        // 3：字体 unordered_map 销毁单点钩子（sub_1406E9F70，偏移 0 处 6B 原子 QWORD 补丁）。
         internal static void EmitFontDestroyStub(X64Emitter e, nint statePtr, nint fontDestroyAddr)
         {
             e.MovImm64(Reg64.R10, statePtr);
@@ -2338,14 +2327,13 @@ public sealed partial class PerformanceOptimization
             e.Bind(lblNonZero);
             e.LockDec64Mem(Reg64.R10, OFF_FONT_DESTROY_INFLIGHT);
 
-            // Replay original 6 bytes at 0x6E9F70..0x6E9F76 (push rdi; sub rsp, 20h).
+            // 重放 0x6E9F70..0x6E9F76 原 6 字节（push rdi; sub rsp, 20h）。
             e.EmitRaw(new ReadOnlySpan<byte>((void*)fontDestroyAddr, 6));
             e.JmpAbs(fontDestroyAddr + 6);
         }
 
-        // 3B: Direct glyph pointer cache for sub_14064F090(FontMgr* rcx, uint32 charCode edx, FontEntry* r8).
-        // Bypasses sub_14064F090 stack frame, Pair spill, sub_1406E8A60 call, and scattered *(nodePtr + 0x18) heap chase
-        // by reading glyphPtr directly from [slot + 24] of the 64K FontTable on MainThreadID.
+        // 3B：sub_14064F090(FontMgr* rcx, uint32 charCode edx, FontEntry* r8) 字形指针直查缓存。
+        // 在主线程直接从 64K FontTable 的 [slot + 24] 读取 glyphPtr，绕过栈帧、Pair 写出、sub_1406E8A60 与堆节点二次解引用。
         internal static void EmitFontGlyphLookupStub(X64Emitter e, nint statePtr)
         {
             var lblFallback   = e.DefineLabel();
@@ -2362,7 +2350,7 @@ public sealed partial class PerformanceOptimization
             e.Cmp32Mem(Reg64.Rax, Reg64.R10, OFF_MAIN_THREAD_ID);
             e.Jcc(CondCode.Ne, lblFallback);
 
-            // Require loaded font bit (Flags & 2 != 0); let ASCII direct-array fonts (Flags & 4 != 0 && edx <= 0xFF) use original O(1) indexing.
+            // 需字体已加载（Flags & 2 != 0）；ASCII 直查数组字体（Flags & 4 != 0 && edx <= 0xFF）交回原生 O(1) 索引。
             e.Load8ZeroExtend(Reg64.Rax, Reg64.R8, 0x1A2);
             e.Test32Imm(Reg64.Rax, 0x02);
             e.Jcc(CondCode.E, lblFallback);
@@ -2372,7 +2360,7 @@ public sealed partial class PerformanceOptimization
             e.Jcc(CondCode.Be, lblFallback);
 
             e.Bind(lblProbeCache);
-            e.Load64(Reg64.R9, Reg64.R8, 0x180); // r9 = mapPtr
+            e.Load64(Reg64.R9, Reg64.R8, 0x180); // FontEntry+0x180 为字形 unordered_map*
             e.Test64(Reg64.R9, Reg64.R9);
             e.Jcc(CondCode.E, lblFallback);
 
@@ -2424,9 +2412,9 @@ public sealed partial class PerformanceOptimization
             e.JmpMem64(Reg64.R10, OFF_FONT_GLYPH_TARGET_FN);
         }
 
-        // 4: Font kerning lookup fast path for sub_14064F150(FontMgr* rcx, uint32 prev edx, uint32 cur r8d, FontEntry* r9, KerningEntry* [rsp+0x28]).
-        // Tier 1 (all threads): dynamic O(1) sorted-table first/last char1 bounds reject (eliminates 100% of CJK/Kana/Fullwidth 15-step binary searches).
-        // Tier 2 (main thread): 32K 2-probe self-validating flat cache for ASCII/Latin/digit/mixed pairs (caches both hits and misses).
+        // 4：sub_14064F150(FontMgr* rcx, uint32 prev edx, uint32 cur r8d, FontEntry* r9, KerningEntry* [rsp+0x28]) 字距查找快速路径。
+        // 一级（全线程）：O(1) 有序表首尾 char1 范围快拒，过滤 CJK/假名/全角的 15 步二分。
+        // 二级（主线程）：32K 双探测自校验扁平缓存，同时缓存命中与未命中。
         internal static void EmitFontKerningStub(X64Emitter e, nint statePtr)
         {
             var lblJumpOrig         = e.DefineLabel();
@@ -2450,7 +2438,7 @@ public sealed partial class PerformanceOptimization
             e.Cmp32Mem(Reg64.Rax, Reg64.R10, OFF_MAIN_THREAD_ID);
             e.Jcc(CondCode.E, lblMainThread);
 
-            // Off-main-thread path: Tier-1 dynamic sorted-table bounds check only (zero shared mutable cache).
+            // 非主线程仅执行一级有序表边界快拒（不访问共享可变缓存）。
             e.LockInc64Mem(Reg64.R10, OFF_KERNING_IN_FLIGHT);
             e.Inc64Mem(Reg64.R10, OFF_KERNING_TOTAL_COUNT);
             e.Load32(Reg64.Rax, Reg64.R9, 0x15C);
@@ -2476,7 +2464,7 @@ public sealed partial class PerformanceOptimization
             e.Xor32(Reg64.Rax, Reg64.Rax);
             e.Ret();
 
-            // Main-thread path: Tier-1 bounds check -> Tier-2 32K 2-probe flat cache.
+            // 主线程：先一级边界快拒，再查二级 32K 双探测扁平缓存。
             e.Bind(lblMainThread);
             e.Inc64Mem(Reg64.R10, OFF_KERNING_TOTAL_COUNT);
             e.Load32(Reg64.Rax, Reg64.R9, 0x15C);
@@ -2497,14 +2485,13 @@ public sealed partial class PerformanceOptimization
             e.Cmp32MemImm(Reg64.R10, OFF_KERNING_CACHE_ENABLED, 0);
             e.Jcc(CondCode.E, lblJumpOrig);
 
-            // Spill original rcx into caller home slot [rsp+0x08]; pack rawPairLE = ((ulong)r8d << 32) | edx into rcx.
+            // 将原 rcx 暂存至调用方 home 槽 [rsp+0x08]，在 rcx 打包 rawPairLE = ((ulong)r8d << 32) | edx。
             e.Store64(Reg64.Rsp, 0x08, Reg64.Rcx);
             e.Mov32(Reg64.Rcx, Reg64.R8);
             e.Shl64(Reg64.Rcx, 32);
             e.Mov32(Reg64.Rax, Reg64.Rdx);
             e.Or64(Reg64.Rcx, Reg64.Rax);
 
-            // Hash (r11 = kerningTable, rcx = rawPairLE) into 32,768 32-byte slots (>> 49 << 5).
             e.Mov64(Reg64.Rax, Reg64.Rcx);
             e.Xor64(Reg64.Rax, Reg64.R11);
             e.MovImm64(Reg64.Rdx, unchecked((long)0x9E3779B97F4A7C15UL));
@@ -2512,9 +2499,9 @@ public sealed partial class PerformanceOptimization
             e.Shr64(Reg64.Rax, 49);
             e.Shl64(Reg64.Rax, 5);
             e.Load64(Reg64.Rdx, Reg64.R10, OFF_KERNING_TABLE_PTR);
-            e.Add64(Reg64.Rax, Reg64.Rdx); // rax = slot0Ptr
+            e.Add64(Reg64.Rax, Reg64.Rdx);
 
-            e.Load32(Reg64.Rdx, Reg64.R9, 0x15C); // edx = tableCount
+            e.Load32(Reg64.Rdx, Reg64.R9, 0x15C);
             e.Cmp64Mem(Reg64.R11, Reg64.Rax, 0);
             e.Jcc(CondCode.Ne, lblSlot1);
             e.Cmp64Mem(Reg64.Rcx, Reg64.Rax, 8);
@@ -2565,7 +2552,7 @@ public sealed partial class PerformanceOptimization
             e.Xor32(Reg64.Rax, Reg64.Rax);
             e.Ret();
 
-            // Cold pair miss: 7 pushes (56B) + sub rsp, 0x30 (48B) = 104B => 16B aligned before call, [rsp+0x20] = 5th arg.
+            // 冷未命中：7 次 push（56B）+ sub rsp, 0x30（48B）= 104B，调用前 16B 对齐，[rsp+0x20] 传第 5 参数。
             e.Bind(lblCacheMissCall);
             e.Push(Reg64.Rbx);
             e.Push(Reg64.Rsi);
@@ -2576,16 +2563,16 @@ public sealed partial class PerformanceOptimization
             e.Push(Reg64.R15);
             e.SubImm64(Reg64.Rsp, 0x30);
 
-            e.Mov64(Reg64.Rbx, Reg64.Rax);                     // rbx = slot0Ptr
-            e.Mov64(Reg64.R12, Reg64.R10);                     // r12 = statePtr
-            e.Mov64(Reg64.R13, Reg64.R11);                     // r13 = kerningTable
-            e.Mov64(Reg64.R14, Reg64.Rcx);                     // r14 = rawPairLE
-            e.Load32(Reg64.R15, Reg64.R9, 0x15C);              // r15d = tableCount
-            e.Load32(Reg64.Rdi, Reg64.R10, OFF_FONT_GENERATION); // edi = generation
+            e.Mov64(Reg64.Rbx, Reg64.Rax);
+            e.Mov64(Reg64.R12, Reg64.R10);
+            e.Mov64(Reg64.R13, Reg64.R11);
+            e.Mov64(Reg64.R14, Reg64.Rcx);
+            e.Load32(Reg64.R15, Reg64.R9, 0x15C);
+            e.Load32(Reg64.Rdi, Reg64.R10, OFF_FONT_GENERATION);
 
-            e.Load64(Reg64.Rcx, Reg64.Rsp, 0x70);              // restore original rcx from [orig_rsp + 0x08]
-            e.Mov32(Reg64.Rdx, Reg64.R14);                     // edx = prevChar (low 32 bits of rawPairLE)
-            e.Store64(Reg64.Rsp, 0x20, Reg64.R13);             // 5th arg [callee_rsp + 0x28] = kerningTable
+            e.Load64(Reg64.Rcx, Reg64.Rsp, 0x70);  // 从 [orig_rsp + 0x08] 恢复原 rcx
+            e.Mov32(Reg64.Rdx, Reg64.R14);
+            e.Store64(Reg64.Rsp, 0x20, Reg64.R13); // 第 5 参数 [callee_rsp + 0x28] = kerningTable
             e.CallMem64(Reg64.R12, OFF_KERNING_ORIG_TRAMPOLINE);
 
             e.Cmp32Mem(Reg64.Rdi, Reg64.R12, OFF_FONT_GENERATION);
@@ -2630,8 +2617,8 @@ public sealed partial class PerformanceOptimization
             e.JmpMem64(Reg64.R10, OFF_KERNING_ORIG_TRAMPOLINE);
         }
 
-        // 5A: O(1) live-validated slot hint fast path for AtkUnitManager::GetAddonById(AtkUnitManager* rcx, uint16 id dx).
-        // Addon IDs (+0x1E4) are strictly unique in AllLoadedUnitsList (+0x6908, count at +0x7108); hint slot is verified live against list[idx]->Id.
+        // 5A：AtkUnitManager::GetAddonById(AtkUnitManager* rcx, uint16 id dx) 的 O(1) 实时校验槽位提示路径。
+        // AllLoadedUnitsList（+0x6908，数量位于 +0x7108）中 Addon ID（+0x1E4）唯一；命中前实时核对 list[idx]->Id。
         internal static void EmitAddonByIDStub(X64Emitter e, nint statePtr)
         {
             var lblFallback     = e.DefineLabel();
@@ -2711,8 +2698,8 @@ public sealed partial class PerformanceOptimization
             e.JmpMem64(Reg64.R10, OFF_ADDON_BY_ID_ORIG_TRAMPOLINE);
         }
 
-        // 5B: QWORD-packed prefix scan for AtkUnitManager::GetAddonByName(AtkUnitManager* rcx, const char* rdx, int index r8d).
-        // Safely packs up to 8 query bytes stopping at '\0' (zero page-boundary overread), then rejects non-matching addons in one 64-bit masked compare.
+        // 5B：AtkUnitManager::GetAddonByName(AtkUnitManager* rcx, const char* rdx, int index r8d) 的 8 字节前缀快筛。
+        // 遇 '\0' 即停打包最多 8 字节（防跨页越界读），以单次 64 位掩码比较排除不匹配窗体。
         internal static void EmitAddonByNameStub(X64Emitter e, nint statePtr, int origTrampolineOffset)
         {
             var lblFallback       = e.DefineLabel();
@@ -2762,12 +2749,12 @@ public sealed partial class PerformanceOptimization
             e.Push(Reg64.R13);
             e.Push(Reg64.R14);
 
-            e.Mov32(Reg64.Rbx, Reg64.Rax);     // ebx = clamped count (1..256)
+            e.Mov32(Reg64.Rbx, Reg64.Rax);
             e.Mov64(Reg64.Rdi, Reg64.Rcx);
-            e.AddImm64(Reg64.Rdi, 0x6908);     // rdi = &AllLoadedUnitsList.Entries[0]
-            e.Mov64(Reg64.Rsi, Reg64.Rdx);     // rsi = namePtr
+            e.AddImm64(Reg64.Rdi, 0x6908);
+            e.Mov64(Reg64.Rsi, Reg64.Rdx);
 
-            // Pack up to 8 bytes of namePtr stopping at '\0' -> r10 = queryPrefix64, r11 = queryMask64, edx = lenGe8.
+            // 打包最多 8 字节直至 '\0'：r10=前缀、r11=掩码、edx=长度是否 >= 8。
             e.Xor32(Reg64.R10, Reg64.R10);
             e.Xor32(Reg64.R11, Reg64.R11);
             e.Xor32(Reg64.Rcx, Reg64.Rcx);
@@ -2793,7 +2780,7 @@ public sealed partial class PerformanceOptimization
             e.Xor32(Reg64.Rdx, Reg64.Rdx);
 
             e.Bind(lblPackDone);
-            e.Xor32(Reg64.Rcx, Reg64.Rcx); // ecx = slot index i
+            e.Xor32(Reg64.Rcx, Reg64.Rcx);
 
             e.Bind(lblScanLoop);
             e.Load64Indexed8(Reg64.R9, Reg64.Rdi, Reg64.Rcx);
@@ -2866,10 +2853,8 @@ public sealed partial class PerformanceOptimization
             e.JmpMem64(Reg64.R10, origTrampolineOffset);
         }
 
-        // 6: O(1) self-validating slot-hint fast path for AtkUnitBase/AtkComponentBase Get*NodeById family
-        // (0x673940, 0x6740B0, 0x674110, 0x673A60, 0x673AF0/0x6E61C0; 13,166+ static call sites).
-        // Each 16-byte hint slot stores { UldObjectsPtr, NodeID, SlotIndex, CachedCount } and is verified live against
-        // uldObjects->NodeCount and uldObjects->NodeList[SlotIndex]->NodeId before applying the function's exact type filter.
+        // 6：AtkUnitBase/AtkComponentBase Get*NodeById 系列（0x673940、0x6740B0、0x674110、0x673A60、0x673AF0/0x6E61C0）的 O(1) 自校验槽位提示路径。
+        // 每条 16 字节提示槽存 { UldObjectsPtr, NodeID, SlotIndex, CachedCount }，使用前实时校验 NodeCount 与 NodeList[SlotIndex]->NodeId 再执行类型过滤。
         internal static void EmitNodeByIDStub
         (
             X64Emitter     e,
@@ -2902,17 +2887,16 @@ public sealed partial class PerformanceOptimization
             e.Test32(Reg64.Rdx, Reg64.Rdx);
             e.Jcc(CondCode.E, lblRetZero);
 
-            e.Load64(Reg64.R8, Reg64.Rcx, 0x38); // r8 = uldObjects
+            e.Load64(Reg64.R8, Reg64.Rcx, 0x38); // +0x38 = UldObjects*（+0x04 数量，+0x08 NodeList）
             e.Test64(Reg64.R8, Reg64.R8);
             e.Jcc(CondCode.E, lblRetZero);
-            e.Load32(Reg64.R9, Reg64.R8, 4);     // r9d = nodeCount
+            e.Load32(Reg64.R9, Reg64.R8, 4);
             e.Test32(Reg64.R9, Reg64.R9);
             e.Jcc(CondCode.E, lblRetZero);
-            e.Load64(Reg64.R11, Reg64.R8, 8);    // r11 = nodeList
+            e.Load64(Reg64.R11, Reg64.R8, 8);
             e.Test64(Reg64.R11, Reg64.R11);
             e.Jcc(CondCode.E, lblRetZero);
 
-            // Compute 32K direct-mapped 16-byte hint slot in rcx: (((ulong)(uint)edx << 32) ^ (ulong)r8) * Fib64 >> 49 << 4.
             e.Mov32(Reg64.Rax, Reg64.Rdx);
             e.Shl64(Reg64.Rax, 32);
             e.Xor64(Reg64.Rax, Reg64.R8);
@@ -2921,7 +2905,7 @@ public sealed partial class PerformanceOptimization
             e.Shr64(Reg64.Rax, 49);
             e.Shl64(Reg64.Rax, 4);
             e.Load64(Reg64.Rcx, Reg64.R10, OFF_NODE_HINT_TABLE_PTR);
-            e.Add64(Reg64.Rcx, Reg64.Rax); // rcx = slotPtr
+            e.Add64(Reg64.Rcx, Reg64.Rax);
 
             e.Cmp32Imm(Reg64.R9, 0xFFFF);
             e.Jcc(CondCode.A, lblLinearScan);
@@ -3046,12 +3030,11 @@ public sealed partial class PerformanceOptimization
             e.JmpMem64(Reg64.R10, origTrampolineOffset);
         }
 
-        // 7: AtkTextNode::SetText call-site fast path at 0x6610B2 -> sub_140664750 (ResizeNodeToText).
-        // ABI contract at 0x6610B2: RCX = AtkTextNode*, R14B = v6 (0 iff sub_140089670 just proved string unchanged;
-        // callee-saved R14 is tested again by SetText at 0x6610C0 and MUST remain untouched).
-        // Hashes every input read by sub_140664750/sub_1406649A0 (2x2 transform +0x60..0x6F, Width|Height +0xA0..0xA3,
-        // Utf8String pointer & null-terminated C-string bytes up to 256B, spacing/font +0x162..0x165, +0x16C,
-        // TextFlags +0x170..0x171, dword_142AA82E0 global scale, and FontGeneration) to skip redundant full glyph/kerning layout.
+        // 7：AtkTextNode::SetText 调用点（0x6610B2 -> sub_140664750 ResizeNodeToText）快速路径。
+        // ABI 约束：RCX = AtkTextNode*，R14B = v6（为 0 表示 sub_140089670 判定文本未变；SetText 在 0x6610C0 复检非易失寄存器 R14，严禁破坏）。
+        // 对 sub_140664750/sub_1406649A0 读取的全部输入求哈希（2x2 变换 +0x60..0x6F、宽高 +0xA0..0xA3、
+        // Utf8String 指针与 <=256B 内容、字距/字体 +0x162..0x165/+0x16C、TextFlags +0x170..0x171、全局缩放 dword_142AA82E0 及 FontGeneration），
+        // 以跳过冗余字形排版。
         internal static void EmitSetTextResizeStub(X64Emitter e, nint statePtr)
         {
             var lblTailOriginal    = e.DefineLabel();
@@ -3073,7 +3056,7 @@ public sealed partial class PerformanceOptimization
 
             e.Inc64Mem(Reg64.R10, OFF_TEXT_RESIZE_TOTAL_COUNT);
 
-            // Only eligible to skip when SetText proved v6 (r14b) == 0 and both current dimensions are > 1px (loaded font).
+            // 仅当 SetText 判定 v6（r14b）== 0 且当前宽高均 > 1px（字体已就绪）时允许跳过。
             e.Mov32(Reg64.Rax, Reg64.R14);
             e.Test32Imm(Reg64.Rax, 0xFF);
             e.Jcc(CondCode.Ne, lblMeasureAndStore);
@@ -3098,7 +3081,7 @@ public sealed partial class PerformanceOptimization
             e.Bind(lblRet);
             e.Ret();
 
-            // Miss or changed text: 1 push (8B) + 8B return addr = 16B aligned; sub rsp, 0x20 provides x64 shadow space.
+            // 未命中或文本变更：1 次 push（8B）+ 8B 返回地址 = 16B 对齐，sub rsp, 0x20 提供影子空间。
             e.Bind(lblMeasureAndStore);
             e.Push(Reg64.Rbx);
             e.SubImm64(Reg64.Rsp, 0x20);
@@ -3129,8 +3112,8 @@ public sealed partial class PerformanceOptimization
             e.Bind(lblTailOriginal);
             e.JmpMem64(Reg64.R10, OFF_TEXT_RESIZE_TARGET_FN);
 
-            // Leaf hash helper: inputs RCX = AtkTextNode*, R10 = statePtr (both preserved).
-            // Returns RAX = non-zero StateHash (or 0 if uncacheable/empty/>256B), R9 = 16-byte slotPtr in TextResizeTable.
+            // 叶子哈希例程：输入并保留 RCX = AtkTextNode*、R10 = statePtr；
+            // 返回 RAX = 非零 StateHash（不可缓存/空串/>256B 返回 0）、R9 = TextResizeTable 的 16B 槽指针。
             e.Bind(lblHashRoutine);
             var lblStrLoop     = e.DefineLabel();
             var lblStrDone     = e.DefineLabel();
@@ -3206,7 +3189,6 @@ public sealed partial class PerformanceOptimization
             e.MovImm32(Reg64.Rax, 1);
 
             e.Bind(lblHashNonZero);
-            // Compute 16K direct-mapped 16-byte slot in r9: (rcx * Fib64 >> 50) << 4 + TextResizeTablePtr.
             e.Mov64(Reg64.R9, Reg64.Rcx);
             e.Imul64(Reg64.R9, Reg64.R11);
             e.Shr64(Reg64.R9, 50);

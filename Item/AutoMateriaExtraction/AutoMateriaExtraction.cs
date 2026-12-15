@@ -1,9 +1,5 @@
-using Dalamud.Game.ClientState.Conditions;
-using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
-using FFXIVClientStructs.FFXIV.Client.UI;
-using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Info.Game.Data;
@@ -17,7 +13,6 @@ using OmniToolbox.Common.Module.Models;
 using OmniToolbox.Equipment;
 using OmniToolbox.Notifications;
 using OmniToolbox.Operations;
-using TreeTools.Threading;
 using Item = Lumina.Excel.Sheets.Item;
 
 namespace OmniToolbox.TreePublic;
@@ -50,23 +45,36 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
     private readonly Settings config;
     private readonly IFeatureAccess access;
     private readonly EquipmentOperation operation;
+    private readonly AutoEquipmentTaskRunner autoRunner;
     private readonly Queue<Candidate> candidates = [];
-    private TaskHelper? tasks;
     private Candidate? pending;
     private bool submitted;
     private bool extractedAny;
-    private bool autoTriggered;
-    private bool wasInDuty;
     private long submittedAt;
     private long rejectSinceTick;
-    private long idleSinceTick;
-    private long autoCooldownUntilTick;
 
     public AutoMateriaExtraction(Settings config, IFeatureAccess access, EquipmentOperationCoordinator coordinator)
     {
         this.config = config;
         this.access = access;
         operation = new(nameof(AutoMateriaExtraction), access, coordinator);
+        autoRunner = new(
+            operation,
+            AUTO_PRIORITY,
+            AUTO_POLL_INTERVAL_MS,
+            TASK_TIMEOUT_MS,
+            "AutoMateriaExtraction update registration failed.",
+            () => IsEnabled,
+            () => Activation.IsStopping,
+            () => IsAutomationRunning?.Invoke() == true,
+            () => Finish(submitted ? OperationState.Unconfirmed : OperationState.Failed, "timeout"),
+            () => Finish(submitted ? OperationState.Unconfirmed : OperationState.Failed, "execution_failed"),
+            () => Finish(OperationState.Cancelled, "module_stopping"),
+            () => Finish(OperationState.Cancelled, "cancelled"),
+            HasPendingExtractionWork,
+            EvaluateAutoDispatch,
+            () => TryStart(config.ExtractEquipped, config.ExtractArmory, config.ExtractInventory, true, out _, out _),
+            HasAutoExtractionCandidate);
     }
 
     public Func<bool>? IsAutomationRunning { get; set; }
@@ -85,46 +93,17 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
     {
         if (!access.CanUsePrivateFeature(out var reason))
             throw new InvalidOperationException(reason);
-        tasks = new() { RetryIntervalMS = 100, TimeoutMS = 600_000 };
-        activation.Add(tasks);
-        tasks.TaskTimeout += _ => Finish(submitted ? OperationState.Unconfirmed : OperationState.Failed, "timeout");
-        tasks.TaskGetException += _ => Finish(submitted ? OperationState.Unconfirmed : OperationState.Failed, "execution_failed");
-        activation.OnStopping(() => Finish(OperationState.Cancelled, "module_stopping"));
-        wasInDuty = EquipmentOperation.IsInDuty();
         rejectSinceTick = 0;
-        idleSinceTick = 0;
-        autoCooldownUntilTick = 0;
-        operation.RegisterAutoParticipant(AUTO_PRIORITY, HasPendingAutoWork);
-        activation.OnStopping(() =>
-        {
-            operation.UnregisterAutoParticipant();
-            FrameworkManager.Instance().Unreg(OnAutoUpdate);
-        });
-        if (!FrameworkManager.Instance().Reg(OnAutoUpdate, AUTO_POLL_INTERVAL_MS))
-        {
-            operation.UnregisterAutoParticipant();
-            throw new InvalidOperationException("AutoMateriaExtraction update registration failed.");
-        }
+        autoRunner.Start(activation);
     }
 
     protected override void OnStop()
     {
-        operation.UnregisterAutoParticipant();
-        tasks = null;
-        wasInDuty = false;
+        autoRunner.Stop();
         rejectSinceTick = 0;
-        idleSinceTick = 0;
-        autoCooldownUntilTick = 0;
-        autoTriggered = false;
     }
 
-    protected override bool OnInterruptAutomation()
-    {
-        if (!IsBusy)
-            return false;
-        Finish(OperationState.Cancelled, "cancelled");
-        return true;
-    }
+    protected override bool OnInterruptAutomation() => autoRunner.InterruptAutomation();
 
     public override bool HasSettings => true;
 
@@ -160,7 +139,7 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
         }
 
         if (changed)
-            autoCooldownUntilTick = 0;
+            autoRunner.ResetCooldown();
 
         return changed;
     }
@@ -172,7 +151,7 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
         config.ExtractEquipped = true;
         config.ExtractArmory = true;
         config.ExtractInventory = true;
-        autoCooldownUntilTick = 0;
+        autoRunner.ResetCooldown();
         return true;
     }
 
@@ -226,6 +205,7 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
             error = "invalid_scope";
             return false;
         }
+        var tasks = autoRunner.Tasks;
         if (tasks is null || tasks.IsDisposed || tasks.IsBusy ||
             (DalamudServices.ClientState.IsLoggedIn && !IsExtractionUnlocked()))
         {
@@ -243,7 +223,7 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
             return false;
         try
         {
-            autoTriggered = isAuto;
+            autoRunner.MarkAutoTriggered(isAuto);
             candidates.Clear();
             pending = null;
             submitted = false;
@@ -301,7 +281,7 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
         {
             if (!candidates.TryDequeue(out pending))
             {
-                if (extractedAny && !IsExtractSettled())
+                if (extractedAny && !AutoEquipmentTaskRunner.IsPlayerSettled())
                     return false;
                 Finish(OperationState.Succeeded);
                 return true;
@@ -356,103 +336,31 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
         return false;
     }
 
-    private void OnAutoUpdate(IFramework framework)
+    private bool HasAutoExtractionCandidate()
     {
-        if (Activation.IsStopping || DalamudServices.IsUnloading || tasks is not { IsDisposed: false, IsBusy: false })
-        {
-            idleSinceTick = 0;
-            return;
-        }
-
-        var inDuty = EquipmentOperation.IsInDuty();
-        if (inDuty)
-        {
-            wasInDuty = true;
-            idleSinceTick = 0;
-            return;
-        }
-
-        var now = Environment.TickCount64;
-        if (wasInDuty)
-        {
-            wasInDuty = false;
-            autoCooldownUntilTick = 0;
-            idleSinceTick = 0;
-        }
-
-        if ((!config.ExtractEquipped && !config.ExtractArmory && !config.ExtractInventory) ||
-            IsBusy || operation.IsCoordinatorBusy || operation.IsAutoCoolingDown ||
-            IsAutomationRunning?.Invoke() == true ||
-            !EquipmentOperation.IsIdleForAutomation() ||
-            IsEquipmentWindowBusy())
-        {
-            idleSinceTick = 0;
-            return;
-        }
-
-        var conditions = Conditions.Instance();
-        var inventory = InventoryManager.Instance();
-        if (!IsExtractionUnlocked() || conditions == null || !conditions->HasPermission(133) || inventory == null ||
-            !HasExtractableCandidate(inventory, config.ExtractEquipped, config.ExtractArmory, config.ExtractInventory))
-        {
-            idleSinceTick = 0;
-            return;
-        }
-
-        if (operation.HasHigherPriorityAutoPending(AUTO_PRIORITY))
-        {
-            idleSinceTick = 0;
-            return;
-        }
-
-        if (idleSinceTick == 0)
-        {
-            idleSinceTick = now;
-            return;
-        }
-
-        if (now - idleSinceTick < AUTO_IDLE_DELAY_MS || now < autoCooldownUntilTick)
-            return;
-
-        if (inventory->GetEmptySlotsInBag() == 0)
-        {
-            autoCooldownUntilTick = now + AUTO_RETRY_COOLDOWN_MS;
-            return;
-        }
-
-        idleSinceTick = 0;
-        if (!TryStart(config.ExtractEquipped, config.ExtractArmory, config.ExtractInventory, true, out _, out _))
-            autoCooldownUntilTick = now + AUTO_RETRY_COOLDOWN_MS;
-    }
-
-    private bool HasPendingAutoWork()
-    {
-        if (!IsEnabled || Activation.IsStopping || DalamudServices.IsUnloading ||
-            tasks is not { IsDisposed: false, IsBusy: false })
-            return false;
-        if (EquipmentOperation.IsInDuty() || Environment.TickCount64 < autoCooldownUntilTick)
-            return false;
-        if ((!config.ExtractEquipped && !config.ExtractArmory && !config.ExtractInventory) ||
-            IsEquipmentWindowBusy())
+        if (!config.ExtractEquipped && !config.ExtractArmory && !config.ExtractInventory)
             return false;
 
         var conditions = Conditions.Instance();
         var inventory = InventoryManager.Instance();
         return IsExtractionUnlocked() && conditions != null && conditions->HasPermission(133) && inventory != null &&
-               inventory->GetEmptySlotsInBag() > 0 &&
                HasExtractableCandidate(inventory, config.ExtractEquipped, config.ExtractArmory, config.ExtractInventory);
     }
 
-    private static bool IsEquipmentWindowBusy()
+    private static AutoDispatchAction EvaluateAutoDispatch()
     {
-        var materialize = Addons.Materialize;
-        var dialog = Addons.MaterializeDialog;
-        if ((materialize != null && materialize->IsVisible) || (dialog != null && dialog->IsVisible))
-            return true;
-        if (Addons.Repair != null && Addons.Repair->IsVisible)
-            return true;
-        var repairAgent = AgentRepair.Instance();
-        return repairAgent != null && repairAgent->RepairAutoAddonId != 0;
+        var inventory = InventoryManager.Instance();
+        return inventory == null || inventory->GetEmptySlotsInBag() == 0
+            ? AutoDispatchAction.Cooldown
+            : AutoDispatchAction.Dispatch;
+    }
+
+    private bool HasPendingExtractionWork()
+    {
+        if (!HasAutoExtractionCandidate())
+            return false;
+        var inventory = InventoryManager.Instance();
+        return inventory != null && inventory->GetEmptySlotsInBag() > 0;
     }
 
     private static bool TrySubmitExtraction(Candidate candidate)
@@ -473,30 +381,10 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
 
     private static bool IsAbleToExtract()
     {
-        if (!IsExtractSettled() || LocalPlayerState.Instance().IsMoving)
+        if (!AutoEquipmentTaskRunner.IsPlayerSettled() || LocalPlayerState.Instance().IsMoving)
             return false;
         var conditions = Conditions.Instance();
         return conditions != null && conditions->HasPermission(133);
-    }
-
-    private static bool IsExtractSettled()
-    {
-        if (!UIModule.IsScreenReady() || GameState.IsInPVPInstance)
-            return false;
-
-        var condition = DalamudServices.Condition;
-        if (condition[ConditionFlag.Mounted] || condition[ConditionFlag.RidingPillion] ||
-            condition[ConditionFlag.Gathering] || condition[ConditionFlag.Crafting] ||
-            condition[ConditionFlag.Occupied39] || condition[ConditionFlag.Occupied] ||
-            condition[ConditionFlag.OccupiedInEvent] || condition[ConditionFlag.OccupiedInQuestEvent] ||
-            condition[ConditionFlag.MeldingMateria] || condition.IsCasting)
-            return false;
-
-        if (DalamudServices.ObjectTable.LocalPlayer is not { IsDead: false, IsCasting: false })
-            return false;
-
-        var actionManager = ActionManager.Instance();
-        return actionManager != null && actionManager->AnimationLock <= 0;
     }
 
     private static bool IsExtractionUnlocked()
@@ -541,20 +429,13 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
 
     private void Finish(OperationState state, string error = "")
     {
-        var wasAuto = autoTriggered;
-        autoTriggered = false;
-        tasks?.Abort();
+        autoRunner.Tasks?.Abort();
         candidates.Clear();
         pending = null;
         submitted = false;
         rejectSinceTick = 0;
         extractedAny = false;
-        if (wasAuto)
-        {
-            idleSinceTick = 0;
-            if (state != OperationState.Succeeded)
-                autoCooldownUntilTick = Environment.TickCount64 + AUTO_FAILURE_COOLDOWN_MS;
-        }
+        autoRunner.CompleteAutoAttempt(state);
         operation.Complete(state, error);
     }
 
@@ -622,10 +503,8 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
     private const uint EXTRACT_MATERIA_UNLOCK_LINK = 13;
     private const int AUTO_PRIORITY = 2;
     private const uint AUTO_POLL_INTERVAL_MS = 500;
-    private const long AUTO_IDLE_DELAY_MS = 2_500;
+    private const int TASK_TIMEOUT_MS = 600_000;
     private const long EXTRACTION_REJECT_TIMEOUT_MS = 5_000;
-    private const long AUTO_RETRY_COOLDOWN_MS = 15_000;
-    private const long AUTO_FAILURE_COOLDOWN_MS = 60_000;
 
     #endregion
 }

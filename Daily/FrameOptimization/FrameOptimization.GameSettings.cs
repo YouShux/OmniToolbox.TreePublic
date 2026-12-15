@@ -219,17 +219,8 @@ public sealed partial class FrameOptimization
                 allowTemporalShimOverride && graphics->GraphicsRezoUpscaleType == 2;
         }
 
-        private static uint? TryReadSystemOption(string key)
-        {
-            try
-            {
-                return DalamudServices.GameConfig.System.TryGetUInt(key, out var value) ? value : null;
-            }
-            catch
-            {
-                return null;
-            }
-        }
+        private static uint? TryReadSystemOption(string key) =>
+            DalamudServices.GameConfig.System.TryGetUInt(key, out var value) ? value : null;
 
         private static bool TryWriteSystemOption
         (

@@ -10,7 +10,7 @@ public sealed partial class RealItemIcon
 {
     private sealed unsafe class RealItemIconShopHandler
     {
-        // All AtkValue counts and slot indices are verified directly against CN ffxiv_dx11.exe.i64.
+        // 以下 AtkValue 总数与槽位索引均直接核对自国服 ffxiv_dx11.exe.i64。
         private static readonly Dictionary<string, ShopLayout> Layouts = new(StringComparer.Ordinal)
         {
             ["ShopExchangeCurrency"]    = new(3325, CountIndex: 4,   MaxItems: 122, ItemIDStartIndex: 1066, IconStartIndex: 212, Stride: 1),

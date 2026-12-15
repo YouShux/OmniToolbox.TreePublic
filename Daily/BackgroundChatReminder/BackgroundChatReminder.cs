@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Runtime.InteropServices;
 using Dalamud.Game.Chat;
 using Dalamud.Game.Text;
 using Dalamud.Plugin.Services;
@@ -99,49 +97,9 @@ public sealed unsafe partial class BackgroundChatReminder : OmniModuleBase
         if (message.LogKind is XivChatType.TellIncoming && config.EnableFlashOnTell ||
             (message.LogKind is XivChatType.Party or XivChatType.CrossParty) && config.EnableFlashOnParty)
         {
-            FlashTaskbar();
+            Win32Interop.FlashCurrentProcessTaskbar(uint.MaxValue);
         }
     }
-
-    private static void FlashTaskbar()
-    {
-        var window = Process.GetCurrentProcess().MainWindowHandle;
-        if (window == nint.Zero || Environment.OSVersion.Version.Major < 5)
-        {
-            return;
-        }
-
-        var info = new FlashWindowInfo
-        {
-            Size = (uint)Marshal.SizeOf<FlashWindowInfo>(),
-            Window = window,
-            Flags = FLASH_ALL | FLASH_TIMER_NO_FOREGROUND,
-            Count = uint.MaxValue
-        };
-        FlashWindowEx(ref info);
-    }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool FlashWindowEx(ref FlashWindowInfo info);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct FlashWindowInfo
-    {
-        public uint Size;
-        public nint Window;
-        public uint Flags;
-        public uint Count;
-        public uint Timeout;
-    }
-
-    #region 常量
-
-    private const uint FLASH_ALL = 3;
-
-    private const uint FLASH_TIMER_NO_FOREGROUND = 12;
-
-    #endregion
 
     public sealed class Settings
     {

@@ -75,7 +75,7 @@ public sealed partial class AutoMemoryCleanup
             var token = nint.Zero;
             try
             {
-                if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, out token) || token == nint.Zero)
+                if (!OpenProcessToken(Win32Interop.GetCurrentProcess(), TOKEN_QUERY, out token) || token == nint.Zero)
                 {
                     return false;
                 }
@@ -112,11 +112,11 @@ public sealed partial class AutoMemoryCleanup
                 status = default;
             }
 
-            var counters = new ProcessMemoryCountersEx
+            var counters = new Win32Interop.ProcessMemoryCountersEx
             {
-                Size = (uint)sizeof(ProcessMemoryCountersEx)
+                Size = (uint)sizeof(Win32Interop.ProcessMemoryCountersEx)
             };
-            if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, counters.Size))
+            if (!Win32Interop.K32GetProcessMemoryInfo(Win32Interop.GetCurrentProcess(), &counters, counters.Size))
             {
                 counters = default;
             }
@@ -152,7 +152,7 @@ public sealed partial class AutoMemoryCleanup
             if (!cancellationToken.IsCancellationRequested &&
                 (requestedRegions & CleanupRegion.ProcessWorkingSet) != 0)
             {
-                if (SetProcessWorkingSetSizeEx(GetCurrentProcess(), new nint(-1), new nint(-1), 0U))
+                if (SetProcessWorkingSetSizeEx(Win32Interop.GetCurrentProcess(), new nint(-1), new nint(-1), 0U))
                 {
                     executed |= CleanupRegion.ProcessWorkingSet;
                 }
@@ -298,7 +298,7 @@ public sealed partial class AutoMemoryCleanup
             var token = nint.Zero;
             try
             {
-                if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out token) ||
+                if (!OpenProcessToken(Win32Interop.GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out token) ||
                     token == nint.Zero)
                 {
                     return false;
@@ -348,22 +348,6 @@ public sealed partial class AutoMemoryCleanup
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct ProcessMemoryCountersEx
-        {
-            public uint  Size;
-            public uint  PageFaultCount;
-            public nuint PeakWorkingSetSize;
-            public nuint WorkingSetSize;
-            public nuint QuotaPeakPagedPoolUsage;
-            public nuint QuotaPagedPoolUsage;
-            public nuint QuotaPeakNonPagedPoolUsage;
-            public nuint QuotaNonPagedPoolUsage;
-            public nuint PagefileUsage;
-            public nuint PeakPagefileUsage;
-            public nuint PrivateUsage;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
         private struct SystemFileCacheInformation
         {
             public nuint CurrentSize;
@@ -392,9 +376,6 @@ public sealed partial class AutoMemoryCleanup
             public uint Attributes;
         }
 
-        [DllImport("kernel32.dll", ExactSpelling = true)]
-        private static extern nint GetCurrentProcess();
-
         [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool CloseHandle(nint handle);
@@ -402,15 +383,6 @@ public sealed partial class AutoMemoryCleanup
         [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GlobalMemoryStatusEx(MemoryStatusEx* buffer);
-
-        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool K32GetProcessMemoryInfo
-        (
-            nint                     process,
-            ProcessMemoryCountersEx* counters,
-            uint                     size
-        );
 
         [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]

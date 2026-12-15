@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using Dalamud.Hooking;
+using FFXIVClientStructs.FFXIV.Client.System.File;
 using FFXIVClientStructs.FFXIV.Client.System.Resource;
 using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
 using FFXIVClientStructs.FFXIV.Component.GUI;
@@ -235,10 +236,6 @@ public sealed unsafe partial class HighResolutionUI
     internal sealed class FontLoaderService : IDisposable
     {
         private const int  FONT_RELOAD_VTABLE_INDEX     = 43;
-        private const int  FILE_INTERFACE_OFFSET        = 0x30;
-        private const int  RESOURCE_HANDLE_OFFSET       = 0x50;
-        private const int  FILE_PATH_OFFSET             = 0x70;
-        private const int  FILE_PATH_LENGTH             = FontPackFiles.MAX_LOCAL_PATH_LENGTH;
         private const int  LOCAL_FILE_INTERFACE_QWORDS  = 6;
         private const int  LOD_CONFIG_VALUE_OFFSET      = 0x0E;
         private const int  CN_ATK_FONT_STRIDE           = 0x1A8;
@@ -253,8 +250,6 @@ public sealed unsafe partial class HighResolutionUI
         private const byte TEXTURE_LOAD_SUCCESS         = 1;
 
         // TextureOnLoad、LodConfig 与 CheckFileState 优先经 FFXIVClientStructs 虚表与指令结构自动解析；CompSig 仅作兜底。
-        private static readonly CompSig ReadSqPackSignature = new(
-            "40 56 41 56 48 83 EC ?? 0F BE 02");
         private static readonly CompSig ReadFileSignature = new(
             "48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 57 41 54 41 55 41 56 41 57 48 81 EC ?? ?? ?? ?? " +
             "48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 ?? ?? ?? ?? 48 63 42");
@@ -308,22 +303,15 @@ public sealed unsafe partial class HighResolutionUI
         );
         private Hook<GetResourceAsyncDelegate>? GetResourceAsyncHook;
 
-        private delegate byte ReadSqPackDelegate
-        (
-            nint                               fileHandler,
-            NativeFileDescriptor*              descriptor,
-            int                                priority,
-            [MarshalAs(UnmanagedType.U1)] bool isSync
-        );
         private delegate byte ReadFileDelegate
         (
-            nint                               fileHandler,
-            NativeFileDescriptor*              descriptor,
+            FileThread*                        fileThread,
+            FileDescriptor*                    descriptor,
             int                                priority,
             [MarshalAs(UnmanagedType.U1)] bool isSync
         );
-        private Hook<ReadSqPackDelegate>? ReadSqPackHook;
-        private ReadFileDelegate?         ReadFileFunction;
+        private Hook<FileThread.Delegates.DoFileJob>? DoFileJobHook;
+        private ReadFileDelegate?                     ReadFileFunction;
 
         private delegate nint CheckFileStateDelegate(nint service, ulong crc64);
         private Hook<CheckFileStateDelegate>? CheckFileStateHook;
@@ -331,14 +319,14 @@ public sealed unsafe partial class HighResolutionUI
         private delegate byte TextureOnLoadDelegate
         (
             TextureResourceHandle* handle,
-            NativeFileDescriptor*  descriptor,
+            FileDescriptor*        descriptor,
             byte                   unknown
         );
         private delegate byte LoadTexFileLocalDelegate
         (
             TextureResourceHandle* handle,
             int                    levelOfDetail,
-            NativeFileDescriptor*  descriptor,
+            FileDescriptor*        descriptor,
             byte                   unknown
         );
         private delegate void UpdateTexCategoryDelegate(TextureResourceHandle* handle);
@@ -351,15 +339,6 @@ public sealed unsafe partial class HighResolutionUI
         private struct GetResourceParameters
         {
             [FieldOffset(0x14)] public uint SegmentLength;
-        }
-
-        [StructLayout(LayoutKind.Explicit, Size = 0x278)]
-        private struct NativeFileDescriptor
-        {
-            [FieldOffset(0x00)]                  public FileMode        FileMode;
-            [FieldOffset(FILE_INTERFACE_OFFSET)]  public void*           FileInterface;
-            [FieldOffset(RESOURCE_HANDLE_OFFSET)] public ResourceHandle* ResourceHandle;
-            [FieldOffset(FILE_PATH_OFFSET)]       public fixed char      FilePath[FILE_PATH_LENGTH];
         }
 
         private readonly FontPackStore        store;
@@ -678,7 +657,7 @@ public sealed unsafe partial class HighResolutionUI
         private bool EnsureHooksInstalled(out string errorMessage)
         {
             errorMessage = string.Empty;
-            if (ReadSqPackHook is not null)
+            if (DoFileJobHook is not null)
             {
                 return true;
             }
@@ -716,14 +695,14 @@ public sealed unsafe partial class HighResolutionUI
                     checkFileStateAddr = CheckFileStateSignature.ScanText();
                 }
 
-                var readSqPackAddr = ReadSqPackSignature.ScanText();
+                var doFileJobAddr = (nint)FileThread.MemberFunctionPointers.DoFileJob;
                 var readFileAddr = ReadFileSignature.ScanText();
                 var loadTexLocalAddr = LoadTexFileLocalSignature.ScanText();
                 var updateTexCatAddr = UpdateTexCategorySignature.ScanText();
 
                 if (getSyncAddr == 0 ||
                     getAsyncAddr == 0 ||
-                    readSqPackAddr == 0 ||
+                    doFileJobAddr == 0 ||
                     readFileAddr == 0 ||
                     checkFileStateAddr == 0 ||
                     textureOnLoadAddr == 0 ||
@@ -743,13 +722,13 @@ public sealed unsafe partial class HighResolutionUI
 
                 GetResourceSyncHook  = interop.HookFromAddress<GetResourceSyncDelegate>(getSyncAddr, GetResourceSyncDetour);
                 GetResourceAsyncHook = interop.HookFromAddress<GetResourceAsyncDelegate>(getAsyncAddr, GetResourceAsyncDetour);
-                ReadSqPackHook       = interop.HookFromAddress<ReadSqPackDelegate>(readSqPackAddr, ReadSqPackDetour);
+                DoFileJobHook        = interop.HookFromAddress<FileThread.Delegates.DoFileJob>(doFileJobAddr, DoFileJobDetour);
                 CheckFileStateHook   = interop.HookFromAddress<CheckFileStateDelegate>(checkFileStateAddr, CheckFileStateDetour);
                 TextureOnLoadHook    = interop.HookFromAddress<TextureOnLoadDelegate>(textureOnLoadAddr, TextureOnLoadDetour);
 
                 GetResourceSyncHook.Enable();
                 GetResourceAsyncHook.Enable();
-                ReadSqPackHook.Enable();
+                DoFileJobHook.Enable();
                 CheckFileStateHook.Enable();
                 TextureOnLoadHook.Enable();
                 return true;
@@ -894,8 +873,8 @@ public sealed unsafe partial class HighResolutionUI
             GetResourceAsyncHook?.Dispose();
             GetResourceAsyncHook = null;
 
-            ReadSqPackHook?.Dispose();
-            ReadSqPackHook = null;
+            DoFileJobHook?.Dispose();
+            DoFileJobHook = null;
 
             CheckFileStateHook?.Dispose();
             CheckFileStateHook = null;
@@ -956,12 +935,12 @@ public sealed unsafe partial class HighResolutionUI
                 resourceManager, category, type, hash, path, parameters, hasHandleLock, unkDebugPtr, unkDebugInt);
         }
 
-        private byte ReadSqPackDetour
+        private byte DoFileJobDetour
         (
-            nint                               fileHandler,
-            NativeFileDescriptor*              descriptor,
-            int                                priority,
-            [MarshalAs(UnmanagedType.U1)] bool isSync
+            FileThread*     fileThread,
+            FileDescriptor* descriptor,
+            int             priority,
+            bool            isSync
         )
         {
             var readFile = ReadFileFunction;
@@ -972,39 +951,39 @@ public sealed unsafe partial class HighResolutionUI
                 !FontPackFiles.FitsDescriptor(entry.RootedPath) ||
                 !File.Exists(entry.WindowsPath))
             {
-                return ReadSqPackHook!.Original(fileHandler, descriptor, priority, isSync);
+                return DoFileJobHook!.Original(fileThread, descriptor, priority, isSync);
             }
 
             // 原生解包读取分支（FileMode.LoadUnpackedResource = 0）从 descriptor->FilePath (+0x70) 读取宽字符路径，
             // 并使用 8 字节对齐的 LocalFileInterface (+0x08 文件大小、+0x10 文件句柄、+0x20 打开标志)；返回前完整恢复原描述符字段。
             var localInterface = stackalloc ulong[LOCAL_FILE_INTERFACE_QWORDS];
             new Span<ulong>(localInterface, LOCAL_FILE_INTERFACE_QWORDS).Clear();
-            Span<char> savedPath = stackalloc char[FILE_PATH_LENGTH];
+            var descriptorPath = descriptor->FilePath;
+            Span<char> savedPath = stackalloc char[descriptorPath.Length];
             var savedMode = descriptor->FileMode;
             var savedInterface = descriptor->FileInterface;
-            new ReadOnlySpan<char>(descriptor->FilePath, FILE_PATH_LENGTH).CopyTo(savedPath);
+            descriptorPath.CopyTo(savedPath);
 
             try
             {
                 descriptor->FileMode = FileMode.LoadUnpackedResource;
                 var srcSpan = entry.WindowsPath.AsSpan();
 
-                var dstPath = new Span<char>(descriptor->FilePath, FILE_PATH_LENGTH);
-                dstPath.Clear();
-                srcSpan[..Math.Min(srcSpan.Length, FILE_PATH_LENGTH - 1)].CopyTo(dstPath);
-                descriptor->FileInterface = localInterface;
+                descriptorPath.Clear();
+                srcSpan[..Math.Min(srcSpan.Length, descriptorPath.Length - 1)].CopyTo(descriptorPath);
+                descriptor->FileInterface = (FileInterface*)localInterface;
 
-                return readFile(fileHandler, descriptor, priority, isSync);
+                return readFile(fileThread, descriptor, priority, isSync);
             }
             catch
             {
-                return ReadSqPackHook!.Original(fileHandler, descriptor, priority, isSync);
+                return DoFileJobHook!.Original(fileThread, descriptor, priority, isSync);
             }
             finally
             {
                 descriptor->FileMode      = savedMode;
                 descriptor->FileInterface = savedInterface;
-                savedPath.CopyTo(new Span<char>(descriptor->FilePath, FILE_PATH_LENGTH));
+                savedPath.CopyTo(descriptorPath);
             }
         }
 
@@ -1022,7 +1001,7 @@ public sealed unsafe partial class HighResolutionUI
         private byte TextureOnLoadDetour
         (
             TextureResourceHandle* handle,
-            NativeFileDescriptor*  descriptor,
+            FileDescriptor*        descriptor,
             byte                   unknown
         )
         {

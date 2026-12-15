@@ -237,7 +237,7 @@ public sealed partial class BetterGlamourManagement
                         nodes.Add(swatch);
                     }
                     nodes[index].Color = colors[channel][index];
-                    nodes[index].CollisionNode.SetTextTooltip($"{name}：{index}\n{hint}");
+                    nodes[index].CollisionNode.TextTooltip = $"{name}：{index}\n{hint}";
                 }
                 var frame = CreateColorFrame(new(SWATCH_WIDTH + 4f, SWATCH_HEIGHT + 4f));
                 frame.AttachNode(this);

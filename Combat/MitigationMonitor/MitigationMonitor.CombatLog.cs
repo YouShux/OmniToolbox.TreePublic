@@ -417,16 +417,6 @@ public sealed partial class MitigationMonitor
             return key;
         }
 
-        public void ClearRealtime()
-        {
-            lock (syncRoot)
-            {
-                ClearCurrentNoLock();
-                suppressRecordsUntilNextCombat = false;
-                sawOutOfCombatAfterWipe        = false;
-            }
-        }
-
         public void ClearAll()
         {
             MitigationCombatHistory[]? snapshot = null;

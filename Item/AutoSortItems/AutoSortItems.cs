@@ -796,7 +796,7 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
         (manual || !GameState.IsInPVPArea && GameState.ContentFinderCondition == 0);
 
     private static bool IsAddonVisible(string addonName) =>
-        OmniToolbox.Game.AddonVisibility.IsVisible(addonName);
+        AddonHelper.TryGetByName(addonName, out var addon) && addon->IsVisible;
 
     private static bool IsCategoryVisible(string category) => category switch
     {

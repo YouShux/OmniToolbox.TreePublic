@@ -6,12 +6,12 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
 using OmenTools;
+using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
 using OmenTools.OmenService;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
-using OmniToolbox.NativeUI;
 using OmniToolbox.UI.Theme;
 
 namespace OmniToolbox.TreePublic;
@@ -561,7 +561,7 @@ public sealed unsafe partial class HideMinimapIcons : OmniModuleBase
                 continue;
 
             if (node->Type == NodeType.Image && IsMarkerNodeVisible(node) &&
-                config.HiddenIconIDs.Contains(NativeImageIcon.GetIconID((AtkImageNode*)node)))
+                config.HiddenIconIDs.Contains(((AtkImageNode*)node)->GetIconID()))
                 return true;
             if (node->GetNodeType() == NodeType.Component &&
                 HasSelectedMarkerIcon(((AtkComponentNode*)node)->Component, depth + 1))
@@ -612,7 +612,7 @@ public sealed unsafe partial class HideMinimapIcons : OmniModuleBase
             if (node->Type == NodeType.Image)
             {
                 var image = (AtkImageNode*)node;
-                ApplyIconScale(image, NativeImageIcon.GetIconID(image), restore, hidden, addon);
+                ApplyIconScale(image, image->GetIconID(), restore, hidden, addon);
             }
             if (hidden && (node->Type == NodeType.Image ||
                            !config.KeepTextWhenHidden && (node->Type is NodeType.Text or NodeType.NineGrid or NodeType.Collision)))

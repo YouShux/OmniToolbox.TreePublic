@@ -1,7 +1,6 @@
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using OmenTools.Extensions;
-using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -94,7 +93,7 @@ public sealed unsafe partial class HideMinimapIcons
                 if (node is null || node->Type != NodeType.Image)
                     continue;
 
-                aetheryte |= IsAetheryteIcon(NativeImageIcon.GetIconID((AtkImageNode*)node));
+                aetheryte |= IsAetheryteIcon(((AtkImageNode*)node)->GetIconID());
             }
         }
 

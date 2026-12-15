@@ -1,13 +1,10 @@
 using System.IO;
-using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using OmenTools;
-using OmenTools.OmenService;
 using TerraFX.Interop.DirectX;
-using TreeTools.Lifecycle;
 using static TerraFX.Interop.DirectX.D3D12_RESOURCE_STATES;
 using static TerraFX.Interop.DirectX.DXGI_FORMAT;
 
@@ -15,24 +12,24 @@ namespace OmniToolbox.TreePublic;
 
 public sealed partial class FrameOptimization
 {
-    internal sealed class XeSSRuntimeStore : IDisposable
+    internal sealed class XeSSRuntimeStore() : RuntimeDLLPackageStore(null, 0L)
     {
         public const string DX11_DLL_NAME        = "libxess_dx11.dll";
         public const string DX12_DLL_NAME        = "libxess.dll";
         public const string OFFICIAL_RELEASE_URL = "https://github.com/intel/xess/releases/tag/v3.0.2";
 
         // 官方 Intel XeSS SDK v3.0.2 原生 D3D11 与全显卡 D3D12 运行库。
-        private const string OFFICIAL_DX11_URL        = "https://raw.githubusercontent.com/intel/xess/v3.0.2/bin/libxess_dx11.dll";
-        private const string OFFICIAL_DX11_SHA256     = "C7CFE86F0C9D94E4FB3696D3CD5035E2BBB6A8B1B0572F8B7395A4CDFD0C625E";
-        public const long    OFFICIAL_DX11_BYTES      = 156_016L;
-        private const long   OFFICIAL_DX11_MAX_BYTES  = 4L * 1024 * 1024;
-        private const long   MAX_DX11_IMPORT_BYTES    = 16L * 1024 * 1024;
+        private const string OFFICIAL_DX11_URL       = "https://raw.githubusercontent.com/intel/xess/v3.0.2/bin/libxess_dx11.dll";
+        private const string OFFICIAL_DX11_SHA256    = "C7CFE86F0C9D94E4FB3696D3CD5035E2BBB6A8B1B0572F8B7395A4CDFD0C625E";
+        public const long    OFFICIAL_DX11_BYTES     = 156_016L;
+        private const long   OFFICIAL_DX11_MAX_BYTES = 4L * 1024 * 1024;
+        private const long   MAX_DX11_IMPORT_BYTES   = 16L * 1024 * 1024;
 
-        private const string OFFICIAL_DX12_URL        = "https://raw.githubusercontent.com/intel/xess/v3.0.2/bin/libxess.dll";
-        public const long    OFFICIAL_DX12_BYTES      = 77_795_704L;
-        private const long   MAX_DX12_IMPORT_BYTES    = 256L * 1024 * 1024;
+        private const string OFFICIAL_DX12_URL       = "https://raw.githubusercontent.com/intel/xess/v3.0.2/bin/libxess.dll";
+        public const long    OFFICIAL_DX12_BYTES     = 77_795_704L;
+        private const long   MAX_DX12_IMPORT_BYTES   = 256L * 1024 * 1024;
 
-        private const string HTTP_CLIENT_NAME         = "OmniToolbox.FrameOptimization.XeSS";
+        private const string HTTP_CLIENT_NAME        = "OmniToolbox.FrameOptimization.XeSS";
 
         private static readonly string[] RequiredDX11Exports =
         [
@@ -58,36 +55,11 @@ public sealed partial class FrameOptimization
             "xessIsOptimalDriver"
         ];
 
-        private readonly string cacheDirectory;
-        private readonly object stateGate = new();
-
-        private CancellationTokenSource? downloadCTS;
-        private volatile bool            isDownloading;
-        private float                    downloadProgress;
-        private long                     downloadedBytes;
-        private long                     downloadTotalBytes;
-        private volatile bool            autoDownloadDX11Attempted;
-        private volatile bool            autoDownloadDX12Attempted;
-        private volatile string          lastError = string.Empty;
-
-        public bool IsDownloading => isDownloading;
-
-        public float DownloadProgress => Volatile.Read(ref downloadProgress);
-
-        public long DownloadedBytes => Volatile.Read(ref downloadedBytes);
-
-        public long DownloadTotalBytes => Volatile.Read(ref downloadTotalBytes);
-
-        public string LastError => lastError;
+        private volatile bool autoDownloadDX11Attempted;
+        private volatile bool autoDownloadDX12Attempted;
 
         public static long GetPackageBytes(bool useD3D12) =>
             useD3D12 ? OFFICIAL_DX12_BYTES : OFFICIAL_DX11_BYTES;
-
-        public XeSSRuntimeStore()
-        {
-            var configRoot = DalamudServices.PluginInterface.GetPluginConfigDirectory();
-            cacheDirectory = Path.Combine(configRoot, nameof(FrameOptimization));
-        }
 
         public static string GetDLLName(bool useD3D12) =>
             useD3D12 ? DX12_DLL_NAME : DX11_DLL_NAME;
@@ -96,41 +68,7 @@ public sealed partial class FrameOptimization
         (
             bool       useD3D12,
             out string path
-        )
-        {
-            var dllName = GetDLLName(useD3D12);
-            var gameDir = PEBinaryValidator.TryGetGameDirectory();
-            if (!string.IsNullOrEmpty(gameDir))
-            {
-                var gameCandidate = Path.Combine(gameDir, dllName);
-                if (File.Exists(gameCandidate))
-                {
-                    path = gameCandidate;
-                    return true;
-                }
-            }
-
-            var cachedPath = Path.Combine(cacheDirectory, dllName);
-            if (File.Exists(cachedPath))
-            {
-                path = cachedPath;
-                return true;
-            }
-
-            var assemblyDir = DalamudServices.PluginInterface.AssemblyLocation.DirectoryName;
-            if (!string.IsNullOrEmpty(assemblyDir))
-            {
-                var pluginCandidate = Path.Combine(assemblyDir, dllName);
-                if (File.Exists(pluginCandidate))
-                {
-                    path = pluginCandidate;
-                    return true;
-                }
-            }
-
-            path = string.Empty;
-            return false;
-        }
+        ) => TryResolveSingleFile(GetDLLName(useD3D12), out path);
 
         public string ReadInstalledVersion(bool useD3D12) =>
             TryResolveDLLPath(useD3D12, out var path)
@@ -145,7 +83,7 @@ public sealed partial class FrameOptimization
         )
         {
             var attempted = useD3D12 ? autoDownloadDX12Attempted : autoDownloadDX11Attempted;
-            if (attempted || isDownloading || TryResolveDLLPath(useD3D12, out _))
+            if (attempted || IsDownloading || TryResolveDLLPath(useD3D12, out _))
             {
                 return;
             }
@@ -167,56 +105,12 @@ public sealed partial class FrameOptimization
             bool            useD3D12,
             FeatureLifetime lifetime,
             Action          onCompleted
-        )
-        {
-            CancellationTokenSource cts;
-            lock (stateGate)
-            {
-                if (isDownloading)
-                {
-                    return;
-                }
-
-                isDownloading = true;
-                Volatile.Write(ref downloadProgress, 0f);
-                Volatile.Write(ref downloadedBytes, 0L);
-                Volatile.Write(ref downloadTotalBytes, GetPackageBytes(useD3D12));
-                lastError   = string.Empty;
-                cts         = new();
-                downloadCTS = cts;
-            }
-
-            var task = Task.Run(() => DownloadAsync(useD3D12, cts.Token, onCompleted), cts.Token);
-            lifetime.Track(task);
-        }
-
-        public void CancelDownload()
-        {
-            CancellationTokenSource? cts;
-            lock (stateGate)
-            {
-                cts           = downloadCTS;
-                downloadCTS   = null;
-                isDownloading = false;
-                Volatile.Write(ref downloadProgress, 0f);
-                Volatile.Write(ref downloadedBytes, 0L);
-                Volatile.Write(ref downloadTotalBytes, 0L);
-            }
-
-            if (cts is not null)
-            {
-                try
-                {
-                    cts.Cancel();
-                }
-                catch
-                {
-                    // 忽略取消竞态异常。
-                }
-
-                cts.Dispose();
-            }
-        }
+        ) => BeginDownload(
+            lifetime,
+            GetPackageBytes(useD3D12),
+            $"[FrameOptimization] Failed to download {GetDLLName(useD3D12)}.",
+            token => DownloadAsync(useD3D12, token),
+            onCompleted);
 
         public bool ImportLocalDLL
         (
@@ -225,31 +119,22 @@ public sealed partial class FrameOptimization
             out string error
         )
         {
-            error = string.Empty;
-            if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
+            if (!TryValidateSourceFile(sourcePath, out error))
             {
-                error = "File not found.";
                 return false;
             }
 
             try
             {
                 var maxBytes = useD3D12 ? MAX_DX12_IMPORT_BYTES : MAX_DX11_IMPORT_BYTES;
-                var fileInfo = new FileInfo(sourcePath);
-                if (fileInfo.Length <= 0L || fileInfo.Length > maxBytes)
-                {
-                    error = "File size out of valid range.";
-                    return false;
-                }
-
-                var data = File.ReadAllBytes(sourcePath);
-                if (!ValidateXeSSPE(data, useD3D12, out error))
+                var targetPath = Path.Combine(CacheDirectoryPath, GetDLLName(useD3D12));
+                var requiredExports = useD3D12 ? RequiredDX12Exports : RequiredDX11Exports;
+                if (!ImportSingleFile(sourcePath, targetPath, maxBytes, requiredExports, out error))
                 {
                     return false;
                 }
 
-                PEBinaryValidator.WriteAtomically(Path.Combine(cacheDirectory, GetDLLName(useD3D12)), data);
-                lastError = string.Empty;
+                ClearError();
                 return true;
             }
             catch (Exception exception)
@@ -272,107 +157,49 @@ public sealed partial class FrameOptimization
         private async Task DownloadAsync
         (
             bool              useD3D12,
-            CancellationToken cancellationToken,
-            Action            onCompleted
+            CancellationToken cancellationToken
         )
         {
             var dllName = GetDLLName(useD3D12);
-            try
+            var client = CreateHTTPClient(
+                HTTP_CLIENT_NAME,
+                useD3D12 ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(45));
+
+            var data = useD3D12
+                ? await DownloadExactFileAsync(
+                    client,
+                    OFFICIAL_DX12_URL,
+                    dllName,
+                    OFFICIAL_DX12_BYTES,
+                    0L,
+                    OFFICIAL_DX12_BYTES,
+                    cancellationToken,
+                    $"{dllName} download exceeded size limit.").ConfigureAwait(false)
+                : await DownloadBoundedFileAsync(
+                    client,
+                    OFFICIAL_DX11_URL,
+                    dllName,
+                    OFFICIAL_DX11_MAX_BYTES,
+                    OFFICIAL_DX11_BYTES,
+                    cancellationToken).ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!useD3D12)
             {
-                var client = HTTPClientHelper.Instance().Get(
-                    HTTP_CLIENT_NAME,
-                    new HTTPClientOptions
-                    {
-                        Timeout   = useD3D12 ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(45),
-                        UserAgent = "OmniToolbox/1.0"
-                    });
-
-                var url = useD3D12 ? OFFICIAL_DX12_URL : OFFICIAL_DX11_URL;
-                var maxBytes = useD3D12 ? OFFICIAL_DX12_BYTES : OFFICIAL_DX11_MAX_BYTES;
-                using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-                response.EnsureSuccessStatusCode();
-
-                var contentLength = response.Content.Headers.ContentLength;
-                if (useD3D12 && contentLength.HasValue && contentLength.Value != OFFICIAL_DX12_BYTES)
+                var sha256 = Convert.ToHexString(SHA256.HashData(data));
+                if (!string.Equals(sha256, OFFICIAL_DX11_SHA256, StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidDataException($"Unexpected {dllName} size ({contentLength.Value} bytes, expected {OFFICIAL_DX12_BYTES}).");
-                }
-
-                if (!useD3D12 && contentLength is > OFFICIAL_DX11_MAX_BYTES)
-                {
-                    throw new InvalidDataException($"Unexpected {dllName} size ({contentLength.Value} bytes).");
-                }
-
-                await using var netStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-                var capacity = contentLength is > 0 and <= int.MaxValue ? (int)contentLength.Value : 256 * 1024;
-                using var memory = new MemoryStream(capacity);
-                var buffer = new byte[64 * 1024];
-                int bytesRead;
-                while ((bytesRead = await netStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-                {
-                    if (memory.Length + bytesRead > maxBytes)
-                    {
-                        throw new InvalidDataException($"{dllName} download exceeded size limit.");
-                    }
-
-                    memory.Write(buffer, 0, bytesRead);
-                    var denom = contentLength is > 0 ? contentLength.Value : GetPackageBytes(useD3D12);
-                    Volatile.Write(ref downloadTotalBytes, denom);
-                    Volatile.Write(ref downloadedBytes, memory.Length);
-                    if (denom > 0L)
-                    {
-                        Volatile.Write(ref downloadProgress, Math.Clamp((float)memory.Length / denom, 0f, 1f));
-                    }
-                }
-
-                cancellationToken.ThrowIfCancellationRequested();
-                if (useD3D12 && memory.Length != OFFICIAL_DX12_BYTES)
-                {
-                    throw new InvalidDataException($"{dllName} download truncated ({memory.Length}/{OFFICIAL_DX12_BYTES} bytes).");
-                }
-
-                var data = memory.ToArray();
-                if (!useD3D12)
-                {
-                    var sha256 = Convert.ToHexString(SHA256.HashData(data));
-                    if (!string.Equals(sha256, OFFICIAL_DX11_SHA256, StringComparison.OrdinalIgnoreCase))
-                    {
-                        throw new InvalidDataException($"{dllName} SHA-256 verification failed.");
-                    }
-                }
-
-                if (!ValidateXeSSPE(data, useD3D12, out var peError))
-                {
-                    throw new InvalidDataException(peError);
-                }
-
-                PEBinaryValidator.WriteAtomically(Path.Combine(cacheDirectory, dllName), data);
-                lastError = string.Empty;
-                onCompleted();
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-            }
-            catch (Exception exception)
-            {
-                lastError = exception.Message;
-                DalamudServices.PluginLog.Warning(exception, $"[FrameOptimization] Failed to download {dllName}.");
-            }
-            finally
-            {
-                lock (stateGate)
-                {
-                    isDownloading = false;
-                    Volatile.Write(ref downloadProgress, 0f);
-                    Volatile.Write(ref downloadedBytes, 0L);
-                    Volatile.Write(ref downloadTotalBytes, 0L);
-                    downloadCTS?.Dispose();
-                    downloadCTS = null;
+                    throw new InvalidDataException($"{dllName} SHA-256 verification failed.");
                 }
             }
+
+            if (!ValidateXeSSPE(data, useD3D12, out var peError))
+            {
+                throw new InvalidDataException(peError);
+            }
+
+            PEBinaryValidator.WriteAtomically(Path.Combine(CacheDirectoryPath, dllName), data);
         }
-
-        public void Dispose() => CancelDownload();
     }
 
     internal sealed unsafe class XeSSUpscaler : ITemporalUpscaler
@@ -1036,8 +863,14 @@ public sealed partial class FrameOptimization
                 ActiveLabel = api.GetVersion(&ver) >= 0
                     ? $"XeSS {ver.Major}.{ver.Minor}.{ver.Patch} (DX12)"
                     : "XeSS (DX12)";
-                DalamudServices.PluginLog.Information(
-                    $"[FrameOptimization] Intel {ActiveLabel} initialized (quality={quality}, {maxRenderWidth}x{maxRenderHeight} -> {upscaleWidth}x{upscaleHeight}, range={minInputWidth}x{minInputHeight}..{maxInputWidth}x{maxInputHeight}).");
+                D3D12UpscalerHelpers.LogBackendInitialized(
+                    $"Intel {ActiveLabel}",
+                    maxRenderWidth,
+                    maxRenderHeight,
+                    upscaleWidth,
+                    upscaleHeight,
+                    leadingDetail: $"quality={quality}",
+                    trailingDetail: $"range={minInputWidth}x{minInputHeight}..{maxInputWidth}x{maxInputHeight}");
             }
             catch
             {
@@ -1087,7 +920,7 @@ public sealed partial class FrameOptimization
 
             XeSSUpscaler.CheckResult(api.SetVelocityScale(context, dispatch.MotionVectorScaleX, dispatch.MotionVectorScaleY), "xessSetVelocityScale", isD3D12: true);
 
-            TransitionResources(
+            D3D12UpscalerHelpers.TransitionResources(
                 list,
                 color.Resource,
                 motionVectors.Resource,
@@ -1113,9 +946,9 @@ public sealed partial class FrameOptimization
                 InputWidth                 = clampedW,
                 InputHeight                = clampedH
             };
-            XeSSUpscaler.CheckResult(api.Execute(context, list, &execParams), "xessD3D12Execute", isD3D12: true);
+            var execResult = api.Execute(context, list, &execParams);
 
-            TransitionResources(
+            D3D12UpscalerHelpers.TransitionResources(
                 list,
                 color.Resource,
                 motionVectors.Resource,
@@ -1126,33 +959,8 @@ public sealed partial class FrameOptimization
                 output.Resource,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_COMMON);
-        }
 
-        private static void TransitionResources
-        (
-            ID3D12GraphicsCommandList* list,
-            ID3D12Resource*            color,
-            ID3D12Resource*            motionVectors,
-            ID3D12Resource*            depth,
-            ID3D12Resource*            reactive,
-            D3D12_RESOURCE_STATES      inputFrom,
-            D3D12_RESOURCE_STATES      inputTo,
-            ID3D12Resource*            output,
-            D3D12_RESOURCE_STATES      outputFrom,
-            D3D12_RESOURCE_STATES      outputTo
-        )
-        {
-            var barriers = stackalloc D3D12_RESOURCE_BARRIER[5]
-            {
-                D3D12_RESOURCE_BARRIER.InitTransition(color, inputFrom, inputTo),
-                D3D12_RESOURCE_BARRIER.InitTransition(motionVectors, inputFrom, inputTo),
-                D3D12_RESOURCE_BARRIER.InitTransition(depth, inputFrom, inputTo),
-                D3D12_RESOURCE_BARRIER.InitTransition(output, outputFrom, outputTo),
-                reactive != null
-                    ? D3D12_RESOURCE_BARRIER.InitTransition(reactive, inputFrom, inputTo)
-                    : default
-            };
-            list->ResourceBarrier(reactive != null ? 5U : 4U, barriers);
+            XeSSUpscaler.CheckResult(execResult, "xessD3D12Execute", isD3D12: true);
         }
 
         public void Dispose()

@@ -6,7 +6,6 @@ using AddonToolkit.Nodes;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
 using OmniToolbox.Config;
-using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -69,11 +68,11 @@ public sealed partial class DesynthesisEnhancement
                 config.SkipExcludedItems = value;
                 onExclusionChanged();
             });
-            excludeProtected.SetTextTooltip(new SeStringBuilder()
+            excludeProtected.TextTooltip = new SeStringBuilder()
                 .AddIcon(BitmapFontIcon.ExclamationRectangle)
                 .AddText($" {OmniLoc.Get("Feature.AutoGCSeal.ExcludeProtected.Help")}")
                 .Build()
-                .Encode());
+                .Encode();
             var normalQuality = CreateCheckbox("Feature.DesynthesisEnhancement.GuaranteeNQ", config.GuaranteeNQ,
                 value => config.GuaranteeNQ = value);
 

@@ -1,7 +1,7 @@
 using System.Globalization;
 using Dalamud.Plugin.Services;
 using OmenTools;
-using OmenTools.Extensions;
+using OmniToolbox.Game.IPC;
 
 namespace OmniToolbox.TreePublic;
 
@@ -70,13 +70,13 @@ public sealed partial class AutoIshgardRestoration
             return;
         }
 
-        if (!DalamudServices.PluginInterface.IsPluginEnabled("Artisan"))
+        if (!ArtisanIPC.IsAvailable())
         {
             Fail(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ArtisanUnavailable"));
             return;
         }
 
-        if (artisanIsBusy?.InvokeFunc() == true)
+        if (ArtisanIPC.IsBusy())
         {
             Fail(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.ArtisanBusy"));
             return;
@@ -125,7 +125,6 @@ public sealed partial class AutoIshgardRestoration
         craftCycleStartingItemCount = 0;
         movableSince                = null;
         initialDestination          = default;
-        artisanStartedByModule      = false;
         vnavPathStartedByModule     = false;
         status                      = reason;
     }
@@ -140,7 +139,6 @@ public sealed partial class AutoIshgardRestoration
                 return;
             }
 
-            InitializeArtisan();
             StartProduction();
             return;
         }
@@ -220,14 +218,14 @@ public sealed partial class AutoIshgardRestoration
             EnterPhase(AutomationPhase.WaitArtisanStop);
             status = string.Format(CultureInfo.InvariantCulture, OmniLoc.Get(this, "Feature.AutoIshgardRestoration.WaitingForArtisanStop"), reason);
         }
-        else if (artisanIsBusy?.InvokeFunc() == true)
+        else if (ArtisanIPC.IsBusy())
         {
             EnterPhase(AutomationPhase.Crafting);
             status = string.Format(CultureInfo.InvariantCulture, OmniLoc.Get(this, "Feature.AutoIshgardRestoration.ArtisanCrafting"), recipe.ItemName);
         }
         else if (PhaseTimedOut(TimeSpan.FromSeconds(15)))
         {
-            artisanStartedByModule = false;
+            CompleteArtisanCycle();
             if (snapshot.ItemCount > craftCycleStartingItemCount)
                 BeginSubmission(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.ArtisanCycleCompleted"));
             else
@@ -244,9 +242,9 @@ public sealed partial class AutoIshgardRestoration
             EnterPhase(AutomationPhase.WaitArtisanStop);
             status = string.Format(CultureInfo.InvariantCulture, OmniLoc.Get(this, "Feature.AutoIshgardRestoration.WaitingForArtisanStop"), reason);
         }
-        else if (artisanIsBusy?.InvokeFunc() == false)
+        else if (ArtisanIPC.TryGetIsBusy(out var isBusy) && !isBusy)
         {
-            artisanStartedByModule = false;
+            CompleteArtisanCycle();
             if (snapshot.ItemCount > craftCycleStartingItemCount)
                 BeginSubmission(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.ArtisanCycleEnded"));
             else
@@ -256,9 +254,9 @@ public sealed partial class AutoIshgardRestoration
 
     private void DriveWaitArtisanStop()
     {
-        if (artisanIsBusy?.InvokeFunc() == false)
+        if (ArtisanIPC.TryGetIsBusy(out var isBusy) && !isBusy)
         {
-            artisanStartedByModule = false;
+            CompleteArtisanCycle();
             BeginSubmission(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.ArtisanStopped"));
         }
         else if (PhaseTimedOut(TimeSpan.FromSeconds(30)))

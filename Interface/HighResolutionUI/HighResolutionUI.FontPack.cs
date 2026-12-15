@@ -434,28 +434,6 @@ public sealed partial class HighResolutionUI
             }
         }
 
-        public bool IsInstalled(string packID)
-        {
-            if (string.IsNullOrWhiteSpace(packID))
-            {
-                return false;
-            }
-
-            var folder = Path.Combine(RootDirectory, packID);
-            return TryReadMetadata(folder, out _);
-        }
-
-        public InstalledFontPack? TryGetInstalled(string packID)
-        {
-            if (string.IsNullOrWhiteSpace(packID))
-            {
-                return null;
-            }
-
-            var folder = Path.Combine(RootDirectory, packID);
-            return TryReadMetadata(folder, out var pack) ? pack : null;
-        }
-
         public Dictionary<string, string> ReadLocalRoutes(string packID, bool isChineseArch)
         {
             var routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

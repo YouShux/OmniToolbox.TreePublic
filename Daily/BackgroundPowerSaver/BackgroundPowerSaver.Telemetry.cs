@@ -546,23 +546,6 @@ public sealed unsafe partial class BackgroundPowerSaver
             }
         }
 
-        public void ResetFrameHistory()
-        {
-            lock (frameGate)
-            {
-                graphHead                 = 0;
-                graphCount                = 0;
-                graphBucketElapsedMS      = 0f;
-                graphBucketMaxMS          = 0f;
-                minuteHead                = 0;
-                minuteCount               = 0;
-                minuteSumMS               = 0d;
-                lastFrameQPC              = 0L;
-                nextFrameStatsRefreshTick = 0L;
-                LatestFrameStats          = default;
-            }
-        }
-
         public void RefreshIfNeeded
         (
             long            nowTick,
@@ -777,7 +760,7 @@ public sealed unsafe partial class BackgroundPowerSaver
 
         private (bool HasCpu, float ProcCpu, float TotalCpu, bool HasBusiest, float Busiest) SampleCPU(in HardwareTelemetrySnapshot prev)
         {
-            var proc = GetCurrentProcess();
+            var proc = Win32Interop.GetCurrentProcess();
             if (!GetProcessTimes(proc, out _, out _, out var pKernel, out var pUser) ||
                 !GetSystemTimes(out var sIdle, out var sKernel, out var sUser))
             {
@@ -882,11 +865,11 @@ public sealed unsafe partial class BackgroundPowerSaver
 
         private static (bool HasRam, ulong WorkingSet, ulong ManagedHeap) SampleRAM()
         {
-            var counters = new ProcessMemoryCountersEx
+            var counters = new Win32Interop.ProcessMemoryCountersEx
             {
-                Size = (uint)sizeof(ProcessMemoryCountersEx)
+                Size = (uint)sizeof(Win32Interop.ProcessMemoryCountersEx)
             };
-            if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, counters.Size))
+            if (!Win32Interop.K32GetProcessMemoryInfo(Win32Interop.GetCurrentProcess(), &counters, counters.Size))
             {
                 return (false, 0UL, 0UL);
             }
@@ -1286,22 +1269,6 @@ public sealed unsafe partial class BackgroundPowerSaver
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct ProcessMemoryCountersEx
-        {
-            public uint  Size;
-            public uint  PageFaultCount;
-            public nuint PeakWorkingSetSize;
-            public nuint WorkingSetSize;
-            public nuint QuotaPeakPagedPoolUsage;
-            public nuint QuotaPagedPoolUsage;
-            public nuint QuotaPeakNonPagedPoolUsage;
-            public nuint QuotaNonPagedPoolUsage;
-            public nuint PagefileUsage;
-            public nuint PeakPagefileUsage;
-            public nuint PrivateUsage;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
         private struct PdhFmtCounterValue
         {
             public uint   CStatus;
@@ -1314,9 +1281,6 @@ public sealed unsafe partial class BackgroundPowerSaver
             public nint               SzName;
             public PdhFmtCounterValue FmtValue;
         }
-
-        [DllImport("kernel32.dll", ExactSpelling = true)]
-        private static extern nint GetCurrentProcess();
 
         [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -1336,15 +1300,6 @@ public sealed unsafe partial class BackgroundPowerSaver
             out ulong idleTime,
             out ulong kernelTime,
             out ulong userTime
-        );
-
-        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool K32GetProcessMemoryInfo
-        (
-            nint                     process,
-            ProcessMemoryCountersEx* counters,
-            uint                     size
         );
 
         [DllImport("ntdll.dll", ExactSpelling = true)]

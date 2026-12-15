@@ -668,7 +668,7 @@ public sealed unsafe partial class HighResolutionUI
 
         for (var i = 0x18; i <= maxBytes - 8; i++)
         {
-            // mov eax, <slotCount:4>; cmp cx, ax (B8 ?? ?? ?? ?? 66 3B C8)
+            // 匹配 mov eax, <slotCount:4>; cmp cx, ax（B8 ?? ?? ?? ?? 66 3B C8）
             if (slotCount == 0 &&
                 fnCode[i] == 0xB8 &&
                 fnCode[i + 5] == 0x66 && fnCode[i + 6] == 0x3B && fnCode[i + 7] == 0xC8)
@@ -680,7 +680,7 @@ public sealed unsafe partial class HighResolutionUI
                 }
             }
 
-            // shl rbx, 4; add rbx, [r8 + disp32] (48 C1 E3 04 49 03 98 <disp32>)
+            // 匹配 shl rbx, 4; add rbx, [r8 + disp32]（48 C1 E3 04 49 03 98 <disp32>）
             if (poolOffset == 0 && i <= maxBytes - 11 &&
                 fnCode[i] == 0x48 && fnCode[i + 1] == 0xC1 && fnCode[i + 2] == 0xE3 && fnCode[i + 3] == 0x04 &&
                 fnCode[i + 4] == 0x49 && fnCode[i + 5] == 0x03)

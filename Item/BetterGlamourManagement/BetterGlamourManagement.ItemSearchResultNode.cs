@@ -1,7 +1,6 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using AddonToolkit.Interfaces;
 using AddonToolkit.Nodes;
-using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -51,7 +50,7 @@ public sealed partial class BetterGlamourManagement
             else
                 iconNode.IconID = itemData.IconID;
             nameNode.String = itemData.Name;
-            this.SetTextTooltip(itemData.Name);
+            TextTooltip = itemData.Name;
             levelNode.IsVisible = itemData.EquipLevel > 0;
             levelNode.String    = itemData.EquipLevel > 0
                 ? string.Format(OmniLoc.Get("Feature.BetterGlamourManagement.ItemPicker.Level"), itemData.EquipLevel)

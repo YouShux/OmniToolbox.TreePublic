@@ -217,7 +217,7 @@ public sealed unsafe class ContentsFinderQuickSettings : OmniModuleBase
 
             var tooltipText = LuminaWrapper.GetAddonTextSeString(tooltip);
             settingTooltips[index] = tooltipText;
-            button.SetTextTooltip(tooltipText);
+            button.TextTooltip = tooltipText;
             icon.Alpha = settings[setting] == 0 ? 0.5f : 1f;
         }
     }

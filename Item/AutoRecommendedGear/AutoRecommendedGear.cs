@@ -277,7 +277,7 @@ public sealed unsafe class AutoRecommendedGear
             return;
         }
 
-        // Preserve native staleness error (LogMessage 7983) and cleanup when any recommended slot changed.
+        // 任意推荐槽位已变更时交回原函数，以保留原生过期提示（LogMessage 7983）与清理逻辑。
         if (!AreRecommendedItemsCurrent(module, inventory))
         {
             InvokeOriginalEquip(module);

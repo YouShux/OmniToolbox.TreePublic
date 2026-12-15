@@ -11,7 +11,7 @@ namespace OmniToolbox.TreePublic;
 
 internal sealed partial class DalamudVnavmeshBridge
 {
-    private const uint NAVMESH_CACHE_MAGIC = 0x444D564E; // 'NVMD'
+    private const uint NAVMESH_CACHE_MAGIC = 0x444D564E; // 魔数 'NVMD'
     private const uint CN_LEGACY_MIN_CACHE_VERSION = 45;
     private const int HEADER_PROBE_BYTES = 4096;
     private const int CN_SEGMENT_DESCRIPTOR_BYTES = (sizeof(int) * 2) + (sizeof(long) * 3);
@@ -395,7 +395,7 @@ internal sealed partial class DalamudVnavmeshBridge
             var bytes = File.ReadAllBytes(path);
             return ClassifyConfigJSON(bytes);
         }
-        catch
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
             return VnavmeshVariant.None;
         }
@@ -408,30 +408,23 @@ internal sealed partial class DalamudVnavmeshBridge
         if (utf8JSON.IsEmpty)
             return VnavmeshVariant.None;
 
-        try
-        {
-            using var document = JsonDocument.Parse(utf8JSON);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-                return VnavmeshVariant.None;
-
-            if (root.TryGetProperty("Payload", out var payload) && payload.ValueKind == JsonValueKind.Object)
-                return VnavmeshVariant.Original;
-
-            if ((root.TryGetProperty("$type", out var typeElement) &&
-                 typeElement.ValueKind == JsonValueKind.String &&
-                 typeElement.GetString()?.Contains("vnavmesh.Internal.PluginConfig", StringComparison.Ordinal) == true) ||
-                root.TryGetProperty("CacheRetentionDays", out _) ||
-                root.TryGetProperty("PathTolerance", out _) ||
-                root.TryGetProperty("UILanguage", out _))
-                return VnavmeshVariant.CN;
-
+        using var document = JsonDocument.Parse(utf8JSON);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
             return VnavmeshVariant.None;
-        }
-        catch
-        {
-            return VnavmeshVariant.None;
-        }
+
+        if (root.TryGetProperty("Payload", out var payload) && payload.ValueKind == JsonValueKind.Object)
+            return VnavmeshVariant.Original;
+
+        if ((root.TryGetProperty("$type", out var typeElement) &&
+             typeElement.ValueKind == JsonValueKind.String &&
+             typeElement.GetString()?.Contains("vnavmesh.Internal.PluginConfig", StringComparison.Ordinal) == true) ||
+            root.TryGetProperty("CacheRetentionDays", out _) ||
+            root.TryGetProperty("PathTolerance", out _) ||
+            root.TryGetProperty("UILanguage", out _))
+            return VnavmeshVariant.CN;
+
+        return VnavmeshVariant.None;
     }
 
     private static async Task<bool> TryMoveFileWithRetryAsync

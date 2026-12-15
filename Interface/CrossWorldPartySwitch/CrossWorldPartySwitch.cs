@@ -1,5 +1,4 @@
 using System.Collections.Frozen;
-using System.Runtime.InteropServices;
 using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.Game.Group;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
@@ -41,8 +40,8 @@ public sealed unsafe partial class CrossWorldPartySwitch : OmniModuleBase
         new("48 8D 41 48 B9 07 00 00 00 ?? ?? ?? ?? ?? ?? ?? 48 8D 80 80 00 00 00 0F 10 02");
     private delegate nint SetRecruitmentInfoDelegate
     (
-        InfoProxyCrossRealm* infoProxy,
-        RecruitmentPayload*  payload
+        InfoProxyCrossRealm*                 infoProxy,
+        AgentLookingForGroup.RecruitmentSub* payload
     );
     private SetRecruitmentInfoDelegate? SetRecruitmentInfo;
 
@@ -374,7 +373,7 @@ public sealed unsafe partial class CrossWorldPartySwitch : OmniModuleBase
             return;
 
         var stored = agent->StoredRecruitmentInfo;
-        SetRecruitmentInfo(crossRealmProxy, (RecruitmentPayload*)&stored);
+        SetRecruitmentInfo(crossRealmProxy, &stored);
     }
 
     private void ResolveNativeDelegates()
@@ -451,9 +450,9 @@ public sealed unsafe partial class CrossWorldPartySwitch : OmniModuleBase
 
     private static bool TryBuildPrivateRecruitmentPayload
     (
-        GroupManager.Group*    group,
-        out RecruitmentPayload payload,
-        out int                memberCount
+        GroupManager.Group*                     group,
+        out AgentLookingForGroup.RecruitmentSub payload,
+        out int                                 memberCount
     )
     {
         payload     = default;
@@ -507,7 +506,8 @@ public sealed unsafe partial class CrossWorldPartySwitch : OmniModuleBase
         if (memberCount is < MIN_LOCAL_PARTY_MEMBERS or > MAX_LOCAL_PARTY_MEMBERS)
             return false;
 
-        payload.ConditionFlags           = DEFAULT_CONDITION_FLAGS;
+        payload.Objective                = AgentLookingForGroup.Objective.None;
+        payload.CompletionStatus         = AgentLookingForGroup.CompletionStatus.None;
         payload.Password                 = (ushort)Random.Shared.Next(MIN_PRIVATE_PASSWORD, MAX_PRIVATE_PASSWORD_EXCLUSIVE);
         payload.LanguageFlags            = ALL_LANGUAGE_FLAGS;
         payload.NumberOfSlotsInMainParty = STANDARD_PARTY_SLOTS;
@@ -564,20 +564,6 @@ public sealed unsafe partial class CrossWorldPartySwitch : OmniModuleBase
         return infoModule == null ? null : (InfoProxyPartyMember*)infoModule->GetInfoProxyById(InfoProxyId.PartyMember);
     }
 
-    // 精确对应 InfoProxyCrossRealm::SetRecruitmentInfo 写入的 0x3F8 字节招募缓存布局。
-    [StructLayout(LayoutKind.Explicit, Size = 0x3F8)]
-    private struct RecruitmentPayload
-    {
-        [FieldOffset(0x18)] public ulong  ConditionFlags;
-        [FieldOffset(0x22)] public ushort Password;
-        [FieldOffset(0x24)] public byte   LanguageFlags;
-        [FieldOffset(0x25)] public byte   NumberOfSlotsInMainParty;
-        [FieldOffset(0x26)] public byte   LimitRecruitingToWorld;
-        [FieldOffset(0x30)] public fixed ulong MemberContentIds[48];
-        [FieldOffset(0x1B0)] public fixed ulong SlotFlags[48];
-        [FieldOffset(0x330)] public fixed byte  Comment[192];
-    }
-
     #region 常量
 
     private const int    NORMAL_RECRUITMENT_GROUP_TYPE  = 0;
@@ -591,11 +577,14 @@ public sealed unsafe partial class CrossWorldPartySwitch : OmniModuleBase
     private const int    MEMBER_SYNC_GRACE_MS           = 1_200;
     private const int    END_RECRUITMENT_SETTLE_MS      = 250;
     private const int    CONVERSION_COOLDOWN_MS         = 3_000;
-    private const byte   ALL_LANGUAGE_FLAGS             = 0x0F;
     private const byte   CROSS_WORLD_RECRUITMENT_FLAG   = 1;
     private const byte   FALLBACK_CLASS_JOB_ID          = 46;
-    private const ulong  DEFAULT_CONDITION_FLAGS        = 0x0001_0001;
     private const ulong  OPEN_SLOT_ANY_JOB_FLAG         = ulong.MaxValue;
+    private const AgentLookingForGroup.Language ALL_LANGUAGE_FLAGS =
+        AgentLookingForGroup.Language.Japanese |
+        AgentLookingForGroup.Language.English |
+        AgentLookingForGroup.Language.German |
+        AgentLookingForGroup.Language.French;
 
     private static readonly FrozenSet<uint> StartSuccessMessages = [979, 980];
     private static readonly FrozenSet<uint> EndSuccessMessages   = [981, 982, 987, 988];

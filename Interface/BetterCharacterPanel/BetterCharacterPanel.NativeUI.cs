@@ -13,7 +13,6 @@ using AddonToolkit.Nodes;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
 using OmenTools.OmenService;
-using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -718,8 +717,8 @@ public sealed partial class BetterCharacterPanel
                     OnClick = MoveDown,
                     IsEnabled = false
                 };
-                upButton.SetTextTooltip(OmniLoc.Get("Feature.BetterCharacterPanel.GearSet.MoveUp"));
-                downButton.SetTextTooltip(OmniLoc.Get("Feature.BetterCharacterPanel.GearSet.MoveDown"));
+                upButton.TextTooltip = OmniLoc.Get("Feature.BetterCharacterPanel.GearSet.MoveUp");
+                downButton.TextTooltip = OmniLoc.Get("Feature.BetterCharacterPanel.GearSet.MoveDown");
                 upButton.AttachNode(container);
                 downButton.AttachNode(container);
             }

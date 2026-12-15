@@ -655,7 +655,7 @@ public sealed partial class PerformanceOptimization
 
         public void JmpAbs(nint target)
         {
-            // FF 25 00 00 00 00 [abs64]: indirect RIP-relative jump that clobbers no registers or flags.
+            // FF 25 00 00 00 00 [abs64]：不破坏任何寄存器或标志位的 RIP 相对间接跳转。
             bytes.Add(0xFF);
             bytes.Add(0x25);
             EmitInt32(0);
@@ -882,9 +882,9 @@ public sealed partial class PerformanceOptimization
         public void Dispose() => Disable();
     }
 
-    // Two-stage hotpatch for 4-byte aligned prologues preceded by >= 5 bytes of 0xCC padding:
-    // stages E9 rel32 in dead padding at [entry - 5], then atomically swaps [entry..entry+1] to EB F9 (jmp short -7).
-    // DisableEntry() atomically restores [entry..entry+1] first; RestorePadding() cleans [entry - 5] after in-flight drain.
+    // 面向 4 字节对齐且前导 >= 5 字节 0xCC 填充的函数入口的两阶段热补丁：
+    // 先在 [entry - 5] 填充区写入 E9 rel32，再原子将 [entry..entry+1] 替换为 EB F9（jmp short -7）。
+    // DisableEntry() 先原子恢复入口 2 字节；RestorePadding() 待在途线程排空后再还原 [entry - 5]。
     internal sealed unsafe class HotpatchJumpPatch
     {
         private static readonly byte[] Int3Padding5 = [0xCC, 0xCC, 0xCC, 0xCC, 0xCC];
@@ -1141,8 +1141,8 @@ public sealed partial class PerformanceOptimization
             return current.SequenceEqual(expected);
         }
 
-        // Prefers a single aligned 8-byte LOCK CMPXCHG so live threads never observe torn jump/call operands.
-        // Multi-byte fallback is allowed only when caller holds an exclusive lock around the patched region (e.g. Loop1B).
+        // 优先以单次对齐 8 字节 LOCK CMPXCHG 写入，避免活跃线程读到撕裂的跳转/调用操作数；
+        // 仅在调用方已持有覆盖补丁区的独占锁（如 Loop1B）时允许退回多字节写入。
         public static bool TryApplyCodeBytes
         (
             nint               target,

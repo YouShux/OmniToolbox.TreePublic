@@ -196,7 +196,7 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
         ImTextureID      notPresentTextureHandle
     )
     {
-        if (index is < 0 or > 7 || partyList == null || !IsActuallyVisible(&partyList->AtkUnitBase))
+        if (!PartyListHelper.IsVisiblePartySlot(partyList, index))
         {
             return;
         }
@@ -240,7 +240,7 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
         ImTextureID         notPresentTextureHandle
     )
     {
-        if (index is < 0 or > 7 || allianceList == null || !IsActuallyVisible(&allianceList->AtkUnitBase))
+        if (!PartyListHelper.IsVisibleAllianceSlot(allianceList, index))
         {
             return;
         }
@@ -283,10 +283,7 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
         ImTextureID      notPresentTextureHandle
     )
     {
-        if (allianceIndex is < 1 or > 5 ||
-            memberIndex is < 0 or > 7 ||
-            allianceList == null ||
-            !IsActuallyVisible(&allianceList->AtkUnitBase))
+        if (!PartyListHelper.IsVisibleCrossWorldAllianceSlot(allianceList, allianceIndex, memberIndex))
         {
             return;
         }
@@ -682,13 +679,6 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
     private static bool ShouldDrawStatus(ReadyCheckStatus status) =>
         status is ReadyCheckStatus.Ready or ReadyCheckStatus.NotReady or ReadyCheckStatus.MemberNotPresent;
 
-    private static bool IsActuallyVisible(AtkUnitBase* addon) =>
-        addon != null &&
-        addon->IsVisible &&
-        addon->RootNode != null &&
-        addon->RootNode->IsVisible() &&
-        (addon->VisibilityFlags & 5) == 0;
-
     private static Vector2 PixelSnap(Vector2 value) =>
         new(MathF.Round(value.X), MathF.Round(value.Y));
 
@@ -704,20 +694,6 @@ public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniMod
         public uint EntityID { get; } = entityID;
 
         public ReadyCheckStatus Status { get; } = status;
-    }
-
-    private readonly struct PartyListPosition
-    (
-        bool crossWorld,
-        int  groupNumber,
-        int  memberIndex
-    )
-    {
-        public bool CrossWorld { get; } = crossWorld;
-
-        public int GroupNumber { get; } = groupNumber;
-
-        public int MemberIndex { get; } = memberIndex;
     }
 
     #region 常量

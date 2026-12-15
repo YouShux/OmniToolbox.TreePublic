@@ -241,7 +241,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                 OnClick = module.ToggleWindow,
                 IsVisible = false
             };
-            todoButton.SetTextTooltip(OmniLoc.Get("Feature.DutyLootPreview.ButtonTooltip"));
+            todoButton.TextTooltip = OmniLoc.Get("Feature.DutyLootPreview.ButtonTooltip");
             todoButton.AttachNode(this);
         }
 
@@ -417,7 +417,7 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
                         OnClick = ToggleWindow,
                         IsVisible = false
                     };
-                    button.SetTextTooltip(OmniLoc.Get("Feature.DutyLootPreview.ButtonTooltip"));
+                    button.TextTooltip = OmniLoc.Get("Feature.DutyLootPreview.ButtonTooltip");
                     button.AttachNode(addon);
                     NativeNodeDetach.UpdateNodeLists(addon);
                     buttonTheme = -1;

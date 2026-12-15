@@ -1,14 +1,10 @@
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Text.SeStringHandling;
-using Dalamud.Plugin.Services;
 using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.Game;
-using FFXIVClientStructs.FFXIV.Client.UI;
-using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Data.Parsing.Layer;
 using Lumina.Excel.Sheets;
-using Lumina.Text.ReadOnly;
 using OmenTools;
 using OmenTools.Dalamud.Services.Game.Object.Abstractions.ObjectKinds;
 using OmenTools.Extensions;
@@ -28,7 +24,6 @@ using OmniToolbox.Notifications;
 using OmniToolbox.Operations;
 using OmniToolbox.Quests;
 using OmniToolbox.UI;
-using TreeTools.Threading;
 using IGameObject = OmenTools.Dalamud.Services.Game.Object.Abstractions.ObjectKinds.IGameObject;
 
 namespace OmniToolbox.TreePublic;
@@ -99,15 +94,13 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
     private readonly Settings config;
     private readonly IFeatureAccess featureGate;
     private readonly EquipmentOperation operation;
+    private readonly AutoEquipmentTaskRunner autoRunner;
     private readonly IQuestTravelService? travel;
     private readonly System.Action? saveConfig;
-    private TaskHelper? tasks;
     private bool npcRepair;
     private bool playerRequest;
     private bool pendingRepair;
     private bool interacting;
-    private bool autoTriggered;
-    private bool wasInDuty;
     private ushort ownedRepairAddonID;
     private ushort ownedRepairRequestAddonID;
     private uint targetRepairPlayerEntityID;
@@ -119,8 +112,6 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
     private string travelOperationID = string.Empty;
     private MenderLocation? targetMender;
     private long nextMenuSelectTick;
-    private long idleSinceTick;
-    private long autoCooldownUntilTick;
 
     public AutoRepair
     (
@@ -136,6 +127,27 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
         this.travel = travel;
         this.saveConfig = saveConfig;
         operation = new(nameof(AutoRepair), featureGate, coordinator);
+        autoRunner = new(
+            operation,
+            AUTO_PRIORITY,
+            AUTO_POLL_INTERVAL_MS,
+            TASK_TIMEOUT_MS,
+            "AutoRepair update registration failed.",
+            () => IsEnabled,
+            () => Activation.IsStopping,
+            () => IsAutomationRunning?.Invoke() == true,
+            () => Finish(pendingRepair ? OperationState.Unconfirmed : OperationState.Failed, "timeout"),
+            () => Finish(pendingRepair ? OperationState.Unconfirmed : OperationState.Failed, "operation_exception"),
+            () => Finish(OperationState.Cancelled, "module_disabled"),
+            () => Finish(OperationState.Cancelled, "cancelled"),
+            HasPendingRepairWork,
+            EvaluateAutoDispatch,
+            () => TryStartInternal(Math.Clamp(config.ThresholdPercent, 1, 100), config.Mode, true, out _, out _),
+            beforeAutoPoll: now =>
+            {
+                if (!IsBusy && !playerRequest && featureGate.CanUsePrivateFeature(out _))
+                    HandleIncomingRepairRequest(now);
+            });
         if (NormalizeConfig(config))
             saveConfig?.Invoke();
     }
@@ -156,25 +168,7 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
     {
         if (!featureGate.CanUsePrivateFeature(out var reason))
             throw new InvalidOperationException(reason);
-        tasks = new() { RetryIntervalMS = 100, TimeoutMS = 15_000 };
-        activation.Add(tasks);
-        activation.OnStopping(() => Finish(OperationState.Cancelled, "module_disabled"));
-        tasks.TaskTimeout += _ => Finish(pendingRepair ? OperationState.Unconfirmed : OperationState.Failed, "timeout");
-        tasks.TaskGetException += _ => Finish(pendingRepair ? OperationState.Unconfirmed : OperationState.Failed, "operation_exception");
-        wasInDuty = EquipmentOperation.IsInDuty();
-        idleSinceTick = 0;
-        autoCooldownUntilTick = 0;
-        operation.RegisterAutoParticipant(AUTO_PRIORITY, HasPendingAutoWork);
-        activation.OnStopping(() =>
-        {
-            operation.UnregisterAutoParticipant();
-            FrameworkManager.Instance().Unreg(OnAutoUpdate);
-        });
-        if (!FrameworkManager.Instance().Reg(OnAutoUpdate, AUTO_POLL_INTERVAL_MS))
-        {
-            operation.UnregisterAutoParticipant();
-            throw new InvalidOperationException("AutoRepair update registration failed.");
-        }
+        autoRunner.Start(activation);
 
         var menuEntry = new RepairTargetMenuEntry(this);
         activation.OnStopping(() => ContextMenuManager.Instance().Unreg(menuEntry));
@@ -183,24 +177,13 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
 
     protected override void OnStop()
     {
-        operation.UnregisterAutoParticipant();
-        tasks = null;
-        wasInDuty = false;
-        idleSinceTick = 0;
-        autoCooldownUntilTick = 0;
-        autoTriggered = false;
+        autoRunner.Stop();
         nextIncomingAcceptTick = 0;
         nextCatalystConfirmTick = 0;
         incomingAcceptWindowUntilTick = 0;
     }
 
-    protected override bool OnInterruptAutomation()
-    {
-        if (!IsBusy)
-            return false;
-        Finish(OperationState.Cancelled, "cancelled");
-        return true;
-    }
+    protected override bool OnInterruptAutomation() => autoRunner.InterruptAutomation();
 
     public override bool HasSettings => true;
 
@@ -208,7 +191,7 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
     {
         if (!Panel.Draw(this, config))
             return false;
-        autoCooldownUntilTick = 0;
+        autoRunner.ResetCooldown();
         return true;
     }
 
@@ -229,7 +212,7 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
             changed = true;
         if (!changed)
             return false;
-        autoCooldownUntilTick = 0;
+        autoRunner.ResetCooldown();
         return true;
     }
 
@@ -266,12 +249,13 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
         if (thresholdPercent is < 1 or > 100 ||
             mode is not (MODE_SELF or MODE_NEARBY_NPC or MODE_AUTO or MODE_PLAYER_REQUEST))
             return false;
+        var tasks = autoRunner.Tasks;
         if (tasks is null || tasks.IsBusy)
         {
             error = "busy";
             return false;
         }
-        if (IsNativeRepairBusy())
+        if (EquipmentOperationCoordinator.IsNativeRepairOpen())
         {
             error = "repair_window_busy";
             return false;
@@ -281,7 +265,7 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
             return false;
         try
         {
-            autoTriggered = isAuto;
+            autoRunner.MarkAutoTriggered(isAuto);
             pendingRepair = false;
             interacting = false;
             npcRepair = false;
@@ -381,99 +365,31 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
         return true;
     }
 
-    private void OnAutoUpdate(IFramework framework)
+    private AutoDispatchAction EvaluateAutoDispatch()
     {
-        if (Activation.IsStopping || DalamudServices.IsUnloading)
-        {
-            idleSinceTick = 0;
-            return;
-        }
-
-        var now = Environment.TickCount64;
-        if (!IsBusy && !playerRequest && featureGate.CanUsePrivateFeature(out _))
-            HandleIncomingRepairRequest(now);
-
-        if (tasks is not { IsBusy: false })
-        {
-            idleSinceTick = 0;
-            return;
-        }
-
-        var inDuty = EquipmentOperation.IsInDuty();
-        if (inDuty)
-        {
-            wasInDuty = true;
-            idleSinceTick = 0;
-            return;
-        }
-
-        if (wasInDuty)
-        {
-            wasInDuty = false;
-            autoCooldownUntilTick = 0;
-            idleSinceTick = 0;
-        }
-
-        if (IsBusy || operation.IsCoordinatorBusy || operation.IsAutoCoolingDown ||
-            operation.HasHigherPriorityAutoPending(AUTO_PRIORITY) ||
-            IsAutomationRunning?.Invoke() == true ||
-            !EquipmentOperation.IsIdleForAutomation() ||
-            IsEquipmentWindowBusy())
-        {
-            idleSinceTick = 0;
-            return;
-        }
-
-        if (idleSinceTick == 0)
-        {
-            idleSinceTick = now;
-            return;
-        }
-
-        if (now - idleSinceTick < AUTO_IDLE_DELAY_MS || now < autoCooldownUntilTick)
-            return;
-
         var threshold = Math.Clamp(config.ThresholdPercent, 1, 100);
         if (!TryBuildRepairPlan(threshold * 300, config.Mode, out var plan, out var planError))
-        {
-            if (planError == "self_repair_unavailable")
-                autoCooldownUntilTick = now + AUTO_RETRY_COOLDOWN_MS;
-            return;
-        }
+            return planError == "self_repair_unavailable" ? AutoDispatchAction.Cooldown : AutoDispatchAction.Skip;
 
         if (plan.Pages.Count == 0)
-            return;
+            return AutoDispatchAction.Skip;
 
         if (plan.Kind == RepairExecutionKind.PlayerRequest)
-        {
-            if (FindReachableRepairPlayer() is null)
-                return;
-        }
-        else if (plan.Kind == RepairExecutionKind.NPC && FindReachableMender() is null)
+            return FindReachableRepairPlayer() is null ? AutoDispatchAction.Skip : AutoDispatchAction.Dispatch;
+
+        if (plan.Kind == RepairExecutionKind.NPC && FindReachableMender() is null)
         {
             if (DalamudServices.Condition.IsBoundByDuty)
-                return;
+                return AutoDispatchAction.Skip;
             if (travel is null || !TryFindNearestMender(out _))
-            {
-                autoCooldownUntilTick = now + AUTO_RETRY_COOLDOWN_MS;
-                return;
-            }
+                return AutoDispatchAction.Cooldown;
         }
 
-        idleSinceTick = 0;
-        if (!TryStartInternal(threshold, config.Mode, true, out _, out _))
-            autoCooldownUntilTick = now + AUTO_RETRY_COOLDOWN_MS;
+        return AutoDispatchAction.Dispatch;
     }
 
-    private bool HasPendingAutoWork()
+    private bool HasPendingRepairWork()
     {
-        if (!IsEnabled || Activation.IsStopping || DalamudServices.IsUnloading || tasks is not { IsBusy: false })
-            return false;
-        if (EquipmentOperation.IsInDuty() || Environment.TickCount64 < autoCooldownUntilTick)
-            return false;
-        if (IsEquipmentWindowBusy())
-            return false;
-
         var threshold = Math.Clamp(config.ThresholdPercent, 1, 100);
         if (!TryBuildRepairPlan(threshold * 300, config.Mode, out var plan, out _) || plan.Pages.Count == 0)
             return false;
@@ -782,7 +698,7 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
         }
         if (!IsAbleToOpenMender())
             return false;
-        if (IsNativeRepairBusy())
+        if (EquipmentOperationCoordinator.IsNativeRepairOpen())
         {
             Finish(OperationState.Failed, "repair_window_busy");
             return true;
@@ -904,7 +820,7 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
             }
             pendingRepair = false;
         }
-        return npcRepair || IsRepairSettled();
+        return npcRepair || AutoEquipmentTaskRunner.IsPlayerSettled();
     }
 
     /// <returns>页面物品已变化时结束操作并返回 false。</returns>
@@ -928,9 +844,9 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
     {
         if (!CanContinue())
             return true;
-        if (!IsRepairSettled(allowMounted: false) || LocalPlayerState.Instance().IsMoving)
+        if (!AutoEquipmentTaskRunner.IsPlayerSettled(allowMounted: false) || LocalPlayerState.Instance().IsMoving)
             return false;
-        if (IsNativeRepairBusy())
+        if (EquipmentOperationCoordinator.IsNativeRepairOpen())
         {
             Finish(OperationState.Failed, "repair_window_busy");
             return true;
@@ -1290,60 +1206,22 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
         return [.. result];
     }
 
-    private static bool IsNativeRepairBusy()
-    {
-        if ((Addons.Repair != null && Addons.Repair->IsVisible) ||
-            (Addons.RepairRequest != null && Addons.RepairRequest->IsVisible))
-            return true;
-        var agent = AgentRepair.Instance();
-        return agent != null && agent->RepairAutoAddonId != 0;
-    }
-
-    private static bool IsEquipmentWindowBusy()
-    {
-        if (IsNativeRepairBusy())
-            return true;
-        var materialize = Addons.Materialize;
-        var dialog = Addons.MaterializeDialog;
-        return (materialize != null && materialize->IsVisible) || (dialog != null && dialog->IsVisible);
-    }
-
     private static bool IsAbleToOpenMender()
     {
-        if (!IsRepairSettled(allowMounted: true))
+        if (!AutoEquipmentTaskRunner.IsPlayerSettled(allowMounted: true))
             return false;
         return !LocalPlayerState.Instance().IsMoving;
     }
 
     private static bool IsAbleToRepair()
     {
-        if (!IsRepairSettled())
+        if (!AutoEquipmentTaskRunner.IsPlayerSettled())
             return false;
 
         var actionManager = ActionManager.Instance();
         return !LocalPlayerState.Instance().IsMoving &&
                actionManager != null &&
                actionManager->GetActionStatus(ActionType.GeneralAction, REPAIR_GENERAL_ACTION_ID) == 0;
-    }
-
-    private static bool IsRepairSettled(bool allowMounted = false)
-    {
-        if (!UIModule.IsScreenReady() || GameState.IsInPVPInstance)
-            return false;
-
-        var condition = DalamudServices.Condition;
-        if ((!allowMounted && condition[ConditionFlag.Mounted]) || condition[ConditionFlag.RidingPillion] ||
-            condition[ConditionFlag.Gathering] || condition[ConditionFlag.Crafting] ||
-            condition[ConditionFlag.Occupied39] || condition[ConditionFlag.Occupied] ||
-            condition[ConditionFlag.MeldingMateria] || condition.IsCasting ||
-            condition[ConditionFlag.OccupiedInEvent] || condition[ConditionFlag.OccupiedInQuestEvent])
-            return false;
-
-        if (DalamudServices.ObjectTable.LocalPlayer is not { IsDead: false, IsCasting: false })
-            return false;
-
-        var actionManager = ActionManager.Instance();
-        return actionManager != null && actionManager->AnimationLock <= 0;
     }
 
     private static InventoryItem* GetItem(RepairTarget target)
@@ -1362,7 +1240,7 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
         {
             if (travelOperationID.Length > 0)
                 travel?.Cancel(travelOperationID);
-            tasks?.Abort();
+            autoRunner.Tasks?.Abort();
             var addon = Addons.Repair;
             if (ownedRepairAddonID != 0 && addon != null && addon->Id == ownedRepairAddonID &&
                 operation.Tracker.Current?.CharacterContentID == DalamudServices.PlayerState.ContentId)
@@ -1379,8 +1257,6 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
         }
         finally
         {
-            var wasAuto = autoTriggered;
-            autoTriggered = false;
             travelOperationID = string.Empty;
             targetMender = null;
             nextMenuSelectTick = 0;
@@ -1393,12 +1269,7 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
             pendingRepair = false;
             npcRepair = false;
             playerRequest = false;
-            if (wasAuto)
-            {
-                idleSinceTick = 0;
-                if (state != OperationState.Succeeded)
-                    autoCooldownUntilTick = Environment.TickCount64 + AUTO_FAILURE_COOLDOWN_MS;
-            }
+            autoRunner.CompleteAutoAttempt(state);
             operation.Complete(state, error);
         }
     }
@@ -1410,7 +1281,7 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
             DalamudServices.IsUnloading ||
             !featureGate.CanUsePrivateFeature(out _) ||
             !TryGetCurrentCharacterID(out var ownerContentID) ||
-            !TryResolveTargetPlayer(args, ownerContentID, out var playerName, out var worldID))
+            !OmniContextMenu.TryResolveOtherPlayer(args, ownerContentID, out var playerName, out var worldID, includePartyList: true))
             return null;
 
         var menuTitle = OmniLoc.Get(this, "Menu");
@@ -1468,7 +1339,7 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
             });
         }
 
-        autoCooldownUntilTick = 0;
+        autoRunner.ResetCooldown();
         saveConfig?.Invoke();
         OmniNotifier.Chat(BuildNotificationMessage(OmniLoc.Get(this, "Notify.TargetAdded"), playerName, worldID));
     }
@@ -1495,74 +1366,9 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
         return false;
     }
 
-    private static bool TryResolveTargetPlayer
-    (
-        ContextMenuOpenedArgs args,
-        ulong                 ownerContentID,
-        out string            playerName,
-        out ushort            worldID
-    )
-    {
-        playerName = string.Empty;
-        worldID = 0;
-
-        if (args.DefaultAgentContext == null)
-            return false;
-
-        var addonName = args.Addon == null ? null : args.Addon->NameString;
-        if (!IsSupportedContextAddon(addonName))
-            return false;
-
-        if (IsChatLogAddon(addonName) && IsChatTabMenu(args.DefaultAgentContext))
-            return false;
-
-        if (!OmniContextMenu.TryGetTargetPlayer(args, out var targetPlayer) ||
-            targetPlayer.IsLocalPlayer ||
-            (targetPlayer.ContentID != 0 && targetPlayer.ContentID == ownerContentID))
-            return false;
-
-        playerName = targetPlayer.Name;
-        worldID    = (ushort)targetPlayer.HomeWorldID;
-        if (DalamudServices.ObjectTable.LocalPlayer is { } localPlayer &&
-            localPlayer.HomeWorld.RowId == worldID &&
-            string.Equals(localPlayer.Name, playerName, StringComparison.Ordinal))
-            return false;
-
-        return true;
-    }
-
-    private static bool IsSupportedContextAddon(string? addonName) =>
-        addonName is null or
-            "_TargetInfo" or
-            "_TargetInfoMainTarget" or
-            "_TargetInfoTargetTarget" or
-            "_FocusTargetInfo" or
-            "_PartyList" or
-            "ChatLog" or
-            "ChatLogPanel_0" or
-            "ChatLogPanel_1" or
-            "ChatLogPanel_2" or
-            "ChatLogPanel_3";
-
-    private static bool IsChatLogAddon(string? addonName) =>
-        addonName is "ChatLog" or
-            "ChatLogPanel_0" or
-            "ChatLogPanel_1" or
-            "ChatLogPanel_2" or
-            "ChatLogPanel_3";
-
-    private static bool IsChatTabMenu(AgentContext* agentContext)
-    {
-        var contextMenu = agentContext->CurrentContextMenu;
-        if (contextMenu == null || contextMenu->EventParams[0].Int <= 0)
-            return false;
-        var firstText = contextMenu->EventParams[8].GetValueAsString();
-        return firstText.Equals(LuminaWrapper.GetAddonText(ADDON_TEXT_LOG_FILTERS), StringComparison.OrdinalIgnoreCase);
-    }
-
     private static SeString BuildNotificationMessage(string template, string playerName, ushort worldID)
     {
-        var playerDisplay = BuildPlayerSeString(playerName, worldID);
+        var playerDisplay = OmniContextMenu.BuildPlayerLinkSeString(playerName, worldID);
         using var rented = new RentedSeStringBuilder();
         var builder = rented.Builder;
         for (var index = 0; index < template.Length;)
@@ -1580,23 +1386,6 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
             index = end;
         }
         return builder.ToReadOnlySeString().ToDalamudString();
-    }
-
-    private static ReadOnlySeString BuildPlayerSeString(string playerName, ushort worldID)
-    {
-        var worldName = LuminaWrapper.GetWorldName(worldID);
-        if (string.IsNullOrWhiteSpace(worldName))
-        {
-            using var fallback = new RentedSeStringBuilder();
-            return fallback.Builder.Append($"{playerName} (#{worldID})").ToReadOnlySeString();
-        }
-
-        using var display = new RentedSeStringBuilder();
-        display.Builder
-            .Append(playerName)
-            .AppendIcon((uint)BitmapFontIcon.CrossWorld)
-            .Append(worldName);
-        return ReadOnlySeString.CreatePlayerLink(playerName, worldID, display.ToReadOnlySeString());
     }
 
     private static bool NormalizeConfig(Settings config)
@@ -1723,7 +1512,6 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
     private const string MODE_PLAYER_REQUEST = "playerRequest";
     private const uint REPAIR_EVENT_ID = 720915;
     private const uint REPAIR_GENERAL_ACTION_ID = 6;
-    private const uint ADDON_TEXT_LOG_FILTERS = 370;
     private const uint ADDON_TEXT_REPAIR_SELECT_ALL = 14923;
     private const uint ADDON_TEXT_REPAIR_SUBMIT = 14935;
     private const uint ADDON_TEXT_REPAIR_ACCEPT = 14939;
@@ -1737,13 +1525,11 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
     private const float MENDER_TRAVEL_RADIUS = 20f;
     private const int EQUIPPED_PAGE_INDEX = -1;
     private const int AUTO_PRIORITY = 1;
+    private const int TASK_TIMEOUT_MS = 15_000;
     private const int TRAVEL_TIMEOUT_MS = 180_000;
     private const int PLAYER_REQUEST_OPEN_TIMEOUT_MS = 15_000;
     private const int PLAYER_REQUEST_CONFIRM_TIMEOUT_MS = 45_000;
     private const uint AUTO_POLL_INTERVAL_MS = 250;
-    private const long AUTO_IDLE_DELAY_MS = 2_500;
-    private const long AUTO_RETRY_COOLDOWN_MS = 15_000;
-    private const long AUTO_FAILURE_COOLDOWN_MS = 60_000;
 
     #endregion
 }

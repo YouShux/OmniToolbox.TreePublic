@@ -477,22 +477,10 @@ public sealed partial class FrameOptimization
             string signature,
             nint   moduleBase,
             int    moduleSize
-        )
-        {
-            try
-            {
-                if (!DalamudServices.SigScanner.TryScanText(signature, out var addr))
-                {
-                    return 0;
-                }
-
-                return ToRVA(addr, moduleBase, moduleSize);
-            }
-            catch
-            {
-                return 0;
-            }
-        }
+        ) =>
+            DalamudServices.SigScanner.TryScanText(signature, out var addr)
+                ? ToRVA(addr, moduleBase, moduleSize)
+                : 0;
 
         private static ResolvedNativeLayout BuildFallbackOnly(string reason)
         {
@@ -518,17 +506,7 @@ public sealed partial class FrameOptimization
                 null);
         }
 
-        private static nint TryScanAddress(CompSig sig)
-        {
-            try
-            {
-                return sig.ScanText();
-            }
-            catch
-            {
-                return nint.Zero;
-            }
-        }
+        private static nint TryScanAddress(CompSig sig) => sig.ScanText();
 
         private static int ResolveRangeCallbackRVA
         (
@@ -835,7 +813,7 @@ public sealed partial class FrameOptimization
                 var windowEnd = Math.Min(fb.Length - 5, afterAnchor + 64);
                 for (var cursor = afterAnchor; cursor < windowEnd; cursor++)
                 {
-                    // cmp byte [dev+disp], r8 (38/3A) | cmp byte [dev+disp], 0 (80 /7) | movzx r32, byte [dev+disp] (0F B6)
+                    // 匹配 cmp byte [dev+disp], r8 (38/3A) | cmp byte [dev+disp], 0 (80 /7) | movzx r32, byte [dev+disp] (0F B6)
                     if (fb[cursor] is 0x38 or 0x3A or 0x80)
                     {
                         if (fb[cursor] == 0x80 && (fb[cursor + 1] & 0x38) != 0x38)

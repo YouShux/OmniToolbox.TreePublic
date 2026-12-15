@@ -184,7 +184,7 @@ public sealed partial class BetterGlamourManagement
                 var category = index;
                 var node = new DyeCategoryNode(index < CategoryColors.Length ? CategoryColors[index] : null,
                     () => SelectCategory(category));
-                node.CollisionNode.SetTextTooltip(OmniLoc.Get(CategoryTooltipKeys[index]));
+                node.CollisionNode.TextTooltip = OmniLoc.Get(CategoryTooltipKeys[index]);
                 node.AttachNode(this);
                 categoryNodes.Add(node);
             }
@@ -736,7 +736,7 @@ public sealed partial class BetterGlamourManagement
             {
                 swatch.SetPreview(stainID);
                 if (!isChannel)
-                    CollisionNode.SetTextTooltip(GetDyeName(stainID));
+                    CollisionNode.TextTooltip = GetDyeName(stainID);
             }
 
             protected override void OnSizeChanged()

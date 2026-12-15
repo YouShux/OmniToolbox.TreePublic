@@ -124,7 +124,7 @@ public sealed unsafe partial class AutoSortItems
             if (displayedLocRevision != revision)
             {
                 button.String = OmniLoc.Get(this, "Feature.AutoSortItems.AutoMerge");
-                button.SetTextTooltip(OmniLoc.Get(this, "Feature.AutoSortItems.SaddlebagMergeTooltip"));
+                button.TextTooltip = OmniLoc.Get(this, "Feature.AutoSortItems.SaddlebagMergeTooltip");
                 minimumTextWidth     = MathF.Ceiling(button.LabelNode.GetTextDrawSize(considerScale: false).X);
                 displayedLocRevision = revision;
             }

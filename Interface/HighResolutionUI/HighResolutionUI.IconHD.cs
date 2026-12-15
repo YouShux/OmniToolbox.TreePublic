@@ -466,18 +466,8 @@ public sealed unsafe partial class HighResolutionUI
         }
     }
 
-    private static bool TryReadUIAssetType(out uint value)
-    {
-        try
-        {
-            return DalamudServices.GameConfig.System.TryGetUInt(KEY_UI_ASSET_TYPE, out value);
-        }
-        catch
-        {
-            value = 0U;
-            return false;
-        }
-    }
+    private static bool TryReadUIAssetType(out uint value) =>
+        DalamudServices.GameConfig.System.TryGetUInt(KEY_UI_ASSET_TYPE, out value);
 
     private static bool TryWriteUIAssetType(uint value)
     {

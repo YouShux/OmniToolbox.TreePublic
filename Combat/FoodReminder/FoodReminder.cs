@@ -107,13 +107,7 @@ public sealed partial class FoodReminder : OmniModuleBase
             return;
         }
 
-        try
-        {
-            CheckAndNotify();
-        }
-        catch (Exception)
-        {
-        }
+        CheckAndNotify();
     }
 
     private unsafe void OnFrameworkUpdate(IFramework _)

@@ -206,7 +206,7 @@ public sealed unsafe partial class CrossWorldPartySwitch
             return;
 
         switchButton.String = OmniLoc.Get(this, "Feature.CrossWorldPartySwitch.Button");
-        switchButton.SetTextTooltip(BuildMultilineSeString(OmniLoc.Get(this, "Feature.CrossWorldPartySwitch.ButtonTooltip")));
+        switchButton.TextTooltip = BuildMultilineSeString(OmniLoc.Get(this, "Feature.CrossWorldPartySwitch.ButtonTooltip"));
         displayedLocRevision = revision;
     }
 

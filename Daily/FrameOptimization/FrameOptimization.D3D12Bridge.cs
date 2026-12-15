@@ -178,15 +178,8 @@ public sealed partial class FrameOptimization
 
         private static string ResolveGameDirectory()
         {
-            try
-            {
-                var exePath = Environment.ProcessPath;
-                return !string.IsNullOrEmpty(exePath) ? Path.GetDirectoryName(exePath) ?? string.Empty : string.Empty;
-            }
-            catch
-            {
-                return string.Empty;
-            }
+            var exePath = Environment.ProcessPath;
+            return !string.IsNullOrEmpty(exePath) ? Path.GetDirectoryName(exePath) ?? string.Empty : string.Empty;
         }
 
         public static bool Validate64BitDLLFile

@@ -202,9 +202,6 @@ public sealed unsafe partial class HideNotificationPopups
             {
                 previewBounds[path] = ReadPreviewBounds(path, token);
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-            }
             catch (Exception)
             {
             }

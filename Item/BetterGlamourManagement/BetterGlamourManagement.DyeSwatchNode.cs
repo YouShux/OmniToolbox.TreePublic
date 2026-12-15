@@ -7,7 +7,6 @@ using Lumina.Data.Files;
 using Lumina.Excel.Sheets;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
-using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -147,13 +146,13 @@ public sealed partial class BetterGlamourManagement
             IsVisible = option is not null;
             if (option is not { } dye)
             {
-                CollisionNode.SetTextTooltip(string.Empty);
+                CollisionNode.TextTooltip = string.Empty;
                 return;
             }
 
             CollisionNode.AddNodeFlags(NodeFlags.HasCollision);
             var hasStain = SetDyeAppearance(dye, out var stain);
-            CollisionNode.SetTextTooltip(dye.Name);
+            CollisionNode.TextTooltip = dye.Name;
             selectedNode.IsVisible      = selectedOutlineNode.IsVisible = dye.ID == itemRow.SelectedID;
             selectedCheckNode.IsVisible = dye.ID == itemRow.OriginalID;
             missingDyeNode.IsVisible    = !hasStain || !HasDye(stain);

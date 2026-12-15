@@ -84,7 +84,7 @@ public sealed partial class RealItemIcon
                 return;
             }
 
-            // Verified in CN ffxiv_dx11.exe.i64 (0x140531e60): 100 entries, itemId = 2 + 4*i, iconId = 3 + 4*i.
+            // 国服 ffxiv_dx11.exe.i64（0x140531e60）实测：100 条，itemId = 2 + 4*i，iconId = 3 + 4*i。
             for (var index = 0; index < ITEM_SEARCH_MAX_ENTRIES; index++)
             {
                 var baseIndex = ITEM_SEARCH_ENTRY_START + index * ITEM_SEARCH_ENTRY_STRIDE;
@@ -106,7 +106,7 @@ public sealed partial class RealItemIcon
                 return;
             }
 
-            // Verified in CN ffxiv_dx11.exe.i64 (0x140cbaec0): 20 entries, itemId = 1010 + 7*i, iconId = 1011 + 7*i.
+            // 国服 ffxiv_dx11.exe.i64（0x140cbaec0）实测：20 条，itemId = 1010 + 7*i，iconId = 1011 + 7*i。
             for (var index = 0; index < RETAINER_SELL_MAX_ENTRIES; index++)
             {
                 var itemIDIndex = RETAINER_SELL_ITEM_ID_START + index * RETAINER_SELL_ENTRY_STRIDE;
@@ -128,8 +128,8 @@ public sealed partial class RealItemIcon
                 return;
             }
 
-            // Verified in CN ffxiv_dx11.exe.i64 (0x140549aa0): active page at AgentFreeCompanyChest+0x51,
-            // 50 chest slots written to NumberArray[59]->IntArray[6 * slot].
+            // 国服 ffxiv_dx11.exe.i64（0x140549aa0）实测：当前页位于 AgentFreeCompanyChest+0x51，
+            // 50 个格位写入 NumberArray[59]->IntArray[6 * slot]。
             var agent = AgentFreeCompanyChest.Instance();
             var manager = InventoryManager.Instance();
             if (agent != null && manager != null && numberArray->Size >= FC_CHEST_SLOTS_ARRAY_MIN_SIZE)
@@ -157,8 +157,8 @@ public sealed partial class RealItemIcon
                 }
             }
 
-            // Verified in CN ffxiv_dx11.exe.i64 (0x140548e40 / 0x14054c500): history log count at [355],
-            // entries at icon = 357 + 3*i, itemId = 358 + 3*i.
+            // 国服 ffxiv_dx11.exe.i64（0x140548e40 / 0x14054c500）实测：历史记录数位于 [355]，
+            // 条目位于 icon = 357 + 3*i，itemId = 358 + 3*i。
             if (numberArray->Size > FC_CHEST_LOG_COUNT_INDEX)
             {
                 var logCount = numberArray->IntArray[FC_CHEST_LOG_COUNT_INDEX];
@@ -191,7 +191,7 @@ public sealed partial class RealItemIcon
                 return;
             }
 
-            // Verified in CN ffxiv_dx11.exe.i64 (0x1405357c0): PreSetup passes 9 values, [0]=itemId, [1]=iconId.
+            // 国服 ffxiv_dx11.exe.i64（0x1405357c0）实测：PreSetup 传入 9 项，[0]=itemId，[1]=iconId。
             if (eventType == AddonEvent.PreSetup)
             {
                 if (valueCount >= 2 &&
@@ -206,8 +206,8 @@ public sealed partial class RealItemIcon
                 return;
             }
 
-            // Verified in CN ffxiv_dx11.exe.i64 (0x140536d30): PreRefresh passes 270 values,
-            // [5]=listing count (max 20), listing icons at 10 + 13*i; itemId persists in addon->AtkValues[0].
+            // 国服 ffxiv_dx11.exe.i64（0x140536d30）实测：PreRefresh 传入 270 项，
+            // [5]=挂单数（上限 20），图标位于 10 + 13*i；itemId 保留于 addon->AtkValues[0]。
             if (valueCount < ITEM_SEARCH_RESULT_REFRESH_MIN_SIZE)
             {
                 return;
@@ -261,7 +261,7 @@ public sealed partial class RealItemIcon
                 return;
             }
 
-            // Verified in CN ffxiv_dx11.exe.i64 (0x14052a240): 41 values, icon = 1 + i, itemId = 31 + i (i = 0..4).
+            // 国服 ffxiv_dx11.exe.i64（0x14052a240）实测：41 项，icon = 1 + i，itemId = 31 + i（i = 0..4）。
             for (var index = 0; index < MAIL_ATTACHMENT_SLOTS; index++)
             {
                 ref var iconValue = ref values[LETTER_VIEWER_ICON_START + index];
@@ -303,7 +303,7 @@ public sealed partial class RealItemIcon
                 return;
             }
 
-            // Verified in CN ffxiv_dx11.exe.i64 (0x14052ce00): attachment icons at 2 + slot (0..4) from InventoryType.Mail.
+            // 国服 ffxiv_dx11.exe.i64（0x14052ce00）实测：附件图标位于 2 + slot（0..4），物品来源为 InventoryType.Mail。
             var slotCount = Math.Min(MAIL_ATTACHMENT_SLOTS, (int)container->Size);
             for (var slot = 0; slot < slotCount; slot++)
             {
