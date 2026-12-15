@@ -32,7 +32,9 @@ public sealed unsafe class LootWindowEnhancement
 {
     public override ModuleInfo Info { get; } = new()
     {
-        Category = ModuleCategory.Item
+        Category = ModuleCategory.Item,
+        PreviewImageURL =
+            "https://raw.githubusercontent.com/YouShux/OmniToolbox.Common/main/Assets/previews/Item/LootWindowEnhancement-1.png"
     };
 
     public override ModuleLocalization Localization { get; } = ModuleLocalization.FromResources(

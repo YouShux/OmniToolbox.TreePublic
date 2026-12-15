@@ -4,8 +4,12 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
+using FFXIVClientStructs.FFXIV.Client.Graphics.PostEffect;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Render;
+using FFXIVClientStructs.Interop;
 using Microsoft.Win32.SafeHandles;
 using OmenTools;
 using OmenTools.OmenService;
@@ -14,6 +18,8 @@ using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.UI.Theme;
 using ClientFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
+using KernelContext = FFXIVClientStructs.FFXIV.Client.Graphics.Kernel.Context;
+using KernelTexture = FFXIVClientStructs.FFXIV.Client.Graphics.Kernel.Texture;
 
 namespace OmniToolbox.TreePublic;
 
@@ -107,6 +113,8 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     private bool           hasRenderDisableRequest;
     private bool           sharedRenderDataAcquired;
 
+    private Hook<Manager.Delegates.Render>? RenderManagerRenderHook;
+
     private Task<FrameOptimization.NvDriverInspector.DriverProfile?>? nvidiaPowerTask;
     private NvidiaPowerWarningKind                                    nvidiaPowerWarning;
     private DateTime                                                  nextNvidiaPowerCheckUTC = DateTime.MinValue;
@@ -116,6 +124,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     private long? backgroundEnteredTick;
     private int   cachedMonitorRefreshHz = DEFAULT_MONITOR_REFRESH_HZ;
     private long  nextRefreshRateCheckTick;
+    private (bool ToneAdjustActive, nint BackBuffer, nint ToneAdjustSource) lastToneSyncState;
 
     protected override void OnStart(FeatureLifetime activation)
     {
@@ -123,6 +132,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         config.BackgroundDelaySeconds = ClampBackgroundDelaySeconds(config.BackgroundDelaySeconds);
         backgroundEnteredTick         = null;
         nextRefreshRateCheckTick      = 0L;
+        lastToneSyncState             = default;
         _ = GetMonitorRefreshHz();
 
         activation.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= OnDraw);
@@ -149,6 +159,20 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
                 throw new InvalidOperationException("Background power saver update registration failed.");
             }
 
+            if (Manager.MemberFunctionPointers.Render != null &&
+                KernelContext.MemberFunctionPointers.SetRenderTargets != null &&
+                KernelContext.MemberFunctionPointers.AllocateCommand != null &&
+                KernelContext.MemberFunctionPointers.PushBackCommand != null)
+            {
+                var renderHook = DalamudServices.Hook.HookFromAddress<Manager.Delegates.Render>(
+                    (nint)Manager.MemberFunctionPointers.Render,
+                    RenderManagerRenderDetour);
+                activation.Add(renderHook);
+                activation.OnStopping(renderHook.Disable);
+                RenderManagerRenderHook = renderHook;
+                renderHook.Enable();
+            }
+
             DalamudServices.PluginInterface.UiBuilder.Draw += OnDraw;
             frameTimer.Restart();
             RefreshNvidiaPowerStatus();
@@ -160,6 +184,8 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             telemetry = null;
             Release3DRenderSuppression();
             ReleaseSharedRenderData();
+            RenderManagerRenderHook = null;
+            lastToneSyncState       = default;
             frameWaitHandle?.Dispose();
             frameWaitHandle            = null;
             backgroundEnteredTick      = null;
@@ -173,6 +199,8 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         IsControllingBackgroundFPS = false;
         isLoadingPaused            = false;
         backgroundEnteredTick      = null;
+        RenderManagerRenderHook    = null;
+        lastToneSyncState          = default;
 
         DisposeDtrEntry();
         telemetry?.Dispose();
@@ -806,6 +834,122 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         if (framework != null && renderDisableProcessingFrame is { Length: > 0 })
         {
             renderDisableProcessingFrame[0] = framework->FrameCounter;
+        }
+    }
+
+    private void RenderManagerRenderDetour(Manager* manager)
+    {
+        var hook = RenderManagerRenderHook;
+        if (hook is null)
+        {
+            return;
+        }
+
+        if (manager == null || !manager->Is3DRenderingDisabled || manager->InitializationFlags != uint.MaxValue)
+        {
+            lastToneSyncState = default;
+            hook.Original(manager);
+            return;
+        }
+
+        var rtm = RenderTargetManager.Instance();
+        var device = Device.Instance();
+        var backBuffer = device != null && device->SwapChain != null
+            ? device->SwapChain->BackBuffer
+            : null;
+        if (rtm == null || backBuffer == null)
+        {
+            hook.Original(manager);
+            return;
+        }
+
+        var postEffects = PostEffectManager.Instance();
+        var toneActive = postEffects != null &&
+            postEffects->InitializedEffects == ulong.MaxValue &&
+            (device->GammaCorrection != 1f || (device->ColorFilter != 0 && device->ColorFilterRange > 0f));
+        var toneSource = rtm->ToneAdjustSource;
+        var expectedUITarget = toneActive && toneSource != null ? toneSource : backBuffer;
+
+        // 窗口缩放或在后台切换伽马/色觉过滤后，原生后处理输出目标会与 ToneAdjust 链脱节；放行单帧完整渲染以重建目标绑定。
+        if (rtm->SwapChainBackBuffer != expectedUITarget)
+        {
+            var currentState = (toneActive, (nint)backBuffer, (nint)toneSource);
+            if (lastToneSyncState != currentState)
+            {
+                lastToneSyncState              = currentState;
+                manager->Is3DRenderingDisabled = false;
+                try
+                {
+                    hook.Original(manager);
+                }
+                finally
+                {
+                    manager->Is3DRenderingDisabled = true;
+                }
+
+                return;
+            }
+        }
+        else
+        {
+            lastToneSyncState = default;
+        }
+
+        hook.Original(manager);
+
+        // 原生关闭 3D 渲染分支仅清除 SwapChain->BackBuffer；启用伽马或色觉过滤时原生 UI 绘制到 ToneAdjustSource，须在 AtkServer::Draw 前补清。
+        var uiTarget = rtm->SwapChainBackBuffer;
+        if (uiTarget != null && uiTarget != backBuffer)
+        {
+            ClearRenderTargetBeforeUI(uiTarget);
+        }
+    }
+
+    private static void ClearRenderTargetBeforeUI(KernelTexture* target)
+    {
+        const int  MAIN_RENDER_VIEW_INDEX      = 30;
+        const int  CONTEXT_SUBVIEW_FLAG_OFFSET = 0x2F70;
+        const uint CLEAR_SUBVIEW_SORT_KEY      = 0xC0000000U;
+        const uint CLEAR_SORT_KEY_OFFSET       = 1U;
+
+        var tls = ThreadLocals.ThreadLocalInstance();
+        var context = tls != null ? tls->GraphicsKernelContext : null;
+        if (context == null)
+        {
+            return;
+        }
+
+        var savedView = context->ViewIndex;
+        var savedSortKey = context->SortKey;
+        try
+        {
+            var topNibble = *((byte*)context + CONTEXT_SUBVIEW_FLAG_OFFSET) == 0
+                ? CLEAR_SUBVIEW_SORT_KEY
+                : savedSortKey & 0xF0000000U;
+            context->ViewIndex = MAIN_RENDER_VIEW_INDEX;
+            context->SortKey   = topNibble | CLEAR_SORT_KEY_OFFSET;
+
+            var targetSlot = target;
+            context->SetRenderTargets(1, &targetSlot, null, 0, 0, 0, 0);
+
+            var clearCommand = (RenderCommandClear*)context->AllocateCommand((ulong)sizeof(RenderCommandClear));
+            if (clearCommand == null)
+            {
+                return;
+            }
+
+            *clearCommand                  = default;
+            clearCommand->Type             = RenderCommandType.Clear;
+            clearCommand->ClearFlags       = ClearFlags.Color;
+            clearCommand->ColorA           = 1f;
+            clearCommand->ClearDepth       = 1f;
+            clearCommand->StencilReference = byte.MaxValue;
+            context->PushBackCommand(clearCommand);
+        }
+        finally
+        {
+            context->ViewIndex = savedView;
+            context->SortKey   = savedSortKey;
         }
     }
 

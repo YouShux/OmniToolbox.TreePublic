@@ -14,7 +14,9 @@ public sealed unsafe class QuickPanelAdjustments(QuickPanelAdjustments.Settings 
 {
     public override ModuleInfo Info { get; } = new()
     {
-        Category = ModuleCategory.Interface
+        Category = ModuleCategory.Interface,
+        PreviewImageURL =
+            "https://raw.githubusercontent.com/YouShux/OmniToolbox.Common/main/Assets/previews/Interface/QuickPanelAdjustments-1.png"
     };
 
     public override ModuleLocalization Localization { get; } = ModuleLocalization.FromResources(

@@ -24,7 +24,9 @@ public sealed unsafe class InterruptibleCastHighlight(InterruptibleCastHighlight
 {
     public override ModuleInfo Info { get; } = new()
     {
-        Category = ModuleCategory.Combat
+        Category = ModuleCategory.Combat,
+        PreviewImageURL =
+            "https://raw.githubusercontent.com/YouShux/OmniToolbox.Common/main/Assets/previews/Combat/InterruptibleCastHighlight-1.png"
     };
 
     public override ModuleLocalization Localization { get; } = ModuleLocalization.FromResources(
