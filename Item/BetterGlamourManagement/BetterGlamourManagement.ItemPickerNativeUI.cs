@@ -59,6 +59,7 @@ public sealed partial class BetterGlamourManagement
             Subtitle                     = string.Empty;
             Size                         = new(300f, 516f);
             ContentPadding               = new(10f, 8f);
+            Style                        = OmniUIStyles.Standard;
             RememberClosePosition        = true;
         }
 

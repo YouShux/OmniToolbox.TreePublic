@@ -6,6 +6,7 @@ using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
 using OmenTools.Interop.Game.Lumina;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -49,8 +50,9 @@ public sealed partial class ChocoboColorPreview
             InternalName               = "OmniChocoboColorPreviewNative";
             Title                      = OmniLoc.Get("ChocoboColorPreviewTitle");
             Subtitle                   = string.Empty;
-            Size                       = new(420f, 390f);
+            Size                       = new(420f, 408f);
             ContentPadding             = new(8f, 0f);
+            Style                      = OmniUIStyles.Standard;
             RememberClosePosition      = false;
             RespectCloseAll            = false;
             DisableClose               = true;
@@ -110,6 +112,7 @@ public sealed partial class ChocoboColorPreview
 
             previewButton = new()
             {
+                ContentPadding = new(8f, 4f),
                 String = OmniLoc.Get("Feature.ChocoboColorPreview.Preview"),
                 OnClick = onPreview
             };
@@ -117,6 +120,7 @@ public sealed partial class ChocoboColorPreview
 
             clearButton = new()
             {
+                ContentPadding = new(8f, 4f),
                 String = OmniLoc.Get("Feature.ChocoboColorPreview.Clear"),
                 OnClick = onClear
             };
@@ -250,10 +254,11 @@ public sealed partial class ChocoboColorPreview
             var contentX = ContentStartPosition.X;
             var contentY = ContentStartPosition.Y;
             var contentWidth = ContentSize.X;
-            const float LABEL_WIDTH = 66f;
+            const float LABEL_WIDTH = 76f;
             const float COLOR_SIZE = 18f;
-            const float GAP = 4f;
-            const float BUTTON_WIDTH = 52f;
+            const float GAP = 6f;
+            const float BUTTON_WIDTH = 56f;
+            const float TARGET_ROW_HEIGHT = 28f;
 
             if (currentLabelNode is not null)
             {
@@ -273,42 +278,42 @@ public sealed partial class ChocoboColorPreview
                 currentColorNameNode.Size     = new(contentWidth - LABEL_WIDTH - COLOR_SIZE - GAP, ROW_HEIGHT);
             }
 
-            var targetY = contentY + ROW_HEIGHT;
+            var targetY = contentY + ROW_HEIGHT + 6f;
             var dropdownX = contentX + LABEL_WIDTH + COLOR_SIZE + GAP;
-            var dropdownWidth = MathF.Max(100f, contentWidth - LABEL_WIDTH - COLOR_SIZE - BUTTON_WIDTH * 2f - GAP * 4f);
+            var dropdownWidth = MathF.Max(100f, contentWidth - LABEL_WIDTH - COLOR_SIZE - BUTTON_WIDTH * 2f - GAP * 3f);
             var previewX = dropdownX + dropdownWidth + GAP;
             var clearX = previewX + BUTTON_WIDTH + GAP;
             if (targetLabelNode is not null)
             {
                 targetLabelNode.Position = new(contentX, targetY);
-                targetLabelNode.Size     = new(LABEL_WIDTH, ROW_HEIGHT);
+                targetLabelNode.Size     = new(LABEL_WIDTH, TARGET_ROW_HEIGHT);
             }
 
             if (targetColorDropDown is not null)
             {
                 targetColorDropDown.Position = new(dropdownX, targetY);
-                targetColorDropDown.Size     = new(dropdownWidth, ROW_HEIGHT);
+                targetColorDropDown.Size     = new(dropdownWidth, TARGET_ROW_HEIGHT);
             }
 
             if (targetColorNode is not null)
             {
-                targetColorNode.Position = new(contentX + LABEL_WIDTH, targetY + 3f);
+                targetColorNode.Position = new(contentX + LABEL_WIDTH, targetY + (TARGET_ROW_HEIGHT - COLOR_SIZE) * 0.5f);
                 targetColorNode.Size     = new(COLOR_SIZE, COLOR_SIZE);
             }
 
             if (previewButton is not null)
             {
                 previewButton.Position = new(previewX, targetY);
-                previewButton.Size     = new(BUTTON_WIDTH, ROW_HEIGHT);
+                previewButton.Size     = new(BUTTON_WIDTH, TARGET_ROW_HEIGHT);
             }
 
             if (clearButton is not null)
             {
                 clearButton.Position = new(clearX, targetY);
-                clearButton.Size     = new(BUTTON_WIDTH, ROW_HEIGHT);
+                clearButton.Size     = new(BUTTON_WIDTH, TARGET_ROW_HEIGHT);
             }
 
-            var fruitRequirementsY = targetY + ROW_HEIGHT + 8f;
+            var fruitRequirementsY = targetY + TARGET_ROW_HEIGHT + 10f;
             if (fruitRequirementsLabelNode is not null)
             {
                 fruitRequirementsLabelNode.Position = new(contentX, fruitRequirementsY);
@@ -321,7 +326,7 @@ public sealed partial class ChocoboColorPreview
                 fruitRequirementsListNode.Size     = new(contentWidth, ChocoboFruitRequirementListItemNode.ItemHeight * 3f);
             }
 
-            var feedOrderY = fruitRequirementsY + ROW_HEIGHT * 4f + 4f;
+            var feedOrderY = fruitRequirementsY + ROW_HEIGHT + ChocoboFruitRequirementListItemNode.ItemHeight * 3f + 8f;
             if (feedOrderLabelNode is not null)
             {
                 feedOrderLabelNode.Position = new(contentX, feedOrderY);

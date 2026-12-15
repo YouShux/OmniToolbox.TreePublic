@@ -1,6 +1,7 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using AddonToolkit.BaseTypes;
 using AddonToolkit.Nodes;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -31,6 +32,7 @@ public sealed partial class ArmoireRecord
             Subtitle              = string.Empty;
             Size                  = new(420f, 406f);
             ContentPadding        = new(8f, 0f);
+            Style                 = OmniUIStyles.Standard;
             RememberClosePosition = false;
             RespectCloseAll       = false;
             DisableClose          = true;
@@ -50,7 +52,7 @@ public sealed partial class ArmoireRecord
             emptyNode   = new()
             {
                 AlignmentType = AlignmentType.TopLeft,
-                LineSpacing = 12,
+                LineSpacing = 20,
                 TextFlags = TextFlags.MultiLine,
                 IsVisible = false
             };

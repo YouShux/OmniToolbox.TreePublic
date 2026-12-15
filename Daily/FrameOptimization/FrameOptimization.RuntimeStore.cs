@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using OmenTools.OmenService;
+using OmniToolbox.IO;
 
 namespace OmniToolbox.TreePublic;
 
@@ -38,10 +39,12 @@ public sealed partial class FrameOptimization
             long    initialTotalBytes
         )
         {
-            var configRoot = DalamudServices.PluginInterface.GetPluginConfigDirectory();
+            var moduleRoot = OmniStoragePaths.GetTreeHouseModuleDirectory(
+                DalamudServices.PluginInterface.GetPluginConfigDirectory(),
+                nameof(FrameOptimization));
             CacheDirectoryPath = string.IsNullOrEmpty(subDirectory)
-                ? Path.Combine(configRoot, nameof(FrameOptimization))
-                : Path.Combine(configRoot, nameof(FrameOptimization), subDirectory);
+                ? moduleRoot
+                : Path.Combine(moduleRoot, subDirectory);
             defaultTotalBytes  = initialTotalBytes;
             downloadTotalBytes = initialTotalBytes;
         }

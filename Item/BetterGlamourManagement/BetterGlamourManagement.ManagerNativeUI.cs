@@ -108,6 +108,7 @@ public sealed partial class BetterGlamourManagement
             Subtitle                     = FormatPresetCount(0);
             Size                         = new(1100f, 600f);
             ContentPadding               = new(10f, 8f);
+            Style                        = OmniUIStyles.Standard;
             RememberClosePosition        = true;
             this.onSelected              = onSelected;
             this.onChanged               = onChanged;
@@ -148,7 +149,7 @@ public sealed partial class BetterGlamourManagement
             emptyNode = new()
             {
                 AlignmentType = AlignmentType.Center,
-                LineSpacing = 12,
+                LineSpacing = 20,
                 TextFlags = TextFlags.WordWrap | TextFlags.MultiLine,
                 String = OmniLoc.Get("Feature.BetterGlamourManagement.Empty")
             };

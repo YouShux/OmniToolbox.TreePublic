@@ -237,6 +237,7 @@ public sealed unsafe partial class BetterGlamourManagement
             Subtitle               = string.Empty;
             Size                   = new(260f, 230f);
             ContentPadding         = new(8f, 8f);
+            Style                  = OmniUIStyles.Standard;
             RememberClosePosition  = false;
             EnableContextMenu      = false;
             RespectCloseAll        = false;
@@ -383,17 +384,16 @@ public sealed unsafe partial class BetterGlamourManagement
 
             const float BUTTON_HEIGHT = 30f;
             const float BUTTON_GAP = 6f;
-            presetLabel.Position       = ContentStartPosition;
+            var origin = ContentStartPosition + new Vector2(0f, 4f);
+            presetLabel.Position       = origin;
             presetLabel.Size           = new(ContentSize.X, 22f);
-            presetDropDown.Position    = ContentStartPosition + new Vector2(0f, 24f);
+            presetDropDown.Position    = origin + new Vector2(0f, 24f);
             presetDropDown.Size        = new(ContentSize.X, 28f);
-            importButton.Position      = ContentStartPosition + new Vector2(0f, 58f);
+            importButton.Position      = origin + new Vector2(0f, 58f);
             importButton.Size          = new(ContentSize.X, BUTTON_HEIGHT);
-            exportButton.Position      = ContentStartPosition + new Vector2(0f, 58f + BUTTON_HEIGHT + BUTTON_GAP);
+            exportButton.Position      = origin + new Vector2(0f, 58f + BUTTON_HEIGHT + BUTTON_GAP);
             exportButton.Size          = new(ContentSize.X, BUTTON_HEIGHT);
-            openManagerButton.Position = new(
-                ContentStartPosition.X,
-                ContentStartPosition.Y + 58f + (BUTTON_HEIGHT + BUTTON_GAP) * 2f);
+            openManagerButton.Position = origin + new Vector2(0f, 58f + (BUTTON_HEIGHT + BUTTON_GAP) * 2f);
             openManagerButton.Size     = new(ContentSize.X, BUTTON_HEIGHT);
         }
     }

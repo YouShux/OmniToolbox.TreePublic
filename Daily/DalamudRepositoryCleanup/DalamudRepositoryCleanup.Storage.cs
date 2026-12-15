@@ -22,18 +22,18 @@ internal sealed class RepositoryCleanupStorage
     {
         DirectoryPath = directory;
         this.launcherConfigPath = launcherConfigPath;
-        Directory.CreateDirectory(directory);
     }
 
     public string DirectoryPath { get; }
 
-    public bool HasBackup => Directory.EnumerateFiles(DirectoryPath, $"{BACKUP_PREFIX}*.json").Any();
+    public bool HasBackup => Directory.Exists(DirectoryPath) && Directory.EnumerateFiles(DirectoryPath, $"{BACKUP_PREFIX}*.json").Any();
 
     public string CreateBackup(IReadOnlyList<RepositoryState> states, out string? error)
     {
         error = null;
         try
         {
+            Directory.CreateDirectory(DirectoryPath);
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
             var path = Path.Combine(DirectoryPath, $"{BACKUP_PREFIX}{stamp}.json");
             var document = new RepositoryBackupDocument
@@ -68,6 +68,8 @@ internal sealed class RepositoryCleanupStorage
         error = null;
         try
         {
+            if (!Directory.Exists(DirectoryPath))
+                return null;
             var path = Directory.EnumerateFiles(DirectoryPath, $"{BACKUP_PREFIX}*.json")
                 .OrderByDescending(static file => Path.GetFileName(file), StringComparer.Ordinal)
                 .FirstOrDefault();

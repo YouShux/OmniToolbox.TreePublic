@@ -34,6 +34,7 @@ public sealed partial class LockedDutyPreview
 
             primaryButton = new()
             {
+                ContentPadding = new(8f, 4f),
                 OnClick = () =>
                 {
                     if (item.IsExcluded)
@@ -50,6 +51,7 @@ public sealed partial class LockedDutyPreview
 
             wikiButton = new()
             {
+                ContentPadding = new(8f, 4f),
                 String = OmniLoc.Get("Feature.LockedDutyPreview.Wiki"),
                 OnClick = () => OnWiki?.Invoke(item)
             };
@@ -79,8 +81,8 @@ public sealed partial class LockedDutyPreview
         {
             base.OnSizeChanged();
             const float GAP = 4f;
-            var primaryWidth = item.IsExcluded ? 72f : 52f;
-            var wikiWidth = item.IsExcluded ? 0f : 52f;
+            var primaryWidth = item.IsExcluded ? 76f : 56f;
+            var wikiWidth = item.IsExcluded ? 0f : 56f;
             var rightWidth = primaryWidth + (item.IsExcluded ? 0f : GAP + wikiWidth);
             nameNode.Position      = new(2f, 4f);
             nameNode.Size          = new(MathF.Max(40f, Width - rightWidth - GAP - 4f), Height - 2f);

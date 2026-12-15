@@ -93,6 +93,7 @@ public sealed partial class BetterGlamourManagement
             Subtitle              = string.Empty;
             Size                  = new(416f, 700f);
             ContentPadding        = new(12f, 8f);
+            Style                 = OmniUIStyles.Standard;
             RememberClosePosition = true;
         }
 
@@ -895,7 +896,7 @@ public sealed partial class BetterGlamourManagement
                 {
                     Position = new(60f, 44f),
                     FontSize = 12,
-                    LineSpacing = 12,
+                    LineSpacing = 16,
                     TextFlags = TextFlags.MultiLine | TextFlags.WordWrap
                 };
                 count.AttachNode(this);

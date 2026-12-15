@@ -3,6 +3,7 @@ using AddonToolkit.BaseTypes;
 using AddonToolkit.Nodes;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -38,6 +39,7 @@ public sealed partial class BetterGlamourManagement
             Subtitle              = string.Empty;
             Size                  = new(300f, 168f);
             ContentPadding        = new(8f, 8f);
+            Style                 = OmniUIStyles.Standard;
             RememberClosePosition = false;
             EnableContextMenu     = false;
             RespectCloseAll       = false;
@@ -108,7 +110,7 @@ public sealed partial class BetterGlamourManagement
             const float GAP = 6f;
             var width = MathF.Max(80f, (size.X - GAP) / 2f);
             var x = start.X;
-            var y = start.Y;
+            var y = start.Y + 4f;
             PositionButton(tryOnAllButton, x, y, width);
             PositionButton(saveButton, x + width + GAP, y, width);
             PositionButton(exportButton, x, y + 34f, width);

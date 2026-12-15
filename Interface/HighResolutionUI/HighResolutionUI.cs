@@ -103,11 +103,18 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
             onFontReloadDispatched: () =>
             {
                 var now = DateTime.UtcNow;
+                var reloadInProgress = !IsFontManagerReady();
+                if (!reloadInProgress)
+                {
+                    RestoreFontRendererDrawing();
+                }
+
                 pendingFontCacheRefresh      = true;
-                sawFontReloadInProgress      = !IsFontManagerReady();
+                sawFontReloadInProgress      = reloadInProgress;
                 pendingFontReloadMinReadyUTC = now.AddMilliseconds(300d);
                 pendingFontReloadDeadlineUTC = now.AddSeconds(20d);
-            });
+            },
+            onFontReloadFailed: RestoreFontRendererDrawing);
     }
 
     public override bool HasSettings => true;
@@ -162,27 +169,42 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
         fontLoader.NotifyStartupScaleState(originalDefaultTextureScale == TEXTURE_SCALE_2X);
         if (!SyncFontState(triggerReload: true))
         {
-            InvalidateAllTextFontCaches();
-            RefreshAllLoadedAddonTextNodes(forceRebuildCache: true, sharpenText: true);
+            if (!IsFontManagerReady())
+            {
+                var now = DateTime.UtcNow;
+                pendingFontCacheRefresh      = true;
+                sawFontReloadInProgress      = true;
+                pendingFontReloadMinReadyUTC = now.AddMilliseconds(300d);
+                pendingFontReloadDeadlineUTC = now.AddSeconds(20d);
+            }
+            else
+            {
+                RestoreFontRendererDrawing();
+                InvalidateAllTextFontCaches();
+                RefreshAllLoadedAddonTextNodes(forceRebuildCache: true, sharpenText: true);
+            }
         }
     }
 
     protected override void OnStop()
     {
         var unloading = DalamudServices.Framework.IsFrameworkUnloading;
+        // 插件整体卸载或卫月热重载时 OnDestroy 会立即解绑 Framework.Update，不能再发起无人看护的异步字库重载。
+        var skipVanillaFontReload = unloading || IsDisposing;
         StopSamplerCrisp();
         StopFontSupersample();
         StopTextHD(restoreNodes: !unloading);
         StopIconHD(restoreSystemConfig: !unloading);
-        var fontReloadTriggered = fontLoader.Deactivate(triggerVanillaReload: !unloading);
+        var fontReloadTriggered = fontLoader.Deactivate(triggerVanillaReload: !skipVanillaFontReload);
         if (!unloading)
         {
             if (fontReloadTriggered)
             {
                 StartPostStopFontRefresh();
             }
-            else
+            else if (IsFontManagerReady())
             {
+                RestoreFontRendererDrawing();
                 InvalidateAllTextFontCaches();
                 RefreshAllLoadedAddonTextNodes(forceRebuildCache: true, sharpenText: false);
             }
@@ -195,6 +217,7 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
     protected override void OnDestroy()
     {
         CancelPostStopFontRefresh();
+        RestoreFontRendererDrawing();
         CancelActiveFontDownload();
         StopSamplerCrisp();
         fontLoader.Dispose();
@@ -202,7 +225,7 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
 
     private void OnAddonLifecycleChanged(AddonEvent type, AddonArgs args)
     {
-        if (!IsEnabled || Activation.IsStopping || args.Addon.IsNull)
+        if (!IsEnabled || Activation.IsStopping || IsFontReloadPending || args.Addon.IsNull)
         {
             return;
         }
@@ -234,21 +257,28 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
                 sawFontReloadInProgress = true;
             }
 
-            if (fontLoader.HasAnyFontSlotFailed() ||
-                (fontLoader.AppliedPackID.Length > 0 && nowUTC > pendingFontReloadDeadlineUTC))
+            if (fontLoader.HasAnyFontSlotFailed() || nowUTC > pendingFontReloadDeadlineUTC)
             {
                 pendingFontCacheRefresh = false;
                 sawFontReloadInProgress = false;
                 if (fontLoader.AppliedPackID.Length > 0)
                 {
                     lastFontOperationError = Text("Error.FontLoadFailed");
-                    fontLoader.RollbackFailedCustomFont(ShouldUseHighResChineseFontTable(), keepDefaultScale2x: true);
+                    if (!fontLoader.RollbackFailedCustomFont(ShouldUseHighResChineseFontTable(), keepDefaultScale2x: true))
+                    {
+                        RestoreFontRendererDrawing();
+                    }
+                }
+                else
+                {
+                    RestoreFontRendererDrawing();
                 }
             }
             else if (fontReady && (sawFontReloadInProgress || nowUTC >= pendingFontReloadMinReadyUTC))
             {
                 pendingFontCacheRefresh = false;
                 sawFontReloadInProgress = false;
+                RestoreFontRendererDrawing();
                 InvalidateAllFontRendererCaches();
                 RefreshAllLoadedAddonTextNodes(forceRebuildCache: true, sharpenText: true);
             }
@@ -284,6 +314,11 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
         if (IsEnabled || DalamudServices.Framework.IsFrameworkUnloading)
         {
             CancelPostStopFontRefresh();
+            if (DalamudServices.Framework.IsFrameworkUnloading)
+            {
+                RestoreFontRendererDrawing();
+            }
+
             return;
         }
 
@@ -297,12 +332,14 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
         if (nowUTC > postStopDeadlineUTC)
         {
             CancelPostStopFontRefresh();
+            RestoreFontRendererDrawing();
             return;
         }
 
         if (fontReady && (postStopSawReloadInProgress || nowUTC >= postStopMinReadyUTC))
         {
             CancelPostStopFontRefresh();
+            RestoreFontRendererDrawing();
             InvalidateAllFontRendererCaches();
             RefreshAllLoadedAddonTextNodes(forceRebuildCache: true, sharpenText: false);
         }
@@ -310,6 +347,7 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
 
     private void PrepareForNativeFontReload()
     {
+        SuspendFontRendererDrawing();
         InvalidateAllFontRendererCaches();
         InvalidateAllTextFontCaches();
     }

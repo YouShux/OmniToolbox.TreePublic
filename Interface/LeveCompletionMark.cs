@@ -18,8 +18,9 @@ namespace OmniToolbox.TreePublic;
 [ModuleApiVersion(1)]
 public sealed unsafe class LeveCompletionMark : OmniModuleBase
 {
-    private static readonly Vector2 CheckTextureCoordinates = new(60f, 28f);
-    private static readonly Vector2 CheckTextureSize        = new(28f, 24f);
+    // 对应 JournalDetail.uld PartList 6 Part 21（详情横幅右上角绿色完成勾），与 24px 行高及 14px 文本匹配。
+    private static readonly Vector2 CheckTextureCoordinates = new(472f, 48f);
+    private static readonly Vector2 CheckTextureSize        = new(48f, 48f);
     private static readonly AddonEvent[] ObservedEvents =
     [
         AddonEvent.PostSetup,
@@ -31,7 +32,9 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
 
     public override ModuleInfo Info { get; } = new()
     {
-        Category = ModuleCategory.Interface
+        Category = ModuleCategory.Interface,
+        PreviewImageURL =
+            "https://raw.githubusercontent.com/YouShux/OmniToolbox.Common/main/Assets/previews/Interface/LeveCompletionMark-1.png"
     };
 
     public override ModuleLocalization Localization { get; } = ModuleLocalization.FromResources(
@@ -569,7 +572,7 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
         // Comp 1015 的等级文本（Node 4，x=352 w=62 右对齐）左侧留白宽裕，将绿勾对齐于其左缘构成整齐纵列。
         var targetPosition = new Vector2(
             levelNode->GetXFloat() - CHECK_DISPLAY_WIDTH + CHECK_HORIZONTAL_OFFSET,
-            levelNode->GetYFloat() + MathF.Max(0f, (levelNode->GetHeight() - checkHeight) * 0.5f));
+            levelNode->GetYFloat() + (levelNode->GetHeight() - checkHeight) * 0.5f);
         return overlayHost.ApplyOverlay(
             levelNode,
             addonAddress,
@@ -594,14 +597,14 @@ public sealed unsafe class LeveCompletionMark : OmniModuleBase
 
     #region 常量
 
-    private const string GUILD_LEVE_ADDON_NAME   = "GuildLeve";
-    private const string CHECK_TEXTURE_PATH      = "ui/uld/RecipeNoteBook.tex";
+    private const string GUILD_LEVE_ADDON_NAME    = "GuildLeve";
+    private const string CHECK_TEXTURE_PATH       = "ui/uld/Journal_Detail.tex";
     private const uint   BATTLE_TREE_LIST_NODE_ID = 7;
     private const uint   CRAFT_TREE_LIST_NODE_ID  = 23;
     private const uint   LEVEL_TEXT_NODE_ID       = 4;
     private const int    MAX_LEVE_ROWS            = 1_024;
-    private const float  CHECK_DISPLAY_WIDTH      = 18f;
-    private const float  CHECK_HORIZONTAL_OFFSET  = 2f;
+    private const float  CHECK_DISPLAY_WIDTH      = 24f;
+    private const float  CHECK_HORIZONTAL_OFFSET  = 8f;
 
     #endregion
 }

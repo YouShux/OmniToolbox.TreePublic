@@ -9,6 +9,7 @@ using Lumina.Data.Parsing.Layer;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Models;
+using OmniToolbox.IO;
 using NativeFileMode = FFXIVClientStructs.FFXIV.Client.System.File.FileMode;
 
 namespace OmniToolbox.TreePublic;
@@ -29,8 +30,10 @@ public sealed unsafe partial class AetheryteModelReplacement
         var modelFile = DalamudServices.DataManager.GetFile<MdlFile>(TEMPEST_MODEL_PATH)
                         ?? throw new FileNotFoundException($"无法读取黑风海以太之光模型：{TEMPEST_MODEL_PATH}");
         var data = BuildTempestResource(source, modelFile.ModelBoundingBoxes.Min[1]);
-        var fileName = $"sgbg_w_aet_999_omni_tempest_{Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant()}.sgb";
-        var directory = Path.Combine(DalamudServices.PluginInterface.GetPluginConfigDirectory(), nameof(AetheryteModelReplacement));
+        var fileName = $"sgbg_w_aet_999_omni_tempest_{Convert.ToHexString(SHA256.HashData(data), 0, 8).ToLowerInvariant()}.sgb";
+        var directory = OmniStoragePaths.GetCacheDirectory(
+            DalamudServices.PluginInterface.GetPluginConfigDirectory(),
+            nameof(AetheryteModelReplacement));
         var filePath = Path.Combine(directory, fileName);
         if (filePath.Length >= 260 || Encoding.UTF8.GetByteCount(filePath) >= 256)
         {
@@ -39,6 +42,7 @@ public sealed unsafe partial class AetheryteModelReplacement
 
         Directory.CreateDirectory(directory);
         File.WriteAllBytes(filePath, data);
+        PruneStaleTempestResources(directory, filePath);
         tempestResourcePath = filePath.Replace('\\', '/').ToLowerInvariant();
         ReadUnpackedFile = ReadUnpackedFileSig.GetDelegate<ReadUnpackedFileDelegate>();
         DoFileJobHook = DalamudServices.Hook.HookFromMemberFunction(
@@ -48,6 +52,32 @@ public sealed unsafe partial class AetheryteModelReplacement
         DoFileJobOriginal = DoFileJobHook.Original;
         lifetime.OnStopping(DoFileJobHook.Disable);
         DoFileJobHook.Enable();
+    }
+
+    private static void PruneStaleTempestResources
+    (
+        string directory,
+        string currentFilePath
+    )
+    {
+        try
+        {
+            foreach (var candidate in Directory.EnumerateFiles(directory, "sgbg_w_aet_999_omni_tempest_*.sgb"))
+            {
+                if (string.Equals(candidate, currentFilePath, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                try
+                {
+                    File.Delete(candidate);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     private byte DoFileJobDetour(FileThread* thread, FileDescriptor* descriptor, int priority, bool isSync)

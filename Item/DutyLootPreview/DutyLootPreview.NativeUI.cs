@@ -33,6 +33,7 @@ public sealed unsafe partial class DutyLootPreview
             Subtitle         = string.Empty;
             Size             = new(350f, 519f);
             ContentPadding   = new(8f, 0f);
+            Style            = OmniUIStyles.Standard;
         }
 
         public void SetItems(List<LootItem> newItems)

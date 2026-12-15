@@ -63,15 +63,16 @@ public sealed partial class HighResolutionUI
         var changed = false;
         var spacing = ImGui.GetStyle().ItemSpacing.X;
 
-        OmniControls.SectionLabel(Text("SectionFont"));
-        ImGui.Spacing();
-
         var importLabel = Text("ImportLocalPack");
         var repoLabel = Text("OpenFontRepo");
 
         var importBtnSize = OmniControls.CompactButtonSize(importLabel);
         var repoBtnSize = OmniControls.CompactButtonSize(repoLabel);
 
+        ImGui.AlignTextToFramePadding();
+        OmniControls.SectionLabel(Text("SectionFont"));
+
+        OmniControls.SameLineOrWrap(importBtnSize.X + helpSpacing + helpSize.X, spacing);
         using (ImRaii.Group())
         {
             using (ImRaii.Disabled(activeDownloadPackID.Length > 0))

@@ -344,6 +344,7 @@ public sealed unsafe partial class HighResolutionUI
         private readonly FontPackStore        store;
         private readonly Action               beforeFontReload;
         private readonly Action               onFontReloadDispatched;
+        private readonly Action               onFontReloadFailed;
         private readonly FontRedirectRegistry registry               = new();
         private readonly ThreadLocal<bool>    textureFailedOnPurpose = new(static () => false);
 
@@ -362,11 +363,18 @@ public sealed unsafe partial class HighResolutionUI
         public bool   IsReloading       => Volatile.Read(ref reloadingFlag) != 0;
         public bool   PenumbraConflict  { get; private set; }
 
-        public FontLoaderService(FontPackStore store, Action beforeFontReload, Action onFontReloadDispatched)
+        public FontLoaderService
+        (
+            FontPackStore store,
+            Action        beforeFontReload,
+            Action        onFontReloadDispatched,
+            Action        onFontReloadFailed
+        )
         {
             this.store                  = store;
             this.beforeFontReload       = beforeFontReload;
             this.onFontReloadDispatched = onFontReloadDispatched;
+            this.onFontReloadFailed     = onFontReloadFailed;
         }
 
         public void NotifyStartupScaleState(bool initialScaleWas2x)
@@ -415,11 +423,11 @@ public sealed unsafe partial class HighResolutionUI
             return gfd != null && *(int*)(gfd + GFD_FONT_STATE_OFFSET) == FONT_LOAD_STATE_FAILED;
         }
 
-        public void RollbackFailedCustomFont(bool useHighResChineseTable, bool keepDefaultScale2x)
+        public bool RollbackFailedCustomFont(bool useHighResChineseTable, bool keepDefaultScale2x)
         {
             if (disposed)
             {
-                return;
+                return false;
             }
 
             registry.ClearActiveRoutes();
@@ -427,7 +435,7 @@ public sealed unsafe partial class HighResolutionUI
             appliedRouteCount          = 0;
             appliedHighResChineseTable = useHighResChineseTable;
             watchingPenumbra           = false;
-            ReloadGameFonts(useHighResChineseTable, keepDefaultScale2x);
+            return ReloadGameFonts(useHighResChineseTable, keepDefaultScale2x);
         }
 
         public void TickPenumbraWatch(DateTime nowUTC, bool useHighResChineseTable)
@@ -645,6 +653,7 @@ public sealed unsafe partial class HighResolutionUI
             }
             catch (Exception ex)
             {
+                onFontReloadFailed();
                 DalamudServices.PluginLog.Warning(ex, "[HighResolutionUI] Failed to reload native fonts.");
                 return false;
             }

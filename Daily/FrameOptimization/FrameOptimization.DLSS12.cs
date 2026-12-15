@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
 using OmenTools;
+using OmniToolbox.IO;
 using TerraFX.Interop.DirectX;
 using static TerraFX.Interop.DirectX.D3D12_RESOURCE_STATES;
 
@@ -567,9 +568,11 @@ public sealed partial class FrameOptimization
                     return;
                 }
 
-                var configRoot = DalamudServices.PluginInterface.GetPluginConfigDirectory();
-                var dataDir = Path.Combine(configRoot, nameof(FrameOptimization), "NGXData");
-                var dlss5Dir = Path.Combine(configRoot, nameof(FrameOptimization), "DLSS5");
+                var moduleRoot = OmniStoragePaths.GetTreeHouseModuleDirectory(
+                    DalamudServices.PluginInterface.GetPluginConfigDirectory(),
+                    nameof(FrameOptimization));
+                var dataDir = Path.Combine(moduleRoot, "NGXData");
+                var dlss5Dir = Path.Combine(moduleRoot, "DLSS5");
                 Directory.CreateDirectory(dataDir);
                 Directory.CreateDirectory(dlss5Dir);
 
@@ -1472,7 +1475,11 @@ public sealed partial class FrameOptimization
             IReadOnlyList<string> searchDirectories
         )
         {
-            var dataDir = Path.Combine(DalamudServices.PluginInterface.GetPluginConfigDirectory(), nameof(FrameOptimization), "NGXData");
+            var dataDir = Path.Combine(
+                OmniStoragePaths.GetTreeHouseModuleDirectory(
+                    DalamudServices.PluginInterface.GetPluginConfigDirectory(),
+                    nameof(FrameOptimization)),
+                "NGXData");
             Directory.CreateDirectory(dataDir);
 
             var validDirs = new List<string>(searchDirectories.Count + 2);

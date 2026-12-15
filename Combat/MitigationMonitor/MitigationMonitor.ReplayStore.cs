@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Lumina.Excel;
 using OmenTools;
 using OmenTools.OmenService;
+using OmniToolbox.IO;
 using TreeTools.IO;
 using LuminaStatus = Lumina.Excel.Sheets.Status;
 using static OmniToolbox.TreePublic.MitigationMonitor;
@@ -120,8 +121,9 @@ public sealed partial class MitigationMonitor
             return files;
         }
 
-        public string ExportDirectory =>
-            Path.Combine(DalamudServices.PluginInterface.GetPluginConfigDirectory(), EXPORT_DIRECTORY_NAME);
+        public string ExportDirectory => OmniStoragePaths.GetTreeHouseModuleExportsDirectory(
+            DalamudServices.PluginInterface.GetPluginConfigDirectory(),
+            nameof(MitigationMonitor));
 
         private static ReplayDto ToDTO(MitigationCombatHistory history)
         {
@@ -477,8 +479,6 @@ public sealed partial class MitigationMonitor
         private const int MAX_STATUSES_PER_RECORD = 64;
 
         private const int MAX_TEXT_LENGTH = 4096;
-
-        private const string EXPORT_DIRECTORY_NAME = "MitigationExports";
 
         private const string EXPORT_EXTENSION = ".omni-mitigation.json";
 

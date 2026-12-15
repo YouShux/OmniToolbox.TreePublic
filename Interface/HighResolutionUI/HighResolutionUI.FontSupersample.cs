@@ -38,6 +38,7 @@ public sealed unsafe partial class HighResolutionUI
     private const int   FONT_RENDERER_PRIMARY_TIER1_OFF = 0x10;
     private const int   FONT_RENDERER_ALT_TIER0_OFF     = 0x80;
     private const int   FONT_RENDERER_ALT_TIER1_OFF     = 0x90;
+    private const byte  FONT_RENDERER_READY_MASK        = 0x02;
     private const byte  FONT_RENDERER_USE_ALT_MASK      = 0x08;
     private const int   CN_FONT_LOAD_STATE_OFFSET       = 0x19C;
     private const int   CN_FONT_FLAGS_OFFSET            = 0x1A2;
@@ -53,6 +54,7 @@ public sealed unsafe partial class HighResolutionUI
 
     private FontRendererLayout fontRendererLayout = FontRendererLayout.Default7x;
     private bool               fontSupersampleChineseArch;
+    private byte               suspendedFontRendererReadyMask;
 
     private void StartFontSupersample()
     {
@@ -224,13 +226,7 @@ public sealed unsafe partial class HighResolutionUI
 
     private void InvalidateAllFontRendererCaches()
     {
-        var stage = AtkStage.Instance();
-        if (stage == null || stage->AtkFontManager == null)
-        {
-            return;
-        }
-
-        var renderersBase = *(byte**)stage->AtkFontManager;
+        var renderersBase = GetFontRenderersBase();
         if (renderersBase == null)
         {
             return;
@@ -242,6 +238,88 @@ public sealed unsafe partial class HighResolutionUI
             var renderer = renderersBase + index * FONT_RENDERER_STRIDE;
             *(nint*)(renderer + layout.CachedFontOff) = 0;
             *(float*)(renderer + layout.CachedSizeOff) = 0f;
+        }
+    }
+
+    // AtkModule::Vtbl[43] 异步重载期间 UnloadFontSlots 不清除 FontSet+0x268 就绪位 0x02，
+    // 半加载帧内若已加载字槽写入共享 AtkFontAnalyzer 后由未加载字槽进入 0x651DA0 提前返回，
+    // 上层 0x64F960 会沿用旧行尾指针做 0x1FFF 字节 memcpy 越界崩端；重载期暂清该位并在 SetupState==2 后恢复。
+    private void SuspendFontRendererDrawing()
+    {
+        var renderersBase = GetFontRenderersBase();
+        if (renderersBase == null)
+        {
+            return;
+        }
+
+        suspendedFontRendererReadyMask = SuspendReadyFlags(renderersBase, fontRendererLayout, suspendedFontRendererReadyMask);
+    }
+
+    private void RestoreFontRendererDrawing()
+    {
+        var savedMask = suspendedFontRendererReadyMask;
+        if (savedMask == 0)
+        {
+            return;
+        }
+
+        suspendedFontRendererReadyMask = 0;
+        var renderersBase = GetFontRenderersBase();
+        if (renderersBase == null)
+        {
+            return;
+        }
+
+        RestoreReadyFlags(renderersBase, fontRendererLayout, savedMask);
+    }
+
+    private static byte* GetFontRenderersBase()
+    {
+        var stage = AtkStage.Instance();
+        if (stage == null || stage->AtkFontManager == null)
+        {
+            return null;
+        }
+
+        var renderersBase = *(byte**)stage->AtkFontManager;
+        return (ulong)renderersBase is >= 0x10000UL and <= 0x7FFFFFFFFFFFUL ? renderersBase : null;
+    }
+
+    internal static byte SuspendReadyFlags(byte* renderersBase, FontRendererLayout layout, byte previousMask)
+    {
+        if (renderersBase == null || !IsPlausibleFontRendererOffset(layout.StateFlagsOff))
+        {
+            return previousMask;
+        }
+
+        var mask = previousMask;
+        for (var index = 0; index < FONT_RENDERER_COUNT; index++)
+        {
+            var flagsPtr = renderersBase + index * FONT_RENDERER_STRIDE + layout.StateFlagsOff;
+            if ((*flagsPtr & FONT_RENDERER_READY_MASK) != 0)
+            {
+                mask      |= (byte)(1 << index);
+                *flagsPtr &= unchecked((byte)~FONT_RENDERER_READY_MASK);
+            }
+        }
+
+        return mask;
+    }
+
+    internal static void RestoreReadyFlags(byte* renderersBase, FontRendererLayout layout, byte savedMask)
+    {
+        if (renderersBase == null || savedMask == 0 || !IsPlausibleFontRendererOffset(layout.StateFlagsOff))
+        {
+            return;
+        }
+
+        for (var index = 0; index < FONT_RENDERER_COUNT; index++)
+        {
+            if ((savedMask & (1 << index)) != 0)
+            {
+                var flagsPtr = renderersBase + index * FONT_RENDERER_STRIDE + layout.StateFlagsOff;
+                *flagsPtr |= FONT_RENDERER_READY_MASK;
+            }
         }
     }
 }

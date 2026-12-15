@@ -4,6 +4,7 @@ using AddonToolkit.Nodes;
 using OmenTools;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -41,6 +42,7 @@ public sealed partial class LockedDutyPreview
             Subtitle              = string.Empty;
             Size                  = new(360f, 400f);
             ContentPadding        = new(8f, 0f);
+            Style                 = OmniUIStyles.Standard;
             RememberClosePosition = false;
             RespectCloseAll       = false;
             DisableClose          = true;

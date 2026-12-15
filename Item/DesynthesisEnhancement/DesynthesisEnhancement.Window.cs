@@ -6,6 +6,7 @@ using AddonToolkit.Nodes;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
 using OmniToolbox.Config;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -41,6 +42,7 @@ public sealed partial class DesynthesisEnhancement
             Subtitle                = string.Empty;
             Size                    = new(380f, 150f);
             ContentPadding          = new(8f, 4f);
+            Style                   = OmniUIStyles.Standard;
             RememberClosePosition   = false;
             RespectCloseAll         = false;
             DisableClose            = true;
