@@ -24,27 +24,14 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
         {
             ["Title"] = "HighResolutionUITitle",
             ["Description"] = "HighResolutionUIDescription",
-            ["Feature.HighResolutionUI.StatusSummary"] = "Feature.HighResolutionUI.StatusSummary",
-            ["Feature.HighResolutionUI.StatusOff"] = "Feature.HighResolutionUI.StatusOff",
-            ["Feature.HighResolutionUI.StatusTextDetail"] = "Feature.HighResolutionUI.StatusTextDetail",
-            ["Feature.HighResolutionUI.StatusIconDetail"] = "Feature.HighResolutionUI.StatusIconDetail",
-            ["Feature.HighResolutionUI.StatusFontDefault"] = "Feature.HighResolutionUI.StatusFontDefault",
-            ["Feature.HighResolutionUI.StatusFontActive"] = "Feature.HighResolutionUI.StatusFontActive",
             ["Feature.HighResolutionUI.StatusFontReloading"] = "Feature.HighResolutionUI.StatusFontReloading",
-            ["Feature.HighResolutionUI.StatusFontMissing"] = "Feature.HighResolutionUI.StatusFontMissing",
             ["Feature.HighResolutionUI.StatusPenumbraConflict"] = "Feature.HighResolutionUI.StatusPenumbraConflict",
-            ["Feature.HighResolutionUI.ExcludeNamePlate"] = "Feature.HighResolutionUI.ExcludeNamePlate",
-            ["Feature.HighResolutionUI.ExcludeNamePlate.Help"] = "Feature.HighResolutionUI.ExcludeNamePlate.Help",
             ["Feature.HighResolutionUI.SectionFont"] = "Feature.HighResolutionUI.SectionFont",
-            ["Feature.HighResolutionUI.EnableCustomFont"] = "Feature.HighResolutionUI.EnableCustomFont",
-            ["Feature.HighResolutionUI.EnableCustomFont.Help"] = "Feature.HighResolutionUI.EnableCustomFont.Help",
             ["Feature.HighResolutionUI.ImportLocalPack"] = "Feature.HighResolutionUI.ImportLocalPack",
             ["Feature.HighResolutionUI.ImportLocalPack.Help"] = "Feature.HighResolutionUI.ImportLocalPack.Help",
             ["Feature.HighResolutionUI.ImportDialogTitle"] = "Feature.HighResolutionUI.ImportDialogTitle",
             ["Feature.HighResolutionUI.OpenFontRepo"] = "Feature.HighResolutionUI.OpenFontRepo",
             ["Feature.HighResolutionUI.OpenFontRepo.Help"] = "Feature.HighResolutionUI.OpenFontRepo.Help",
-            ["Feature.HighResolutionUI.RestoreDefaultFont"] = "Feature.HighResolutionUI.RestoreDefaultFont",
-            ["Feature.HighResolutionUI.RestoreDefaultFont.Help"] = "Feature.HighResolutionUI.RestoreDefaultFont.Help",
             ["Feature.HighResolutionUI.Column.Name"] = "Feature.HighResolutionUI.Column.Name",
             ["Feature.HighResolutionUI.Column.Source"] = "Feature.HighResolutionUI.Column.Source",
             ["Feature.HighResolutionUI.Column.Status"] = "Feature.HighResolutionUI.Column.Status",
@@ -60,6 +47,7 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
             ["Feature.HighResolutionUI.Action.Download"] = "Feature.HighResolutionUI.Action.Download",
             ["Feature.HighResolutionUI.Action.Cancel"] = "Feature.HighResolutionUI.Action.Cancel",
             ["Feature.HighResolutionUI.Action.Apply"] = "Feature.HighResolutionUI.Action.Apply",
+            ["Feature.HighResolutionUI.Action.Restore"] = "Feature.HighResolutionUI.Action.Restore",
             ["Feature.HighResolutionUI.Action.Delete"] = "Feature.HighResolutionUI.Action.Delete",
             ["Feature.HighResolutionUI.Preset.HarmonyOSSansSC"] = "Feature.HighResolutionUI.Preset.HarmonyOSSansSC",
             ["Feature.HighResolutionUI.Preset.SourceHanSansSCBold"] = "Feature.HighResolutionUI.Preset.SourceHanSansSCBold",
@@ -130,7 +118,6 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
         lastFontOperationError = string.Empty;
         if (IsEnabled)
         {
-            ApplyTextHDSettings();
             SyncFontState(triggerReload: true);
         }
 
@@ -144,9 +131,16 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
         pendingFontCacheRefresh = false;
         sawFontReloadInProgress = false;
 
+        var configDirty = NormalizeLegacyFontConfig();
         if (fontStore.PurgeStalePresetPacks(fontLoader.WasPackServedInSession, config.SelectedFontPackID))
         {
             config.SelectedFontPackID = string.Empty;
+            config.EnableCustomFont   = false;
+            configDirty               = true;
+        }
+
+        if (configDirty)
+        {
             saveConfig();
         }
 
@@ -320,10 +314,28 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
         InvalidateAllTextFontCaches();
     }
 
+    private bool NormalizeLegacyFontConfig()
+    {
+        if (!config.EnableCustomFont && config.SelectedFontPackID.Length > 0)
+        {
+            config.SelectedFontPackID = string.Empty;
+            return true;
+        }
+
+        var shouldEnable = config.SelectedFontPackID.Length > 0;
+        if (config.EnableCustomFont != shouldEnable)
+        {
+            config.EnableCustomFont = shouldEnable;
+            return true;
+        }
+
+        return false;
+    }
+
     private bool SyncFontState(bool triggerReload)
     {
         var errorKey = fontLoader.ApplyConfiguration(
-            enableCustomFont: config.EnableCustomFont,
+            enableCustomFont: config.SelectedFontPackID.Length > 0,
             selectedPackID: config.SelectedFontPackID,
             useHighResChineseTable: ShouldUseHighResChineseFontTable(),
             keepDefaultScale2x: true,

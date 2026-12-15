@@ -204,15 +204,15 @@ public sealed partial class BetterGlamourManagement
             };
             directionNode.AttachNode(this);
 
-            resultsNode                          = new()
+            resultsNode = new()
             {
                 ItemSpacing = 0f,
                 ShowNoResultsPlaceholder = true,
+                NoResultsString = OmniLoc.Get("Feature.BetterGlamourManagement.ItemPicker.NoResults"),
                 AutoResetScroll = true,
                 OptionsList = results,
                 OnItemSelected = SelectResult
             };
-            resultsNode.NoResultsTextNode.String = OmniLoc.Get("Feature.BetterGlamourManagement.ItemPicker.NoResults");
             resultsNode.AttachNode(this);
 
             SetWindowSize(new(Size.X, Size.Y - ContentSize.Y + 66f + VISIBLE_ITEM_COUNT * BetterGlamourItemSearchResultNode.ItemHeight + 4f));
@@ -290,10 +290,10 @@ public sealed partial class BetterGlamourManagement
             if (resultsNode is null)
                 return;
 
-            resultsNode.NoResultsTextNode.String = OmniLoc.Get(sortMode is ItemSortMode.GlamourDresser or ItemSortMode.Armoire
+            resultsNode.NoResultsString = OmniLoc.Get(sortMode is ItemSortMode.GlamourDresser or ItemSortMode.Armoire
                 ? "Feature.BetterGlamourManagement.ItemPicker.NoStoredResults"
                 : "Feature.BetterGlamourManagement.ItemPicker.NoResults");
-            resultsNode.OptionsList              = results;
+            resultsNode.OptionsList     = results;
             var selected = results.FindIndex(result => result.ItemID == selectedID);
             if (selected >= 0)
             {

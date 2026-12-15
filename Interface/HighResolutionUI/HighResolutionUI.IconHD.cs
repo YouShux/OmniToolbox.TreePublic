@@ -32,13 +32,8 @@ public sealed unsafe partial class HighResolutionUI
     private readonly HashSet<nint>                        countedAtkTextures  = [];
 
     private int      originalDefaultTextureScale;
-    private DateTime nextIconScanUTC      = DateTime.MinValue;
-    private DateTime nextUIAssetTickUTC   = DateTime.MinValue;
-    private int      loadedHighResIconCount;
-    private int      hotUpgradedIconCount;
-
-    public int LoadedHighResIconCount => loadedHighResIconCount;
-    public int HotUpgradedIconCount   => hotUpgradedIconCount;
+    private DateTime nextIconScanUTC    = DateTime.MinValue;
+    private DateTime nextUIAssetTickUTC = DateTime.MinValue;
 
     private readonly record struct PendingIconUpgrade
     (
@@ -53,10 +48,8 @@ public sealed unsafe partial class HighResolutionUI
     {
         pendingIconUpgrades.Clear();
         unupgradableIcons.Clear();
-        loadedHighResIconCount = 0;
-        hotUpgradedIconCount   = 0;
-        nextIconScanUTC        = DateTime.MinValue;
-        nextUIAssetTickUTC     = DateTime.MinValue;
+        nextIconScanUTC    = DateTime.MinValue;
+        nextUIAssetTickUTC = DateTime.MinValue;
 
         var textureMgr = GetTextureResourceManager();
         originalDefaultTextureScale = textureMgr != null ? textureMgr->DefaultTextureScale : 0;
@@ -64,7 +57,6 @@ public sealed unsafe partial class HighResolutionUI
         if (textureMgr != null)
         {
             textureMgr->DefaultTextureScale = TEXTURE_SCALE_2X;
-            RefreshLoadedHighResIconCount(textureMgr);
         }
     }
 
@@ -72,7 +64,6 @@ public sealed unsafe partial class HighResolutionUI
     {
         CancelPendingIconUpgrades();
         unupgradableIcons.Clear();
-        loadedHighResIconCount = 0;
 
         var textureMgr = GetTextureResourceManager();
         if (textureMgr != null && originalDefaultTextureScale == TEXTURE_SCALE_1X)
@@ -113,7 +104,6 @@ public sealed unsafe partial class HighResolutionUI
         }
 
         nextIconScanUTC = nowUTC.AddSeconds(1.5d);
-        RefreshLoadedHighResIconCount(textureMgr);
         if (pendingIconUpgrades.Count < MAX_INFLIGHT_ICON_LOADS)
         {
             EnqueueLowResLoadedIcons(textureMgr);
@@ -208,7 +198,6 @@ public sealed unsafe partial class HighResolutionUI
 
         BuildLoadedResourceHolderCounts();
         List<uint>? completedIDs = null;
-        var upgradedAny = false;
 
         foreach (var (iconID, pending) in pendingIconUpgrades)
         {
@@ -267,16 +256,9 @@ public sealed unsafe partial class HighResolutionUI
             {
                 oldHandle->ResourceHandle.DecRef();
             }
-
-            hotUpgradedIconCount++;
-            upgradedAny = true;
         }
 
         holderCountsByRes.Clear();
-        if (upgradedAny)
-        {
-            RefreshLoadedHighResIconCount(textureMgr);
-        }
 
         if (completedIDs is not null)
         {
@@ -291,33 +273,6 @@ public sealed unsafe partial class HighResolutionUI
                 nextIconScanUTC = DateTime.UtcNow.AddMilliseconds(100d);
             }
         }
-    }
-
-    private void RefreshLoadedHighResIconCount(AtkTextureResourceManager* textureMgr)
-    {
-        if (textureMgr == null)
-        {
-            loadedHighResIconCount = 0;
-            return;
-        }
-
-        var count = 0;
-        var scanned = 0;
-        for (var node = *(TextureResourceLinkNode**)textureMgr;
-             node != null && scanned < MAX_TEXTURE_LIST_SCAN;
-             node = node->Next, scanned++)
-        {
-            var res = node->Resource;
-            if (res != null &&
-                (int)res->IconId > 0 &&
-                res->Version == TEXTURE_SCALE_2X &&
-                res->Count != TEXTURE_STATUS_FAILED)
-            {
-                count++;
-            }
-        }
-
-        loadedHighResIconCount = count;
     }
 
     private bool TryResolveUpgradableHolderCount

@@ -162,9 +162,8 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
             return false;
         }
 
-        macroIconsDirty = true;
         if (!TryGetSelectedMacroContext(out var agent, out var addon, out var set, out var index))
-            return true;
+            return false;
 
         var macroModule = RaptureMacroModule.Instance();
         var macro = macroModule is null ? null : macroModule->GetMacro(set, index);
@@ -172,6 +171,9 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         {
             return false;
         }
+
+        if (macro->IconId == iconID)
+            return true;
 
         ApplyMacroIcon(agent, addon, macroModule, macro, set, index, iconID);
         return true;

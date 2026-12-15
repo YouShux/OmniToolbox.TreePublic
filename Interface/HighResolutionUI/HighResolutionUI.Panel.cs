@@ -21,71 +21,40 @@ public sealed partial class HighResolutionUI
 
     public override bool DrawSettings()
     {
-        var changed = false;
+        var changed = NormalizeLegacyFontConfig();
         var helpSpacing = OmniTheme.Scale(4f);
         var helpSize = OmniControls.HelpIconSize();
 
-        DrawStatusSummary();
-        ImGui.Spacing();
-        if (DrawCheckboxWithHelp("ExcludeNamePlate", ref config.ExcludeNamePlate, helpSpacing))
-        {
-            changed = true;
-            if (IsEnabled)
-            {
-                ApplyTextHDSettings();
-            }
-        }
-
-        DrawSectionDivider();
+        DrawFontAlerts();
         changed |= DrawFontSection(helpSpacing, helpSize);
 
         fileDialogManager.Draw();
         return changed;
     }
 
-    private void DrawStatusSummary()
+    private void DrawFontAlerts()
     {
-        var textColor = OmniTheme.Tokens.Text;
-        var subtleColor = new Vector4(textColor.X, textColor.Y, textColor.Z, 0.80f);
-
-        var textStatus = IsEnabled
-            ? string.Format(Text("StatusTextDetail"), SharpenedTextNodeCount)
-            : Text("StatusOff");
-        var iconStatus = IsEnabled
-            ? string.Format(Text("StatusIconDetail"), LoadedHighResIconCount, HotUpgradedIconCount)
-            : Text("StatusOff");
-
-        string fontStatus;
-        if (IsFontReloadPending)
-        {
-            fontStatus = Text("StatusFontReloading");
-        }
-        else if (IsEnabled && fontLoader.AppliedPackID.Length > 0)
-        {
-            var packName = ResolvePackDisplayName(fontLoader.AppliedPackID);
-            fontStatus = string.Format(Text("StatusFontActive"), packName, fontLoader.AppliedRouteCount);
-        }
-        else if (config.EnableCustomFont && config.SelectedFontPackID.Length > 0 && !fontStore.IsInstalled(config.SelectedFontPackID))
-        {
-            fontStatus = Text("StatusFontMissing");
-        }
-        else
-        {
-            fontStatus = Text("StatusFontDefault");
-        }
-
-        OmniControls.TextWrapped(subtleColor, string.Format(Text("StatusSummary"), textStatus, iconStatus, fontStatus));
-
+        var hasAlert = false;
         if (fontLoader.PenumbraConflict)
         {
-            ImGui.Spacing();
             OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("StatusPenumbraConflict"));
+            hasAlert = true;
         }
 
         if (lastFontOperationError.Length > 0)
         {
-            ImGui.Spacing();
+            if (hasAlert)
+            {
+                ImGui.Spacing();
+            }
+
             OmniControls.TextWrapped(OmniTheme.Tokens.Error, lastFontOperationError);
+            hasAlert = true;
+        }
+
+        if (hasAlert)
+        {
+            ImGui.Spacing();
         }
     }
 
@@ -97,32 +66,12 @@ public sealed partial class HighResolutionUI
         OmniControls.SectionLabel(Text("SectionFont"));
         ImGui.Spacing();
 
-        if (DrawCheckboxWithHelp("EnableCustomFont", ref config.EnableCustomFont, helpSpacing))
-        {
-            changed                = true;
-            lastFontOperationError = string.Empty;
-            if (config.EnableCustomFont &&
-                (config.SelectedFontPackID.Length == 0 || !fontStore.IsInstalled(config.SelectedFontPackID)) &&
-                TryPickFirstInstalledPackID(out var defaultPackID))
-            {
-                config.SelectedFontPackID = defaultPackID;
-            }
-
-            if (IsEnabled)
-            {
-                SyncFontState(triggerReload: true);
-            }
-        }
-
         var importLabel = Text("ImportLocalPack");
         var repoLabel = Text("OpenFontRepo");
-        var restoreLabel = Text("RestoreDefaultFont");
 
         var importBtnSize = OmniControls.CompactButtonSize(importLabel);
         var repoBtnSize = OmniControls.CompactButtonSize(repoLabel);
-        var restoreBtnSize = OmniControls.CompactButtonSize(restoreLabel);
 
-        OmniControls.SameLineOrWrap(importBtnSize.X + helpSpacing + helpSize.X, spacing);
         using (ImRaii.Group())
         {
             using (ImRaii.Disabled(activeDownloadPackID.Length > 0))
@@ -149,28 +98,6 @@ public sealed partial class HighResolutionUI
             OmniControls.HelpIcon(Text("OpenFontRepo.Help"), referenceText: repoLabel);
         }
 
-        if (config.SelectedFontPackID.Length > 0 || fontLoader.AppliedPackID.Length > 0)
-        {
-            OmniControls.SameLineOrWrap(restoreBtnSize.X + helpSpacing + helpSize.X, spacing);
-            using (ImRaii.Group())
-            {
-                if (OmniControls.SmallButton(restoreLabel, false, restoreBtnSize))
-                {
-                    config.EnableCustomFont   = false;
-                    config.SelectedFontPackID = string.Empty;
-                    lastFontOperationError    = string.Empty;
-                    changed                   = true;
-                    if (IsEnabled)
-                    {
-                        SyncFontState(triggerReload: true);
-                    }
-                }
-
-                ImGui.SameLine(0f, helpSpacing);
-                OmniControls.HelpIcon(Text("RestoreDefaultFont.Help"), referenceText: restoreLabel);
-            }
-        }
-
         ImGui.Spacing();
         changed |= DrawFontPackTable();
         return changed;
@@ -193,15 +120,18 @@ public sealed partial class HighResolutionUI
         var downloadLabel = Text("Action.Download");
         var cancelLabel = Text("Action.Cancel");
         var applyLabel = Text("Action.Apply");
+        var restoreLabel = Text("Action.Restore");
         var deleteLabel = Text("Action.Delete");
 
         var downloadBtnSize = OmniControls.CompactButtonSize(downloadLabel);
         var cancelBtnSize = OmniControls.CompactButtonSize(cancelLabel);
         var applyBtnSize = OmniControls.CompactButtonSize(applyLabel);
+        var restoreBtnSize = OmniControls.CompactButtonSize(restoreLabel);
+        var primaryBtnSize = new Vector2(MathF.Max(applyBtnSize.X, restoreBtnSize.X), MathF.Max(applyBtnSize.Y, restoreBtnSize.Y));
         var deleteBtnSize = OmniControls.CompactButtonSize(deleteLabel);
 
         var buttonGap = OmniTheme.Scale(6f);
-        var dualBtnWidth = applyBtnSize.X + buttonGap + deleteBtnSize.X;
+        var dualBtnWidth = primaryBtnSize.X + buttonGap + deleteBtnSize.X;
         var maxActionsWidth = MathF.Max(MathF.Max(downloadBtnSize.X, cancelBtnSize.X), dualBtnWidth) + OmniTheme.Scale(12f);
 
         var sourceWidth = MathF.Max(
@@ -271,7 +201,8 @@ public sealed partial class HighResolutionUI
                 cancelLabel: cancelLabel,
                 cancelBtnSize: cancelBtnSize,
                 applyLabel: applyLabel,
-                applyBtnSize: applyBtnSize,
+                restoreLabel: restoreLabel,
+                primaryBtnSize: primaryBtnSize,
                 deleteLabel: deleteLabel,
                 deleteBtnSize: deleteBtnSize);
         }
@@ -300,7 +231,8 @@ public sealed partial class HighResolutionUI
                 cancelLabel: cancelLabel,
                 cancelBtnSize: cancelBtnSize,
                 applyLabel: applyLabel,
-                applyBtnSize: applyBtnSize,
+                restoreLabel: restoreLabel,
+                primaryBtnSize: primaryBtnSize,
                 deleteLabel: deleteLabel,
                 deleteBtnSize: deleteBtnSize);
         }
@@ -326,7 +258,8 @@ public sealed partial class HighResolutionUI
         string               cancelLabel,
         Vector2              cancelBtnSize,
         string               applyLabel,
-        Vector2              applyBtnSize,
+        string               restoreLabel,
+        Vector2              primaryBtnSize,
         string               deleteLabel,
         Vector2              deleteBtnSize
     )
@@ -336,7 +269,8 @@ public sealed partial class HighResolutionUI
         var isAnyDownloading = activeDownloadPackID.Length > 0;
         var isReloadingThis = IsEnabled && IsFontReloadPending && string.Equals(fontLoader.AppliedPackID, packID, StringComparison.Ordinal);
         var isApplied = IsEnabled && !isReloadingThis && string.Equals(fontLoader.AppliedPackID, packID, StringComparison.Ordinal);
-        var isSelected = config.EnableCustomFont && string.Equals(config.SelectedFontPackID, packID, StringComparison.Ordinal);
+        var isSelected = config.SelectedFontPackID.Length > 0 && string.Equals(config.SelectedFontPackID, packID, StringComparison.Ordinal);
+        var isActiveOrSelected = isApplied || isSelected;
 
         string statusText;
         Vector4? statusColor = null;
@@ -414,17 +348,31 @@ public sealed partial class HighResolutionUI
         }
         else
         {
-            var groupWidth = applyBtnSize.X + buttonGap + deleteBtnSize.X;
+            var groupWidth = primaryBtnSize.X + buttonGap + deleteBtnSize.X;
             if (!detailLayout)
             {
-                OmniControls.CenterTableItem(new Vector2(groupWidth, applyBtnSize.Y), rowContentHeight);
+                OmniControls.CenterTableItem(new Vector2(groupWidth, primaryBtnSize.Y), rowContentHeight);
             }
 
             using (ImRaii.Group())
             {
-                using (ImRaii.Disabled(isAnyDownloading || IsFontReloadPending || isApplied))
+                using (ImRaii.Disabled(isAnyDownloading || IsFontReloadPending))
                 {
-                    if (OmniControls.SmallButton($"{applyLabel}##apply", isSelected, applyBtnSize))
+                    if (isActiveOrSelected)
+                    {
+                        if (OmniControls.SmallButton($"{restoreLabel}##restore", true, primaryBtnSize))
+                        {
+                            config.EnableCustomFont   = false;
+                            config.SelectedFontPackID = string.Empty;
+                            lastFontOperationError    = string.Empty;
+                            changed                   = true;
+                            if (IsEnabled)
+                            {
+                                SyncFontState(triggerReload: true);
+                            }
+                        }
+                    }
+                    else if (OmniControls.SmallButton($"{applyLabel}##apply", false, primaryBtnSize))
                     {
                         config.EnableCustomFont   = true;
                         config.SelectedFontPackID = packID;
@@ -533,15 +481,7 @@ public sealed partial class HighResolutionUI
                 }
 
                 lastFontOperationError = string.Empty;
-                if (config.SelectedFontPackID.Length == 0 ||
-                    string.Equals(config.SelectedFontPackID, packID, StringComparison.Ordinal))
-                {
-                    config.SelectedFontPackID = packID;
-                    saveConfig();
-                }
-
-                if (IsEnabled && config.EnableCustomFont &&
-                    string.Equals(config.SelectedFontPackID, packID, StringComparison.Ordinal))
+                if (IsEnabled && string.Equals(config.SelectedFontPackID, packID, StringComparison.Ordinal))
                 {
                     SyncFontState(triggerReload: true);
                 }
@@ -622,14 +562,7 @@ public sealed partial class HighResolutionUI
                             return;
                         }
 
-                        lastFontOperationError    = string.Empty;
-                        config.SelectedFontPackID = result.Pack.ID;
-                        saveConfig();
-
-                        if (IsEnabled && config.EnableCustomFont)
-                        {
-                            SyncFontState(triggerReload: true);
-                        }
+                        lastFontOperationError = string.Empty;
                     });
                 });
                 InstanceLifetime.Track(importTask);
@@ -642,6 +575,7 @@ public sealed partial class HighResolutionUI
         if (string.Equals(config.SelectedFontPackID, packID, StringComparison.Ordinal))
         {
             config.SelectedFontPackID = string.Empty;
+            config.EnableCustomFont   = false;
             configChanged             = true;
         }
 
@@ -662,44 +596,6 @@ public sealed partial class HighResolutionUI
         return configChanged;
     }
 
-    private bool TryPickFirstInstalledPackID(out string packID)
-    {
-        var isChineseArch = FontPackFiles.IsChineseFontArchitecture();
-        foreach (var preset in OfficialPresets)
-        {
-            if (preset.GetRelativePath(isChineseArch) is not null &&
-                !fontLoader.IsPendingRemoval(preset.ID) &&
-                fontStore.IsInstalled(preset.ID))
-            {
-                packID = preset.ID;
-                return true;
-            }
-        }
-
-        var installed = fontStore.ListInstalled(fontLoader.IsPendingRemoval);
-        if (installed.Count > 0)
-        {
-            packID = installed[0].ID;
-            return true;
-        }
-
-        packID = string.Empty;
-        return false;
-    }
-
-    private string ResolvePackDisplayName(string packID)
-    {
-        foreach (var preset in OfficialPresets)
-        {
-            if (string.Equals(preset.ID, packID, StringComparison.Ordinal))
-            {
-                return Text(preset.LocalizationKey);
-            }
-        }
-
-        return fontStore.TryGetInstalled(packID)?.DisplayName ?? packID;
-    }
-
     private string FormatExtractError(FontPackExtractResult result) => result.ErrorKind switch
     {
         FontPackErrorKind.IncompatibleArch => Text("Error.IncompatibleArch"),
@@ -716,25 +612,4 @@ public sealed partial class HighResolutionUI
         FontPackErrorKind.None => string.Format(Text("Error.HookFailed"), detail),
         _ => string.Format(Text("Error.InvalidTtmp2"), detail)
     };
-
-    private bool DrawCheckboxWithHelp(string key, ref bool value, float helpSpacing)
-    {
-        var label = Text(key);
-        var changed = false;
-        using (ImRaii.Group())
-        {
-            changed |= OmniControls.Checkbox(label, ref value);
-            ImGui.SameLine(0f, helpSpacing);
-            OmniControls.HelpIcon(Text($"{key}.Help"), referenceText: label);
-        }
-
-        return changed;
-    }
-
-    private static void DrawSectionDivider()
-    {
-        ImGui.Dummy(new Vector2(0f, OmniTheme.Scale(6f)));
-        ImGui.Separator();
-        ImGui.Dummy(new Vector2(0f, OmniTheme.Scale(6f)));
-    }
 }

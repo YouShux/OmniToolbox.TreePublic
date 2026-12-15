@@ -13,6 +13,7 @@ public sealed unsafe partial class DutyLootPreview
     private readonly Dictionary<(uint ContentFinderConditionID, uint FightNo), uint>   bossRows              = [];
     private readonly Dictionary<(uint ContentFinderConditionID, uint FightNo), string> bossSources           = [];
     private readonly Dictionary<uint, uint>                                            chestRows             = [];
+    private DungeonSourceData?                                                         pendingDungeonSources;
     private List<(uint ChestID, uint ItemID)>?                                         pendingChestItems;
     private int                                                                        pendingChestItemIndex;
     private int                                                                        dropsLoadStep         = -1;
@@ -23,6 +24,7 @@ public sealed unsafe partial class DutyLootPreview
         bossRows.Clear();
         bossSources.Clear();
         chestRows.Clear();
+        pendingDungeonSources = null;
         pendingChestItems     = null;
         pendingChestItemIndex = 0;
         dropsLoadStep         = 0;
@@ -34,36 +36,38 @@ public sealed unsafe partial class DutyLootPreview
         switch (dropsLoadStep)
         {
             case 0:
-                foreach (var boss in EmbeddedData.GetDungeonSources().Bosses)
+                pendingDungeonSources = EmbeddedData.GetDungeonSources();
+                foreach (var boss in pendingDungeonSources.Bosses)
                 {
                     bossRows.TryAdd((boss.ContentFinderConditionID, boss.FightNo), boss.BNPCNameID);
                 }
                 dropsLoadStep = 1;
                 return false;
             case 1:
-                foreach (var chest in EmbeddedData.GetDungeonSources().Chests)
+                foreach (var chest in (pendingDungeonSources ??= EmbeddedData.GetDungeonSources()).Chests)
                 {
                     chestRows.TryAdd(chest.RowID, chest.ContentFinderConditionID);
                 }
                 dropsLoadStep = 2;
                 return false;
             case 2:
-                foreach (var drop in EmbeddedData.GetDungeonSources().BossDrops)
+                foreach (var drop in (pendingDungeonSources ??= EmbeddedData.GetDungeonSources()).BossDrops)
                 {
                     AddBoss(drop.ContentFinderConditionID, drop.FightNo, drop.ItemID);
                 }
                 dropsLoadStep = 3;
                 return false;
             case 3:
-                foreach (var drop in EmbeddedData.GetDungeonSources().BossChests)
+                foreach (var drop in (pendingDungeonSources ??= EmbeddedData.GetDungeonSources()).BossChests)
                 {
                     AddBoss(drop.ContentFinderConditionID, drop.FightNo, drop.ItemID);
                 }
                 dropsLoadStep = 4;
                 return false;
             case 4:
-                pendingChestItems = EmbeddedData.GetDungeonSources().ChestItems
+                pendingChestItems = (pendingDungeonSources ??= EmbeddedData.GetDungeonSources()).ChestItems
                     .Select(static row => (row.ChestID, row.ItemID)).ToList();
+                pendingDungeonSources = null;
                 pendingChestItemIndex = 0;
                 dropsLoadStep = 5;
                 return false;

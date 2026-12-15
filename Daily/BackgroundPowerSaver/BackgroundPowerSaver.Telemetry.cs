@@ -1392,8 +1392,8 @@ public sealed unsafe partial class BackgroundPowerSaver
 
     #region 遥测常量
 
-    internal const int    GRAPH_CAPACITY             = 200;
-    internal const float  GRAPH_BUCKET_MS            = 20f;
+    internal const int    GRAPH_CAPACITY             = 240;
+    internal const float  GRAPH_BUCKET_MS            = 50f;
     private const int     MINUTE_CAPACITY            = 16384;
     private const float   RATE_WINDOW_MS             = 1000f;
     private const double  MINUTE_WINDOW_MS           = 60_000d;
@@ -1405,7 +1405,7 @@ public sealed unsafe partial class BackgroundPowerSaver
     private const float   GRAPH_SCALE_RISE_TAU_SEC   = 0.08f;
     private const float   GRAPH_SCALE_FALL_TAU_SEC   = 0.65f;
     private const int     MIN_PERCENTILE_SAMPLES     = 30;
-    private const long    FRAME_STATS_REFRESH_MS     = 250L;
+    private const long    FRAME_STATS_REFRESH_MS     = 500L;
     private const long    HARDWARE_POLL_INTERVAL_MS  = 1000L;
     private const double  BYTES_PER_GIB              = 1024d * 1024d * 1024d;
     private const float   HITCH_MEDIAN_MULTIPLIER    = 1.5f;

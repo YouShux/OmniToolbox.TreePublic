@@ -62,9 +62,10 @@ public sealed partial class ArmoireRecord
         {
             base.OnSizeChanged();
 
-            iconNode.Position = new(2f, 5f);
-            iconNode.Size     = new(48f);
-            iconNode.Scale    = new(42f / 48f);
+            const float iconScale = 42f / 48f;
+            iconNode.Position = new(2f + 4f * iconScale, 5f + 3f * iconScale);
+            iconNode.Size     = new(40f);
+            iconNode.Scale    = new(iconScale);
 
             const float TEXT_X = 50f;
             const float STATUS_WIDTH = 120f;

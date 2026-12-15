@@ -54,9 +54,9 @@ public sealed partial class BetterGlamourManagement
         {
             base.OnSizeChanged();
             var scale = MathF.Max(0.01f, MathF.Min(Width, Height) / 48f);
-            iconNode.Size     = new(48f, 48f);
+            iconNode.Size     = new(40f, 40f);
             iconNode.Scale    = new(scale, scale);
-            iconNode.Position = new((Width - 48f * scale) / 2f, (Height - 48f * scale) / 2f);
+            iconNode.Position = new((Width - 40f * scale) / 2f, (Height - 40f * scale) / 2f);
         }
     }
 

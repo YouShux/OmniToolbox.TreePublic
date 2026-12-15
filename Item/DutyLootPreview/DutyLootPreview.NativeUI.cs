@@ -3,6 +3,7 @@ using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using AddonToolkit.BaseTypes;
+using AddonToolkit.Enums;
 using AddonToolkit.Interfaces;
 using AddonToolkit.Nodes;
 using OmenTools;
@@ -137,6 +138,7 @@ public sealed unsafe partial class DutyLootPreview
                 TexturePath = "ui/uld/MinionNoteBook.tex",
                 TextureCoordinates = new(96f, 0f),
                 TextureSize = new(20f, 20f),
+                WrapMode = WrapMode.Stretch,
                 IsVisible = false
             };
             favorite.AttachNode(this);
@@ -278,11 +280,11 @@ public sealed unsafe partial class DutyLootPreview
                 base.OnSizeChanged();
 
                 var scale = MathF.Max(0.01f, MathF.Min(Width, Height) / 48f);
-                iconNode.Size     = new(48f, 48f);
+                iconNode.Size     = new(40f, 40f);
                 iconNode.Scale    = new(scale, scale);
                 iconNode.Position = new(
-                    (Width - 48f * scale) / 2f,
-                    (Height - 48f * scale) / 2f);
+                    (Width - 40f * scale) / 2f,
+                    (Height - 40f * scale) / 2f);
             }
         }
     }

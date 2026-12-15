@@ -46,8 +46,6 @@ public sealed unsafe partial class HighResolutionUI
     private FontCachePoolLayout? cachedFontCachePoolLayout;
     private bool                 fontCachePoolLayoutChecked;
 
-    public int SharpenedTextNodeCount => modifiedTextNodes.Count;
-
     private void StartTextHD(bool refreshLoadedNodes = true)
     {
         modifiedTextNodes.Clear();
@@ -74,7 +72,7 @@ public sealed unsafe partial class HighResolutionUI
 
         if (restoreNodes && modifiedTextNodes.Count > 0)
         {
-            RestoreModifiedTextNodes(onlyNamePlate: false, rebuildFontCache: false);
+            RestoreModifiedTextNodes();
         }
 
         modifiedTextNodes.Clear();
@@ -117,16 +115,6 @@ public sealed unsafe partial class HighResolutionUI
         }
     }
 
-    private void ApplyTextHDSettings()
-    {
-        if (config.ExcludeNamePlate)
-        {
-            RestoreModifiedTextNodes(onlyNamePlate: true, rebuildFontCache: true);
-        }
-
-        RefreshAllLoadedAddonTextNodes(forceRebuildCache: false, sharpenText: true);
-    }
-
     private void AtkTextNodeSetTextDetour(AtkTextNode* node, byte* text)
     {
         // SetText 内部在排版换行、省略号裁剪与构建 FontCache 时即读取 FixedFontResolution，须在调用原函数前清除。
@@ -160,13 +148,9 @@ public sealed unsafe partial class HighResolutionUI
         }
     }
 
-    private bool ShouldSharpenTextNode(AtkTextNode* node)
+    // 保留头顶名牌原有的 FixedFontResolution，使其仅按基线字号经 FontSupersample 升档并烘焙，避免拉远拉近镜头跨字号档位导致粗细跳变。
+    private static bool ShouldSharpenTextNode(AtkTextNode* node)
     {
-        if (!config.ExcludeNamePlate)
-        {
-            return true;
-        }
-
         var namePlate = AddonHelper.GetByName(NAMEPLATE_ADDON_NAME);
         if (namePlate == null)
         {
@@ -204,7 +188,7 @@ public sealed unsafe partial class HighResolutionUI
         {
             ForEachManagedAddon(unitManager, addon =>
             {
-                var allowSharpen = sharpenText && !(config.ExcludeNamePlate && IsNamePlateAddon(addon));
+                var allowSharpen = sharpenText && !IsNamePlateAddon(addon);
                 if (!allowSharpen && !forceRebuildCache)
                 {
                     return;
@@ -290,7 +274,6 @@ public sealed unsafe partial class HighResolutionUI
         SharpenAndRebuildText,
         RebuildFontCacheOnly,
         FreeFontCache,
-        RestoreText,
         RestoreTextFlagsOnly,
         CollectLiveText,
         CountTextureHolders
@@ -303,7 +286,7 @@ public sealed unsafe partial class HighResolutionUI
             return;
         }
 
-        var allowSharpen = !(config.ExcludeNamePlate && IsNamePlateAddon(addon));
+        var allowSharpen = !IsNamePlateAddon(addon);
         if (!allowSharpen && !forceRebuildCache)
         {
             return;
@@ -315,7 +298,7 @@ public sealed unsafe partial class HighResolutionUI
         RunIsolatedAddonPass(addon, mode);
     }
 
-    private void RestoreModifiedTextNodes(bool onlyNamePlate, bool rebuildFontCache)
+    private void RestoreModifiedTextNodes()
     {
         if (modifiedTextNodes.Count == 0)
         {
@@ -328,19 +311,10 @@ public sealed unsafe partial class HighResolutionUI
             return;
         }
 
-        var mode = rebuildFontCache ? UldGraphPassMode.RestoreText : UldGraphPassMode.RestoreTextFlagsOnly;
         visitedAddons.Clear();
         try
         {
-            ForEachManagedAddon(unitManager, addon =>
-            {
-                if (onlyNamePlate && !IsNamePlateAddon(addon))
-                {
-                    return;
-                }
-
-                RunIsolatedAddonPass(addon, mode);
-            });
+            ForEachManagedAddon(unitManager, addon => RunIsolatedAddonPass(addon, UldGraphPassMode.RestoreTextFlagsOnly));
         }
         finally
         {
@@ -561,16 +535,11 @@ public sealed unsafe partial class HighResolutionUI
 
                     break;
 
-                case UldGraphPassMode.RestoreText:
                 case UldGraphPassMode.RestoreTextFlagsOnly:
                     if (rawType == (ushort)NodeType.Text && modifiedTextNodes.Remove((nint)node))
                     {
                         var textNode = (AtkTextNode*)node;
                         textNode->TextFlags |= TextFlags.FixedFontResolution;
-                        if (mode == UldGraphPassMode.RestoreText)
-                        {
-                            RefreshTextNodeCacheAndSize(textNode);
-                        }
                     }
 
                     break;
