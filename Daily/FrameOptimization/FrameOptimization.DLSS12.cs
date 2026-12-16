@@ -16,6 +16,212 @@ namespace OmniToolbox.TreePublic;
 
 public sealed partial class FrameOptimization
 {
+    internal sealed class DLSSGRuntimeStore : RuntimeDLLPackageStore
+    {
+        public const string DLL_NAME             = "nvngx_dlssg.dll";
+        public const string OFFICIAL_RELEASE_URL = "https://github.com/NVIDIA/DLSS/releases/tag/v310.9.16";
+        public const long   OFFICIAL_DLL_BYTES   = 7_506_544L;
+
+        // 官方 NVIDIA DLSS SDK v310.9.16 签名 endpoint DLL，支持 Blackwell 多帧生成（2x–6x）且不依赖 DRS 0x10E41E03 覆盖。
+        private const string OFFICIAL_DLL_URL        = "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlssg.dll";
+        private const string OFFICIAL_DLL_SHA256     = "8D59D49B36410DD6B62FEF2503A5871D347415BD85D943FA0848563A95DD50C7";
+        private const long   MAX_IMPORT_BYTES        = 64L * 1024 * 1024;
+        private const ulong  MIN_OTA_PACKED_VERSION  = (310UL << 16) | (9UL << 8);
+        private const string HTTP_CLIENT_NAME        = "OmniToolbox.FrameOptimization.DLSSG";
+
+        private static readonly string[] RequiredExports =
+        [
+            "NVSDK_NGX_D3D12_CreateFeature",
+            "NVSDK_NGX_D3D12_EvaluateFeature",
+            "NVSDK_NGX_D3D12_PopulateParameters_Impl"
+        ];
+
+        private readonly string cachedDLLPath;
+        private volatile bool   autoPrepareAttempted;
+        private volatile bool   isSeeding;
+
+        public bool IsPreparing => isSeeding || IsDownloading;
+
+        public DLSSGRuntimeStore() : base("DLSSG", OFFICIAL_DLL_BYTES) =>
+            cachedDLLPath = Path.Combine(CacheDirectoryPath, DLL_NAME);
+
+        public bool TryResolveDLLPath(out string path)
+        {
+            if (File.Exists(cachedDLLPath))
+            {
+                path = cachedDLLPath;
+                return true;
+            }
+
+            path = string.Empty;
+            return false;
+        }
+
+        public void EnsureAutoPrepareStarted
+        (
+            FeatureLifetime lifetime,
+            Action          onCompleted
+        )
+        {
+            if (autoPrepareAttempted || IsPreparing || TryResolveDLLPath(out _))
+            {
+                return;
+            }
+
+            autoPrepareAttempted = true;
+            isSeeding            = true;
+            var task = Task.Run(() =>
+            {
+                try
+                {
+                    if (TrySeedFromLocalOta())
+                    {
+                        ClearError();
+                        onCompleted();
+                        return;
+                    }
+
+                    if (!lifetime.IsStopping)
+                    {
+                        StartDownload(lifetime, onCompleted);
+                    }
+                }
+                finally
+                {
+                    isSeeding = false;
+                }
+            });
+            lifetime.Track(task);
+        }
+
+        public void StartDownload
+        (
+            FeatureLifetime lifetime,
+            Action          onCompleted
+        ) => BeginDownload(
+            lifetime,
+            OFFICIAL_DLL_BYTES,
+            "[FrameOptimization] Failed to download NVIDIA DLSS Frame Generation runtime.",
+            DownloadOfficialAsync,
+            onCompleted);
+
+        public bool ImportLocalDLL
+        (
+            string     sourcePath,
+            out string error
+        )
+        {
+            if (!TryValidateSourceFile(sourcePath, out error))
+            {
+                return false;
+            }
+
+            try
+            {
+                var info = new FileInfo(sourcePath);
+                if (info.Length <= 0L || info.Length > MAX_IMPORT_BYTES)
+                {
+                    error = "File size out of valid range.";
+                    return false;
+                }
+
+                var data = File.ReadAllBytes(sourcePath);
+                if (!ValidateDLSSG2PE(data, out error))
+                {
+                    return false;
+                }
+
+                PEBinaryValidator.WriteAtomically(cachedDLLPath, data);
+                ClearError();
+                return true;
+            }
+            catch (Exception exception)
+            {
+                error = exception.Message;
+                return false;
+            }
+        }
+
+        internal static bool ValidateDLSSG2PE
+        (
+            ReadOnlySpan<byte> peBytes,
+            out string         error
+        )
+        {
+            if (!PEBinaryValidator.Validate64BitDLL(peBytes, RequiredExports, out error))
+            {
+                return false;
+            }
+
+            if (peBytes.IndexOf("DLSSG.MultiFrameCountMax"u8) < 0)
+            {
+                error = "Expected DLSS Multi Frame Generation (dlssg2) runtime.";
+                return false;
+            }
+
+            return true;
+        }
+
+        private bool TrySeedFromLocalOta()
+        {
+            try
+            {
+                if (!NvNgxD3D12Runtime.TryResolveHighestOtaDLSSGFile(out var otaPath, out var otaPacked) ||
+                    otaPacked < MIN_OTA_PACKED_VERSION)
+                {
+                    return false;
+                }
+
+                var info = new FileInfo(otaPath);
+                if (info.Length <= 0L || info.Length > MAX_IMPORT_BYTES)
+                {
+                    return false;
+                }
+
+                var data = File.ReadAllBytes(otaPath);
+                if (!ValidateDLSSG2PE(data, out _))
+                {
+                    return false;
+                }
+
+                PEBinaryValidator.WriteAtomically(cachedDLLPath, data);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private async Task DownloadOfficialAsync(CancellationToken cancellationToken)
+        {
+            var client = CreateHTTPClient(HTTP_CLIENT_NAME, TimeSpan.FromMinutes(3));
+            var data = await DownloadExactFileAsync(
+                client,
+                OFFICIAL_DLL_URL,
+                DLL_NAME,
+                OFFICIAL_DLL_BYTES,
+                0L,
+                OFFICIAL_DLL_BYTES,
+                cancellationToken,
+                $"{DLL_NAME} download exceeded expected size.").ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var actualSHA = Convert.ToHexString(SHA256.HashData(data));
+            if (!string.Equals(actualSHA, OFFICIAL_DLL_SHA256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"{DLL_NAME} SHA-256 verification failed.");
+            }
+
+            if (!ValidateDLSSG2PE(data, out var peError))
+            {
+                throw new InvalidDataException(peError);
+            }
+
+            PEBinaryValidator.WriteAtomically(cachedDLLPath, data);
+        }
+    }
+
     internal sealed class DLSS5RuntimeStore : RuntimeDLLPackageStore
     {
         public const string DLL_NAME                   = "nvngx_dlssnr.dll";
@@ -572,12 +778,15 @@ public sealed partial class FrameOptimization
                     DalamudServices.PluginInterface.GetPluginConfigDirectory(),
                     nameof(FrameOptimization));
                 var dataDir = Path.Combine(moduleRoot, "NGXData");
+                var dlssgDir = Path.Combine(moduleRoot, "DLSSG");
                 var dlss5Dir = Path.Combine(moduleRoot, "DLSS5");
                 Directory.CreateDirectory(dataDir);
+                Directory.CreateDirectory(dlssgDir);
                 Directory.CreateDirectory(dlss5Dir);
 
-                // 同一适配器下 D3D12CreateDevice 返回单例 ID3D12Device；首次建会话即纳入游戏目录、DLSS5 缓存与驱动 NGX 目录，避免跨通道/帧生成共享会话漏检模块。
-                var validDirs = new List<string>(searchDirectories.Count + 3);
+                // 同一适配器下 D3D12CreateDevice 返回单例 ID3D12Device；首次建会话即纳入 DLSSG、游戏目录、DLSS5 缓存与驱动 NGX 目录。
+                // DLSSG 缓存目录仅放 nvngx_dlssg.dll 且置于首项，使 _nvngx.dll 优先加载 dlssg2 而非驱动回退版 310.2.1，且不影响 dlss / dlssnr 解析。
+                var validDirs = new List<string>(searchDirectories.Count + 4);
                 static void AddIfExists(List<string> target, string dir)
                 {
                     if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir) &&
@@ -587,6 +796,7 @@ public sealed partial class FrameOptimization
                     }
                 }
 
+                AddIfExists(validDirs, dlssgDir);
                 foreach (var dir in searchDirectories)
                 {
                     AddIfExists(validDirs, dir);
@@ -729,12 +939,14 @@ public sealed partial class FrameOptimization
             return hr < 0 ? RESULT_FAIL_BASE : returnValue.UInt32Value;
         }
 
-        private static readonly string DriverNGXDirectory = ResolveDriverNGXDirectory();
-        private static readonly bool   DriverDLSSGPresent = ProbeDriverDLSSGPresent();
+        private static readonly string DriverNGXDirectory  = ResolveDriverNGXDirectory();
+        private static readonly bool   DriverNGXCorePresent = !string.IsNullOrEmpty(ResolveDriverNGXCorePath());
+        private static readonly bool   DriverDLSSGPresent  = ProbeDriverDLSSGPresent();
 
         public static string GetDriverNGXDirectory() => DriverNGXDirectory;
 
-        public static bool HasDriverDLSSG() => DriverDLSSGPresent;
+        public static bool HasDriverDLSSG(bool hasCachedRuntime = false) =>
+            DriverDLSSGPresent || (hasCachedRuntime && DriverNGXCorePresent);
 
         internal static string DecodePackedVersion(ulong packed)
         {
@@ -746,15 +958,15 @@ public sealed partial class FrameOptimization
 
         public static string ResolveDLSSGVersion()
         {
-            var otaVersion = ResolveOtaDLSSGVersion();
-            if (otaVersion.Length > 0)
+            var loadedVersion = ResolveLoadedDLSSGVersion();
+            if (loadedVersion.Length > 0)
             {
-                return otaVersion;
+                return loadedVersion;
             }
 
             if (!string.IsNullOrEmpty(DriverNGXDirectory))
             {
-                var driverDLL = Path.Combine(DriverNGXDirectory, "nvngx_dlssg.dll");
+                var driverDLL = Path.Combine(DriverNGXDirectory, DLSSGRuntimeStore.DLL_NAME);
                 var version = PEBinaryValidator.ReadFileVersion(driverDLL);
                 if (version.Length > 0)
                 {
@@ -765,60 +977,189 @@ public sealed partial class FrameOptimization
             return string.Empty;
         }
 
+        private static string ResolveLoadedDLSSGVersion()
+        {
+            try
+            {
+                var process = GetCurrentProcess();
+                const int initialCapacity = 1024;
+                const int maxModules = 4096;
+                var modules = new nint[initialCapacity];
+                uint bytesNeeded = 0U;
+                bool ok;
+                fixed (nint* ptr = modules)
+                {
+                    ok = K32EnumProcessModules(process, ptr, (uint)(modules.Length * sizeof(nint)), &bytesNeeded);
+                }
+
+                if (!ok || bytesNeeded == 0U)
+                {
+                    return string.Empty;
+                }
+
+                var count = (int)Math.Min(bytesNeeded / (uint)sizeof(nint), maxModules);
+                if (count > modules.Length)
+                {
+                    modules = new nint[count];
+                    fixed (nint* ptr = modules)
+                    {
+                        if (!K32EnumProcessModules(process, ptr, (uint)(modules.Length * sizeof(nint)), &bytesNeeded))
+                        {
+                            return string.Empty;
+                        }
+                    }
+
+                    count = (int)Math.Min(bytesNeeded / (uint)sizeof(nint), modules.Length);
+                }
+
+                var pathBuf = stackalloc char[1024];
+                for (var index = 0; index < count; index++)
+                {
+                    var len = GetModuleFileNameW(modules[index], pathBuf, 1024U);
+                    if (len == 0U || len >= 1024U)
+                    {
+                        continue;
+                    }
+
+                    var span = new ReadOnlySpan<char>(pathBuf, (int)len);
+                    var isNamedDLL = span.EndsWith("\\nvngx_dlssg.dll", StringComparison.OrdinalIgnoreCase);
+                    var isOtaDLSSG = !isNamedDLL && span.Contains("\\models\\dlssg\\", StringComparison.OrdinalIgnoreCase);
+                    if (!isNamedDLL && !isOtaDLSSG)
+                    {
+                        continue;
+                    }
+
+                    var fullPath = new string(span);
+                    var version = PEBinaryValidator.ReadFileVersion(fullPath);
+                    if (version.Length > 0)
+                    {
+                        return version;
+                    }
+
+                    if (isOtaDLSSG)
+                    {
+                        var filesDir = Path.GetDirectoryName(fullPath);
+                        var versionDir = !string.IsNullOrEmpty(filesDir) ? Path.GetDirectoryName(filesDir) : null;
+                        if (!string.IsNullOrEmpty(versionDir) &&
+                            ulong.TryParse(Path.GetFileName(versionDir), out var packed))
+                        {
+                            var decoded = DecodePackedVersion(packed);
+                            if (decoded.Length > 0)
+                            {
+                                return decoded;
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // 进程模块枚举受限时回退至驱动文件版本读取。
+            }
+
+            return string.Empty;
+        }
+
         private static bool ProbeDriverDLSSGPresent()
         {
-            if (string.IsNullOrEmpty(ResolveDriverNGXCorePath()))
+            if (!DriverNGXCorePresent)
             {
                 return false;
             }
 
             if (!string.IsNullOrEmpty(DriverNGXDirectory) &&
-                File.Exists(Path.Combine(DriverNGXDirectory, "nvngx_dlssg.dll")))
+                File.Exists(Path.Combine(DriverNGXDirectory, DLSSGRuntimeStore.DLL_NAME)))
             {
                 return true;
             }
 
-            return ResolveOtaDLSSGVersion().Length > 0;
+            return TryResolveHighestOtaDLSSGFile(out _, out _);
         }
 
-        private static string ResolveOtaDLSSGVersion()
+        internal static bool TryResolveHighestOtaDLSSGFile
+        (
+            out string filePath,
+            out ulong  packedVersion
+        )
         {
+            filePath      = string.Empty;
+            packedVersion = 0UL;
             try
             {
                 var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
                 if (string.IsNullOrEmpty(programData))
                 {
-                    return string.Empty;
+                    return false;
                 }
 
                 var versionsRoot = Path.Combine(programData, "NVIDIA", "NGX", "models", "dlssg", "versions");
                 if (!Directory.Exists(versionsRoot))
                 {
-                    return string.Empty;
+                    return false;
                 }
 
-                var highest = 0UL;
                 foreach (var dir in Directory.EnumerateDirectories(versionsRoot))
                 {
-                    if (!ulong.TryParse(Path.GetFileName(dir), out var packed) || packed <= highest)
+                    if (!ulong.TryParse(Path.GetFileName(dir), out var packed) || packed <= packedVersion)
                     {
                         continue;
                     }
 
                     var filesDir = Path.Combine(dir, "files");
-                    if (Directory.Exists(filesDir) && Directory.EnumerateFiles(filesDir).Any())
+                    if (!Directory.Exists(filesDir))
                     {
-                        highest = packed;
+                        continue;
+                    }
+
+                    string? candidate = null;
+                    foreach (var file in Directory.EnumerateFiles(filesDir))
+                    {
+                        if (string.Equals(Path.GetExtension(file), ".bin", StringComparison.OrdinalIgnoreCase))
+                        {
+                            candidate = file;
+                            break;
+                        }
+
+                        candidate ??= file;
+                    }
+
+                    if (!string.IsNullOrEmpty(candidate))
+                    {
+                        packedVersion = packed;
+                        filePath      = candidate;
                     }
                 }
 
-                return highest > 0UL ? DecodePackedVersion(highest) : string.Empty;
+                return packedVersion > 0UL && filePath.Length > 0;
             }
             catch
             {
-                return string.Empty;
+                filePath      = string.Empty;
+                packedVersion = 0UL;
+                return false;
             }
         }
+
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        private static extern nint GetCurrentProcess();
+
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool K32EnumProcessModules
+        (
+            nint  hProcess,
+            nint* lphModule,
+            uint  cb,
+            uint* lpcbNeeded
+        );
+
+        [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+        private static extern uint GetModuleFileNameW
+        (
+            nint  hModule,
+            char* lpFilename,
+            uint  nSize
+        );
 
         private static string ResolveDriverNGXDirectory()
         {

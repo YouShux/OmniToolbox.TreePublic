@@ -53,7 +53,6 @@ public sealed partial class BetterCharacterPanel
             lifetime.Add(gearSetListController.Dispose);
             try
             {
-                gearSetListController.Enable();
                 if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate, 100))
                 {
                     throw new InvalidOperationException("Better character panel update registration failed.");
@@ -63,6 +62,7 @@ public sealed partial class BetterCharacterPanel
                 lifetime.Add(addonEvents.Dispose);
                 RegisterAddonEvents();
                 BootstrapOpenAddons();
+                gearSetListController.Enable();
             }
             catch
             {
@@ -516,7 +516,7 @@ public sealed partial class BetterCharacterPanel
             var helpButton = gearSetList->GetNodeById(2);
             var countText = gearSetList->GetNodeById(10);
             var listNode = gearSetList->GetNodeById(7);
-            if (listNode == null)
+            if (listNode == null || gearSetList->WindowNode == null)
             {
                 return;
             }
@@ -544,7 +544,7 @@ public sealed partial class BetterCharacterPanel
             }
 
             listNode->SetWidth((ushort)(listNode->Width + GEAR_SET_REORDER_EXTRA_WIDTH));
-            gearSetList->Resize(new(width + GEAR_SET_REORDER_EXTRA_WIDTH, height));
+            ResizeGearSetList(gearSetList, (ushort)(width + GEAR_SET_REORDER_EXTRA_WIDTH), height);
             adjustedGearSetList = gearSetList;
             gearSetListAdjusted = true;
         }
@@ -569,7 +569,13 @@ public sealed partial class BetterCharacterPanel
                 return;
             }
 
-            gearSetList->Resize(new(gearSetListSnapshot.Width, gearSetListSnapshot.Height));
+            var listNode = (AtkResNode*)gearSetListSnapshot.ListNode;
+            if (listNode != null)
+            {
+                listNode->SetWidth(gearSetListSnapshot.ListWidth);
+            }
+
+            ResizeGearSetList(gearSetList, gearSetListSnapshot.Width, gearSetListSnapshot.Height);
             var helpButton = (AtkResNode*)gearSetListSnapshot.HelpButton;
             if (helpButton != null)
             {
@@ -582,15 +588,41 @@ public sealed partial class BetterCharacterPanel
                 countText->SetPositionFloat(gearSetListSnapshot.CountTextX, countText->Y);
             }
 
-            var listNode = (AtkResNode*)gearSetListSnapshot.ListNode;
-            if (listNode != null)
-            {
-                listNode->SetWidth(gearSetListSnapshot.ListWidth);
-            }
-
             adjustedGearSetList = null;
             gearSetListSnapshot = default;
             gearSetListAdjusted = false;
+        }
+
+        private static void ResizeGearSetList
+        (
+            AtkUnitBase* gearSetList,
+            ushort       width,
+            ushort       height
+        )
+        {
+            var windowNode = gearSetList->WindowNode;
+            if (windowNode == null)
+            {
+                return;
+            }
+
+            // 原生 AtkUnitBase::SetSize 递归子组件时按组件节点当前宽高与 UldManager.RootNodeWidth/Height 之差缩放内部节点，
+            // 须先更新 WindowNode 宽高再调用 SetSize，窗口背景九宫格与关闭按钮才会同步适配。
+            windowNode->SetWidth(width);
+            windowNode->SetHeight(height);
+            gearSetList->SetSize(width, height);
+
+            if (gearSetList->WindowHeaderCollisionNode != null && width > 14)
+            {
+                gearSetList->WindowHeaderCollisionNode->SetWidth((ushort)(width - 14));
+            }
+
+            if (windowNode->Component != null)
+            {
+                windowNode->Component->UldManager.UpdateDrawNodeList();
+            }
+
+            gearSetList->UpdateCollisionNodeList(false);
         }
 
         private bool ResolveGearSetListItem
@@ -623,12 +655,17 @@ public sealed partial class BetterCharacterPanel
             return true;
         }
 
-        private static GearSetReorderButtons CreateGearSetReorderButtons
+        private GearSetReorderButtons CreateGearSetReorderButtons
         (
             in NativeListItemContext<AddonGearSetList> context,
             NativeListSlot                             slot
         )
         {
+            if (!gearSetListAdjusted || adjustedGearSetList != (AtkUnitBase*)context.Addon)
+            {
+                SetupGearSetList((AtkUnitBase*)context.Addon);
+            }
+
             var ownerNode = context.Renderer->OwnerNode;
             var collisionNode = context.Renderer->GetCollisionNodeById(16);
             var buttonX = collisionNode->AtkResNode.Width - GEAR_SET_REORDER_EXTRA_WIDTH - 6f;

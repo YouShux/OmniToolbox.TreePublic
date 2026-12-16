@@ -1668,10 +1668,39 @@ public sealed partial class FrameOptimization
             }
         }
 
+        public bool TickReloadDrain()
+        {
+            activeForFrame         = false;
+            generatedReadyThisTick = false;
+            activeGeneratedCount   = 0;
+            mailbox.Wanted         = false;
+            Interlocked.Exchange(ref readyCount, 0);
+            State = FrameGenRuntimeState.Starting;
+
+            if (hooksEnabled)
+            {
+                BeginHookReleaseIfNeeded();
+                TickDrain();
+                if (hooksEnabled)
+                {
+                    return true;
+                }
+            }
+
+            ReleaseGeneratorOnly();
+            dlssFGUnsupported      = false;
+            MaxSupportedMultiplier = 0;
+            ActiveLabel            = string.Empty;
+            ResetFailure();
+            return false;
+        }
+
         public void Update
         (
             in EffectiveProfile profile,
-            bool                isNvidiaRTX
+            bool                isNvidiaRTX,
+            bool                hasCachedDLSSG,
+            bool                preparingDLSSG
         )
         {
             if (stopping)
@@ -1699,7 +1728,7 @@ public sealed partial class FrameOptimization
             var useNvidia = profile.Backend == UpscaleBackend.NvidiaDLSS &&
                 isNvidiaRTX &&
                 !dlssFGUnsupported &&
-                NvNgxD3D12Runtime.HasDriverDLSSG();
+                NvNgxD3D12Runtime.HasDriverDLSSG(hasCachedDLSSG);
             if (useNvidia != wantNvidiaDLSSG)
             {
                 wantNvidiaDLSSG        = useNvidia;
@@ -1726,6 +1755,19 @@ public sealed partial class FrameOptimization
                 generatedReadyThisTick = false;
                 activeGeneratedCount   = 0;
                 mailbox.Wanted         = false;
+                return;
+            }
+
+            if (useNvidia && preparingDLSSG)
+            {
+                State                  = FrameGenRuntimeState.Starting;
+                activeForFrame         = false;
+                generatedReadyThisTick = false;
+                activeGeneratedCount   = 0;
+                mailbox.Wanted         = false;
+                Interlocked.Exchange(ref readyCount, 0);
+                BeginHookReleaseIfNeeded();
+                TickDrain();
                 return;
             }
 

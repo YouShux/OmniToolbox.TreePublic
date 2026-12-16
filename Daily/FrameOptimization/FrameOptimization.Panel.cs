@@ -563,6 +563,32 @@ public sealed partial class FrameOptimization
             });
     }
 
+    private void OpenDLSSGLocalImportDialog()
+    {
+        runtimeFileDialog.OpenFileDialog(
+            Text("FrameGen.DLSSImportDialogTitle"),
+            ".dll",
+            (selected, path) =>
+            {
+                if (!selected || string.IsNullOrWhiteSpace(path))
+                {
+                    return;
+                }
+
+                var task = Task.Run(() =>
+                {
+                    if (dlssgStore.ImportLocalDLL(path, out var err))
+                    {
+                        OnDLSSGRuntimeReady();
+                        return;
+                    }
+
+                    _ = DalamudServices.Framework.RunOnFrameworkThread(() => dlssgImportError = err);
+                });
+                InstanceLifetime.Track(task);
+            });
+    }
+
     private void OpenDLSS5LocalImportDialog()
     {
         runtimeFileDialog.OpenFileDialog(
@@ -867,10 +893,19 @@ public sealed partial class FrameOptimization
     private void DrawFrameGenerationRuntimeAndStatus(float spacing)
     {
         var useNvidia = IsNvidiaDLSSFrameGenSelected();
-        var hasDLLs = fgLoaderPath.Length > 0 && fgDLLPath.Length > 0;
-        var downloading = frameGenStore.IsDownloading;
-        var runtimeError = fgImportError.Length > 0 ? fgImportError : frameGenStore.LastError;
-        var showSection = config.EnableFrameGeneration || downloading || (!useNvidia && runtimeError.Length > 0);
+        var hasFSRDLLs = fgLoaderPath.Length > 0 && fgDLLPath.Length > 0;
+        var fsrDownloading = frameGenStore.IsDownloading;
+        var fsrRuntimeError = fgImportError.Length > 0 ? fgImportError : frameGenStore.LastError;
+        var hasDLSSGDLL = dlssgPath.Length > 0;
+        var dlssgDownloading = dlssgStore.IsDownloading;
+        var dlssgRuntimeError = dlssgImportError.Length > 0 ? dlssgImportError : dlssgStore.LastError;
+        var showDLSSGBar = dlssgDownloading ||
+            (useNvidia && !hasDLSSGDLL && (dlssgRuntimeError.Length > 0 || (config.EnableFrameGeneration && !dlssgStore.IsPreparing)));
+        var showSection = config.EnableFrameGeneration ||
+            fsrDownloading ||
+            dlssgDownloading ||
+            (!useNvidia && fsrRuntimeError.Length > 0) ||
+            (useNvidia && dlssgRuntimeError.Length > 0);
         if (!showSection)
         {
             return;
@@ -887,11 +922,73 @@ public sealed partial class FrameOptimization
             OmniControls.TextWrapped(subtleText, Text("FrameGen.DLSSFallbackHint"));
         }
 
-        if ((!useNvidia && (!hasDLLs || runtimeError.Length > 0)) || downloading)
+        if (showDLSSGBar)
+        {
+            ImGui.Spacing();
+            var downloadLabel = dlssgDownloading
+                ? Text("XeSS.CancelDownload")
+                : $"{Text("XeSS.Download")} ({FormatByteSize(DLSSGRuntimeStore.OFFICIAL_DLL_BYTES)})";
+            var importLabel = Text("XeSS.ImportLocal");
+            var repoLabel = Text("XeSS.OpenRepo");
+
+            var downloadBtnSize = OmniControls.CompactButtonSize(downloadLabel);
+            var importBtnSize = OmniControls.CompactButtonSize(importLabel);
+            var repoBtnSize = OmniControls.CompactButtonSize(repoLabel);
+
+            if (OmniControls.SmallButton($"{downloadLabel}##frameOptDLSSGDownload", false, downloadBtnSize))
+            {
+                if (dlssgDownloading)
+                {
+                    dlssgStore.CancelDownload();
+                }
+                else
+                {
+                    dlssgImportError = string.Empty;
+                    dlssgStore.StartDownload(InstanceLifetime, OnDLSSGRuntimeReady);
+                }
+            }
+
+            if (useNvidia)
+            {
+                OmniControls.SameLineOrWrap(importBtnSize.X, spacing);
+                using (ImRaii.Disabled(dlssgDownloading))
+                {
+                    if (OmniControls.SmallButton($"{importLabel}##frameOptDLSSGImport", false, importBtnSize))
+                    {
+                        OpenDLSSGLocalImportDialog();
+                    }
+                }
+
+                OmniControls.SameLineOrWrap(repoBtnSize.X, spacing);
+                if (OmniControls.SmallButton($"{repoLabel}##frameOptDLSSGRepo", false, repoBtnSize))
+                {
+                    Util.OpenLink(DLSSGRuntimeStore.OFFICIAL_RELEASE_URL);
+                }
+            }
+        }
+
+        if (dlssgDownloading)
+        {
+            ImGui.Spacing();
+            OmniControls.TextWrapped(
+                subtleText,
+                string.Format(
+                    Text("FrameGen.DLSSDownloading"),
+                    dlssgStore.DownloadProgress * 100f,
+                    FormatTransferProgress(dlssgStore.DownloadedBytes, dlssgStore.DownloadTotalBytes)));
+        }
+
+        if (useNvidia && dlssgRuntimeError.Length > 0)
+        {
+            ImGui.Spacing();
+            OmniControls.TextWrapped(OmniTheme.Tokens.Warning, string.Format(Text("XeSS.RuntimeError"), dlssgRuntimeError));
+        }
+
+        if ((!useNvidia && (!hasFSRDLLs || fsrRuntimeError.Length > 0)) || fsrDownloading)
         {
             ImGui.Spacing();
             var pendingBytes = fgPendingDownloadBytes > 0L ? fgPendingDownloadBytes : FSRFrameGenRuntimeStore.PACKAGE_BYTES;
-            var downloadLabel = downloading
+            var downloadLabel = fsrDownloading
                 ? Text("XeSS.CancelDownload")
                 : $"{Text("XeSS.Download")} ({FormatByteSize(pendingBytes)})";
             var importLabel = Text("XeSS.ImportLocal");
@@ -903,7 +1000,7 @@ public sealed partial class FrameOptimization
 
             if (OmniControls.SmallButton($"{downloadLabel}##frameOptFGDownload", false, downloadBtnSize))
             {
-                if (downloading)
+                if (fsrDownloading)
                 {
                     frameGenStore.CancelDownload();
                 }
@@ -917,7 +1014,7 @@ public sealed partial class FrameOptimization
             if (!useNvidia)
             {
                 OmniControls.SameLineOrWrap(importBtnSize.X, spacing);
-                using (ImRaii.Disabled(downloading))
+                using (ImRaii.Disabled(fsrDownloading))
                 {
                     if (OmniControls.SmallButton($"{importLabel}##frameOptFGImport", false, importBtnSize))
                     {
@@ -933,7 +1030,7 @@ public sealed partial class FrameOptimization
             }
         }
 
-        if (downloading)
+        if (fsrDownloading)
         {
             ImGui.Spacing();
             OmniControls.TextWrapped(
@@ -944,16 +1041,16 @@ public sealed partial class FrameOptimization
                     FormatTransferProgress(frameGenStore.DownloadedBytes, frameGenStore.DownloadTotalBytes)));
         }
 
-        if (!useNvidia && fgHasPartial && !downloading)
+        if (!useNvidia && fgHasPartial && !fsrDownloading)
         {
             ImGui.Spacing();
             OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("FrameGen.PartialHint"));
         }
 
-        if (!useNvidia && runtimeError.Length > 0)
+        if (!useNvidia && fsrRuntimeError.Length > 0)
         {
             ImGui.Spacing();
-            OmniControls.TextWrapped(OmniTheme.Tokens.Warning, string.Format(Text("XeSS.RuntimeError"), runtimeError));
+            OmniControls.TextWrapped(OmniTheme.Tokens.Warning, string.Format(Text("XeSS.RuntimeError"), fsrRuntimeError));
         }
 
         if (!config.EnableFrameGeneration)
@@ -961,9 +1058,9 @@ public sealed partial class FrameOptimization
             return;
         }
 
-        if (!useNvidia && !hasDLLs)
+        if (!useNvidia && !hasFSRDLLs)
         {
-            if (!downloading)
+            if (!fsrDownloading)
             {
                 ImGui.Spacing();
                 OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("FrameGen.NeedsRuntime"));
@@ -1567,7 +1664,7 @@ public sealed partial class FrameOptimization
     private bool IsNvidiaDLSSFrameGenSelected() =>
         selectedBackend == UpscaleBackend.NvidiaDLSS &&
         hardwareInfo is { IsNvidiaRTX: true } &&
-        NvNgxD3D12Runtime.HasDriverDLSSG() &&
+        NvNgxD3D12Runtime.HasDriverDLSSG(dlssgPath.Length > 0) &&
         frameGenController is not { DlssFGUnsupported: true };
 
     private string GetFrameGenModePreview(bool useNvidiaDLSSG)

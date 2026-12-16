@@ -186,6 +186,8 @@ public sealed partial class FrameOptimization : OmniModuleBase
             ["Feature.FrameOptimization.FrameGen.Mode.DLSS4x"] = "Feature.FrameOptimization.FrameGen.Mode.DLSS4x",
             ["Feature.FrameOptimization.FrameGen.Mode.DLSS6x"] = "Feature.FrameOptimization.FrameGen.Mode.DLSS6x",
             ["Feature.FrameOptimization.FrameGen.DLSSFallbackHint"] = "Feature.FrameOptimization.FrameGen.DLSSFallbackHint",
+            ["Feature.FrameOptimization.FrameGen.DLSSImportDialogTitle"] = "Feature.FrameOptimization.FrameGen.DLSSImportDialogTitle",
+            ["Feature.FrameOptimization.FrameGen.DLSSDownloading"] = "Feature.FrameOptimization.FrameGen.DLSSDownloading",
             ["Feature.FrameOptimization.FrameGen.ImportDialogTitle"] = "Feature.FrameOptimization.FrameGen.ImportDialogTitle",
             ["Feature.FrameOptimization.FrameGen.PartialHint"] = "Feature.FrameOptimization.FrameGen.PartialHint",
             ["Feature.FrameOptimization.FrameGen.Downloading"] = "Feature.FrameOptimization.FrameGen.Downloading",
@@ -252,6 +254,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
     private readonly XeSSRuntimeStore        xessStore         = new();
     private readonly FSR4RuntimeStore        fsr4Store         = new();
     private readonly FSRFrameGenRuntimeStore frameGenStore     = new();
+    private readonly DLSSGRuntimeStore       dlssgStore        = new();
     private readonly DLSS5RuntimeStore       dlss5Store        = new();
     private readonly FrameGenFrameMailbox    frameGenMailbox   = new();
     private readonly FileDialogManager       runtimeFileDialog = new();
@@ -270,15 +273,18 @@ public sealed partial class FrameOptimization : OmniModuleBase
     private string                    fgDLLPath                = string.Empty;
     private bool                      fgHasPartial;
     private long                      fgPendingDownloadBytes   = FSRFrameGenRuntimeStore.PACKAGE_BYTES;
+    private string                    dlssgPath        = string.Empty;
     private string                    dlss5Path        = string.Empty;
     private string                    dlss5FileVersion = string.Empty;
     private string                    xessImportError  = string.Empty;
     private string                    fsr4ImportError  = string.Empty;
     private string                    fgImportError    = string.Empty;
+    private string                    dlssgImportError = string.Empty;
     private string                    dlss5ImportError = string.Empty;
     private UpscaleBackend            selectedBackend;
     private bool                      backendSyncedFromHardware;
     private bool                      pendingDLSS5MigrationSave;
+    private bool                      pendingNGXSessionReload;
     private int                       lastPanelDrawFrame = -100;
 
     private DLSSController?           dlssController;
@@ -316,6 +322,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
 
         nextFPSRolloverUTC       = DateTime.UtcNow.AddSeconds(1d);
         nextTelemetryPublishTick = 0L;
+        pendingNGXSessionReload  = false;
 
         try
         {
@@ -340,6 +347,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
         Volatile.Write(ref activeFrameMultiplier, 1);
         Volatile.Write(ref currentTelemetry, null);
         nextTelemetryPublishTick = 0L;
+        pendingNGXSessionReload  = false;
     }
 
     protected override void OnDestroy()
@@ -347,6 +355,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
         xessStore.Dispose();
         fsr4Store.Dispose();
         frameGenStore.Dispose();
+        dlssgStore.Dispose();
         dlss5Store.Dispose();
     }
 
@@ -429,11 +438,39 @@ public sealed partial class FrameOptimization : OmniModuleBase
             return;
         }
 
-        var transitioningTemporal = SyncUpscaleControllers(Activation);
         var currentProfile = ResolveCurrentProfile();
+        var isNvidiaRTX = hardwareInfo is { IsNvidiaRTX: true };
+        if (currentProfile.EnableFrameGeneration &&
+            currentProfile.Backend == UpscaleBackend.NvidiaDLSS &&
+            isNvidiaRTX &&
+            dlssgPath.Length == 0)
+        {
+            dlssgStore.EnsureAutoPrepareStarted(InstanceLifetime, OnDLSSGRuntimeReady);
+        }
+
+        if (pendingNGXSessionReload)
+        {
+            var drainingTemporal = temporalController is { ExecutionMode: TemporalExecutionMode.DLSSDX12 } &&
+                DrainTemporalController();
+            var drainingFG = frameGenController is not null && frameGenController.TickReloadDrain();
+            if (!drainingTemporal && !drainingFG)
+            {
+                pendingNGXSessionReload = false;
+            }
+            else
+            {
+                pacing.FrameStart();
+                pacing.Update(nowUTC);
+                dlssController?.Update(nowUTC);
+                temporalController?.Update(nowUTC);
+                return;
+            }
+        }
+
+        var transitioningTemporal = SyncUpscaleControllers(Activation);
 
         frameGenController?.SetRuntimePaths(fgLoaderPath, fgDLLPath);
-        frameGenController?.Update(in currentProfile, hardwareInfo is { IsNvidiaRTX: true });
+        frameGenController?.Update(in currentProfile, isNvidiaRTX, dlssgPath.Length > 0, dlssgStore.IsPreparing);
 
         pacing.FrameStart();
         pacing.Update(nowUTC);
@@ -687,6 +724,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
             fgPendingDownloadBytes = frameGenStore.GetPendingDownloadBytes();
         }
 
+        dlssgPath        = dlssgStore.TryResolveDLLPath(out var resolvedDLSSG) ? resolvedDLSSG : string.Empty;
         dlss5Path        = dlss5Store.TryResolveDLLPath(out var nrPath) ? nrPath : string.Empty;
         dlss5FileVersion = dlss5Path.Length > 0 ? PEBinaryValidator.ReadFileVersion(dlss5Path) : string.Empty;
     }
@@ -713,6 +751,19 @@ public sealed partial class FrameOptimization : OmniModuleBase
             fgImportError = string.Empty;
             RefreshRuntimeVersions();
             frameGenController?.SetRuntimePaths(fgLoaderPath, fgDLLPath);
+            frameGenController?.ResetFailure();
+        });
+
+    private void OnDLSSGRuntimeReady() =>
+        _ = DalamudServices.Framework.RunOnFrameworkThread(() =>
+        {
+            dlssgImportError = string.Empty;
+            RefreshRuntimeVersions();
+            if (dlssgPath.Length > 0 && IsEnabled && !Activation.IsStopping)
+            {
+                pendingNGXSessionReload = true;
+            }
+
             frameGenController?.ResetFailure();
         });
 
@@ -773,7 +824,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
                 {
                     temporalController?.Update(DateTime.UtcNow);
                     var profile = ResolveCurrentProfile();
-                    frameGenController?.Update(in profile, hardwareInfo is { IsNvidiaRTX: true });
+                    frameGenController?.Update(in profile, hardwareInfo is { IsNvidiaRTX: true }, dlssgPath.Length > 0, preparingDLSSG: false);
                 }).ConfigureAwait(false);
             }
         }
