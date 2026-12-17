@@ -47,9 +47,10 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
             ["Feature.AutoUseUncollectedItems.SecretRecipeBooks"] = "Feature.AutoUseUncollectedItems.SecretRecipeBooks"
         });
 
-    private readonly Config                           config;
-    private readonly CollectionSourceService          sourceService;
-    private readonly Dictionary<uint, CollectionType> itemTypes         = [];
+    private readonly Config                                               config;
+    private readonly Func<CollectionType, IReadOnlyList<CollectionEntry>> getCollections;
+    private readonly CollectionSourceService                              sourceService;
+    private readonly Dictionary<uint, CollectionType>                     itemTypes         = [];
     private readonly Dictionary<uint, long>           blindBoxRetryAt   = [];
     private readonly Throttler<ulong>                 fieldNoteRequests = new();
     private readonly Dictionary<uint, (Item Row, ItemActionKind Action, int JobID)?> collectibleMetadata = [];
@@ -65,23 +66,27 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
         CollectionSourceService                              sourceService
     )
     {
-        config             = configStore.GetOrCreate<Config>(ModuleName);
-        this.sourceService = sourceService;
-        foreach (var type in SupportedTypes)
-        {
-            if (type == CollectionType.BlindBox)
-                continue;
-
-            foreach (var entry in getCollections(type))
-            {
-                if (entry.ItemID is { } itemID)
-                    itemTypes.TryAdd(itemID, type);
-            }
-        }
+        config              = configStore.GetOrCreate<Config>(ModuleName);
+        this.getCollections = getCollections;
+        this.sourceService  = sourceService;
     }
 
     protected override void OnStart(FeatureLifetime activation)
     {
+        if (itemTypes.Count == 0)
+        {
+            foreach (var type in SupportedTypes)
+            {
+                if (type == CollectionType.BlindBox)
+                    continue;
+
+                foreach (var entry in getCollections(type))
+                {
+                    if (entry.ItemID is { } itemID)
+                        itemTypes.TryAdd(itemID, type);
+                }
+            }
+        }
         activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnUpdate));
 
         taskHelper = new()

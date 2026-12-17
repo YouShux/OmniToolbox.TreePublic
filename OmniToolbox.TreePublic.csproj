@@ -21,7 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Daily\FrameOptimization\Shaders\fsr31_cs50.bin" LogicalName="OmniToolbox.FrameOptimization.fsr31_cs50.bin" />
+    <EmbeddedResource Include="System\FrameOptimization\Shaders\fsr31_cs50.bin" LogicalName="OmniToolbox.FrameOptimization.fsr31_cs50.bin" />
   </ItemGroup>
 
   <ItemGroup>
