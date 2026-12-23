@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Dalamud.CN.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <DalamudApiLevel>15</DalamudApiLevel>
+    <AssemblyName>OmniToolbox.TreePublic</AssemblyName>
+    <RootNamespace>OmniToolbox</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Use_DalamudPackager>false</Use_DalamudPackager>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+    <NuGetLockFilePath>$(BaseIntermediateOutputPath)$(MSBuildProjectName).packages.lock.json</NuGetLockFilePath>
+    <NoWarn>$(NoWarn);Dalamud001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="TerraFX.Interop.Windows" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="System\FrameOptimization\Shaders\fsr31_cs50.bin" LogicalName="OmniToolbox.FrameOptimization.fsr31_cs50.bin" />
+    <EmbeddedResource Include="Automation\AutoGather\GatherWorldLocations.json.gz" LogicalName="OmniToolbox.AutoGather.GatherWorldLocations.json.gz" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\OmniToolbox.Common\OmniToolbox.Common.csproj" />
+    <ProjectReference Include="..\lib\AddonToolkit\src\AddonToolkit\AddonToolkit.csproj" />
+    <ProjectReference Include="..\lib\OmenTools\OmenTools.csproj" />
+    <ProjectReference Include="..\lib\TreeTools\TreeTools.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OmniToolbox" />
+    <InternalsVisibleTo Include="OmniToolbox.Tree" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DailyRoutines.CodeAnalysis" Version="2.6.0">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Update="DotNet.ReproducibleBuilds" Version="2.0.5" />
+  </ItemGroup>
+
+</Project>

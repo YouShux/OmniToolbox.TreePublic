@@ -1,0 +1,427 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using TreeTools.IO;
+
+namespace OmniToolbox.TreePublic;
+
+public sealed partial class LootRollHistory
+{
+    private sealed partial class HistoryStorage : IAsyncDisposable
+    {
+        private readonly string directory;
+        private readonly Channel<HistoryRequest> requests =
+            Channel.CreateUnbounded<HistoryRequest>(new()
+            {
+                SingleReader = true,
+                AllowSynchronousContinuations = false
+            });
+        private readonly ConcurrentDictionary<ulong, HistorySnapshot> snapshots = new();
+        private readonly Dictionary<ulong, CharacterHistory> histories = [];
+        private readonly TaskCompletionSource initialization = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly JsonSerializerOptions serializerOptions = new()
+        {
+            TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
+            RespectRequiredConstructorParameters = true
+        };
+        private int lootLimit;
+
+        public HistoryStorage(string directory, int lootLimit)
+        {
+            if (lootLimit is < 1 or > MAX_LOOT_SAVE_COUNT)
+                throw new ArgumentOutOfRangeException(nameof(lootLimit));
+
+            this.directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+            this.lootLimit = lootLimit;
+            Completion = Task.Run(ProcessAsync);
+        }
+
+        public Task Initialization => initialization.Task;
+
+        public Task Completion { get; }
+
+        public void Load(ulong characterID)
+        {
+            if (characterID != 0)
+                requests.Writer.TryWrite(new(characterID));
+        }
+
+        public void Record(ulong characterID, RandomRoll roll)
+        {
+            if (characterID == 0 || !IsValid(roll))
+                throw new ArgumentException("Invalid random roll history entry.", nameof(roll));
+
+            requests.Writer.TryWrite(new(characterID, Roll: roll));
+        }
+
+        public void RecordLoot(ulong characterID, LootRecord loot)
+        {
+            if (characterID == 0 || !IsValid(loot))
+                throw new ArgumentException("Invalid loot history entry.", nameof(loot));
+
+            requests.Writer.TryWrite(new(characterID, Loot: loot));
+        }
+
+        public void SetLootLimit(int limit)
+        {
+            if (limit is < 1 or > MAX_LOOT_SAVE_COUNT)
+                throw new ArgumentOutOfRangeException(nameof(limit));
+
+            requests.Writer.TryWrite(new(0, LootLimit: limit));
+        }
+
+        public void ClearLoot(ulong characterID)
+        {
+            if (characterID == 0)
+                throw new ArgumentOutOfRangeException(nameof(characterID));
+
+            requests.Writer.TryWrite(new(characterID, IsClear: true));
+        }
+
+        public HistorySnapshot? GetSnapshot(ulong characterID) =>
+            snapshots.TryGetValue(characterID, out var snapshot) ? snapshot : null;
+
+        public void Stop() => requests.Writer.TryComplete();
+
+        public async ValueTask DisposeAsync()
+        {
+            Stop();
+            await Completion.ConfigureAwait(false);
+        }
+
+        private async Task ProcessAsync()
+        {
+            try
+            {
+                await InitializeFormatAsync().ConfigureAwait(false);
+                initialization.TrySetResult();
+            }
+            catch (Exception exception)
+            {
+                initialization.TrySetException(exception);
+                requests.Writer.TryComplete(exception);
+                while (requests.Reader.TryRead(out var request))
+                {
+                    request.Import?.Completion.TrySetException(exception);
+                    request.RandomImport?.Completion.TrySetException(exception);
+                }
+                throw;
+            }
+
+            while (await requests.Reader.WaitToReadAsync().ConfigureAwait(false))
+            {
+                await Task.Delay(250).ConfigureAwait(false);
+                var changedCharacters = new HashSet<ulong>();
+                while (requests.Reader.TryRead(out var request))
+                {
+                    if (request.LootLimit is { } limit)
+                    {
+                        lootLimit = limit;
+                        foreach (var (loadedID, loadedHistory) in histories)
+                        {
+                            if (!TrimLoot(loadedHistory.Loot))
+                                continue;
+                            loadedHistory.LootDirty = loadedHistory.LootStatus != HistoryStatus.ReadFailed;
+                            changedCharacters.Add(loadedID);
+                        }
+                        continue;
+                    }
+
+                    if (!histories.TryGetValue(request.CharacterID, out var history))
+                    {
+                        history = await ReadAsync(request.CharacterID).ConfigureAwait(false);
+                        histories.Add(request.CharacterID, history);
+                        changedCharacters.Add(request.CharacterID);
+                    }
+
+                    if (request.Roll is { } roll)
+                    {
+                        history.Rolls.Insert(0, roll);
+                        if (history.Rolls.Count > HISTORY_LIMIT)
+                            history.Rolls.RemoveRange(HISTORY_LIMIT, history.Rolls.Count - HISTORY_LIMIT);
+                        history.Dirty = history.Status != HistoryStatus.ReadFailed;
+                        changedCharacters.Add(request.CharacterID);
+                    }
+
+                    if (request.Loot is { } loot)
+                    {
+                        var index = history.Loot.FindIndex(entry => entry.ID == loot.ID);
+                        if (index >= 0)
+                            history.Loot[index] = loot;
+                        else
+                        {
+                            var position = history.Loot.FindIndex(entry => entry.Time < loot.Time);
+                            if (position < 0)
+                                position = history.Loot.Count;
+                            history.Loot.Insert(position, loot);
+                        }
+                        TrimLoot(history.Loot);
+                        history.LootDirty = history.LootStatus != HistoryStatus.ReadFailed;
+                        changedCharacters.Add(request.CharacterID);
+                    }
+
+                    if (request.Import is { } import)
+                        await ApplyImportAsync(request.CharacterID, history, import).ConfigureAwait(false);
+
+                    if (request.RandomImport is { } randomImport)
+                        await ApplyRandomImportAsync(request.CharacterID, history, randomImport).ConfigureAwait(false);
+
+                    if (request.IsClear && history.LootStatus != HistoryStatus.ReadFailed && history.Loot.Count != 0)
+                    {
+                        history.Loot.Clear();
+                        history.LootDirty = true;
+                        changedCharacters.Add(request.CharacterID);
+                    }
+                }
+
+                foreach (var characterID in changedCharacters)
+                {
+                    var history = histories[characterID];
+                    snapshots[characterID] = new(history.Rolls.ToArray(), history.Loot.ToArray(),
+                                                 history.Status, history.LootStatus);
+                }
+
+                await SaveDirtyAsync().ConfigureAwait(false);
+            }
+
+            await SaveDirtyAsync().ConfigureAwait(false);
+        }
+
+        private async Task InitializeFormatAsync()
+        {
+            if (!string.Equals(Path.GetFileName(directory), nameof(LootRollHistory), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Unexpected roll history directory.");
+
+            var root = new DirectoryInfo(directory);
+            if (root.Exists && (root.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Roll history directory is a reparse point.");
+
+            var formatPath = Path.Combine(directory, ".format-version");
+            if (File.Exists(formatPath))
+            {
+                if ((File.GetAttributes(formatPath) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("Roll history format marker is a reparse point.");
+                var version = await File.ReadAllTextAsync(formatPath).ConfigureAwait(false);
+                if (version.Trim() != STORAGE_FORMAT_VERSION)
+                    throw new InvalidDataException("Unsupported roll history storage format.");
+                return;
+            }
+
+            if (root.Exists && root.EnumerateFileSystemInfos().Any(entry => (entry.Attributes & FileAttributes.ReparsePoint) != 0))
+                throw new InvalidDataException("Roll history directory contains a reparse point.");
+            root.Create();
+            await AtomicFile.WriteAllTextAsync(formatPath, STORAGE_FORMAT_VERSION, Encoding.UTF8).ConfigureAwait(false);
+        }
+
+        private async Task<CharacterHistory> ReadAsync(ulong characterID)
+        {
+            var history = new CharacterHistory();
+            var path = Path.Combine(directory, $"{characterID}.json");
+            try
+            {
+                await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                                                       4096, useAsync: true);
+                if (stream.Length is <= 0 or > MAX_FILE_BYTES)
+                    throw new InvalidDataException("Random roll history file size is invalid.");
+
+                var bytes = new byte[(int)stream.Length];
+                await stream.ReadExactlyAsync(bytes).ConfigureAwait(false);
+                var rolls = JsonSerializer.Deserialize<RandomRoll[]>(bytes, serializerOptions);
+                if (rolls is null || rolls.Length > HISTORY_LIMIT || rolls.Any(roll => !IsValid(roll)))
+                    throw new InvalidDataException("Random roll history contains invalid entries.");
+
+                history.Rolls.AddRange(rolls);
+            }
+            catch (FileNotFoundException)
+            {
+            }
+            catch (DirectoryNotFoundException)
+            {
+            }
+            catch (Exception)
+            {
+                history.Status = HistoryStatus.ReadFailed;
+                history.Dirty = false;
+            }
+
+            await ReadLootAsync(characterID, history).ConfigureAwait(false);
+            return history;
+        }
+
+        private async Task ReadLootAsync(ulong characterID, CharacterHistory history)
+        {
+            var path = Path.Combine(directory, $"{characterID}.loot.json");
+            try
+            {
+                await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                                                       4096, useAsync: true);
+                if (stream.Length is <= 0 or > MAX_LOOT_FILE_BYTES)
+                    throw new InvalidDataException("Loot history file size is invalid.");
+
+                var bytes = new byte[(int)stream.Length];
+                await stream.ReadExactlyAsync(bytes).ConfigureAwait(false);
+                var loot = JsonSerializer.Deserialize<LootRecord[]>(bytes, serializerOptions);
+                if (loot is null || loot.Length > MAX_LOOT_RECORDS || loot.Any(entry => !IsValid(entry)) ||
+                    loot.Select(entry => entry.ID).Distinct().Count() != loot.Length)
+                    throw new InvalidDataException("Loot history contains invalid entries.");
+
+                foreach (var entry in loot)
+                {
+                    if (entry.Status == LootStatus.Pending)
+                        history.LootDirty = true;
+                    history.Loot.Add(entry.Status == LootStatus.Pending ? entry with { Status = LootStatus.Interrupted } : entry);
+                }
+                history.Loot.Sort(static (left, right) => right.Time.CompareTo(left.Time));
+                if (TrimLoot(history.Loot))
+                    history.LootDirty = true;
+            }
+            catch (FileNotFoundException)
+            {
+            }
+            catch (DirectoryNotFoundException)
+            {
+            }
+            catch (Exception)
+            {
+                history.LootStatus = HistoryStatus.ReadFailed;
+                history.LootDirty = false;
+            }
+        }
+
+        private async Task SaveDirtyAsync()
+        {
+            foreach (var (characterID, history) in histories)
+            {
+                if (!history.Dirty && !history.LootDirty)
+                    continue;
+
+                if (history.Dirty)
+                {
+                    var path = Path.Combine(directory, $"{characterID}.json");
+                    try
+                    {
+                        var content = JsonSerializer.Serialize(history.Rolls, serializerOptions);
+                        await AtomicFile.WriteAllTextAsync(path, content, Encoding.UTF8).ConfigureAwait(false);
+                        history.Dirty = false;
+                        history.Status = HistoryStatus.Ready;
+                    }
+                    catch (Exception)
+                    {
+                        history.Status = HistoryStatus.SaveFailed;
+                    }
+                }
+
+                if (history.LootDirty)
+                {
+                    var path = Path.Combine(directory, $"{characterID}.loot.json");
+                    try
+                    {
+                        var content = JsonSerializer.Serialize(history.Loot, serializerOptions);
+                        if (history.Loot.Count > MAX_LOOT_RECORDS || Encoding.UTF8.GetByteCount(content) > MAX_LOOT_FILE_BYTES)
+                            throw new InvalidDataException("Loot history exceeds the supported file size or record count.");
+                        await AtomicFile.WriteAllTextAsync(path, content, Encoding.UTF8).ConfigureAwait(false);
+                        history.LootDirty = false;
+                        history.LootStatus = HistoryStatus.Ready;
+                    }
+                    catch (Exception)
+                    {
+                        history.LootStatus = HistoryStatus.SaveFailed;
+                    }
+                }
+
+                snapshots[characterID] = new(history.Rolls.ToArray(), history.Loot.ToArray(),
+                                             history.Status, history.LootStatus);
+            }
+        }
+
+        private static bool IsValid(RandomRoll? roll) =>
+            roll is not null && roll.SessionID != Guid.Empty && roll.Time != default &&
+            !string.IsNullOrWhiteSpace(roll.PlayerName) && roll.PlayerName.Length <= MAX_PLAYER_NAME_LENGTH &&
+            roll.HomeWorldID <= ushort.MaxValue && roll.TerritoryID <= ushort.MaxValue && roll.DutyID <= ushort.MaxValue &&
+            roll.Maximum is >= 1 and <= DEFAULT_RANDOM_MAXIMUM && roll.Value >= 0 && roll.Value <= roll.Maximum;
+
+        private static bool IsValid(LootRecord? loot) =>
+            loot is not null && loot.ID != Guid.Empty && loot.SessionID != Guid.Empty && loot.Time != default &&
+            loot.ChestID is not (0 or 0xE0000000) && loot.ChestItemIndex <= byte.MaxValue &&
+            loot.ItemID > 0 && loot.Count > 0 && Enum.IsDefined(loot.Status) &&
+            loot.TerritoryID <= ushort.MaxValue && loot.DutyID <= ushort.MaxValue &&
+            loot.Participants is { Length: <= MAX_LOOT_PARTICIPANTS } &&
+            loot.Participants.All(player => IsValid(player)) &&
+            (loot.Winner is null || IsValid(loot.Winner)) &&
+            loot.Unassigned is { Length: <= MAX_UNASSIGNED_EVENTS } &&
+            loot.Unassigned.All(entry => entry is not null && entry.Time != default && IsValid(entry.Player));
+
+        private static bool IsValid(LootParticipant? player) =>
+            player is not null && player.EntityID != 0xE0000000 &&
+            !string.IsNullOrWhiteSpace(player.PlayerName) && player.PlayerName.Length <= MAX_PLAYER_NAME_LENGTH &&
+            player.HomeWorldID <= ushort.MaxValue && Enum.IsDefined(player.Choice) &&
+            (player.Value is null or >= 1 and <= 99);
+
+        private bool TrimLoot(List<LootRecord> loot)
+        {
+            if (loot.Count <= lootLimit)
+                return false;
+
+            loot.Sort(static (left, right) => right.Time.CompareTo(left.Time));
+            var pendingCount = 0;
+            foreach (var entry in loot)
+            {
+                if (entry.Status == LootStatus.Pending)
+                    pendingCount++;
+            }
+
+            var finishedBudget = Math.Max(0, lootLimit - pendingCount);
+            var keptFinished = 0;
+            var removed = false;
+            for (var index = 0; index < loot.Count; index++)
+            {
+                if (loot[index].Status == LootStatus.Pending)
+                    continue;
+                if (keptFinished < finishedBudget)
+                {
+                    keptFinished++;
+                    continue;
+                }
+                loot.RemoveAt(index--);
+                removed = true;
+            }
+            return removed;
+        }
+
+        private sealed record HistoryRequest(ulong CharacterID, RandomRoll? Roll = null, LootRecord? Loot = null,
+                                            LootImport? Import = null, int? LootLimit = null, bool IsClear = false,
+                                            RandomImport? RandomImport = null);
+
+        private sealed class CharacterHistory
+        {
+            public List<RandomRoll> Rolls { get; } = [];
+            public List<LootRecord> Loot { get; } = [];
+            public HistoryStatus Status;
+            public HistoryStatus LootStatus;
+            public bool Dirty;
+            public bool LootDirty;
+        }
+
+        #region 常量
+
+        private const int MAX_FILE_BYTES = 1024 * 1024;
+        private const int MAX_LOOT_FILE_BYTES = 32 * 1024 * 1024;
+        private const int MAX_LOOT_RECORDS = 20000;
+        private const string STORAGE_FORMAT_VERSION = "2";
+
+        #endregion
+    }
+
+    private sealed record HistorySnapshot(RandomRoll[] Rolls, LootRecord[] Loot,
+                                         HistoryStatus Status, HistoryStatus LootStatus);
+
+    private enum HistoryStatus
+    {
+        Ready,
+        ReadFailed,
+        SaveFailed
+    }
+}

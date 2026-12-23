@@ -1,0 +1,704 @@
+using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Hooking;
+using Dalamud.Interface.Textures;
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game.Group;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using FFXIVClientStructs.FFXIV.Client.UI.Info;
+using OmenTools.Interop.Game.Helpers;
+using OmenTools.Interop.Game.Lumina;
+using OmenTools.OmenService;
+using OmniToolbox.Common.Module.Abstractions;
+using OmniToolbox.Common.Module.Enums;
+using OmniToolbox.Common.Module.Models;
+using OmniToolbox.NativeUI;
+using ContentFinderCondition = Lumina.Excel.Sheets.ContentFinderCondition;
+
+namespace OmniToolbox.TreePublic;
+
+[ModuleApiVersion(1)]
+public sealed unsafe partial class ReadyCheck(ReadyCheckConfig config) : OmniModuleBase
+{
+    public override ModuleInfo Info { get; } = new()
+    {
+        Category = ModuleCategory.Combat,
+        PreviewImageURL =
+            "https://raw.githubusercontent.com/YouShux/OmniToolbox.Common/main/Assets/previews/Combat/ReadyCheck-1.png"
+    };
+
+    public override ModuleLocalization Localization { get; } = ModuleLocalization.FromResources(
+        new Dictionary<string, string>
+        {
+            ["Title"] = "ReadyCheckTitle",
+            ["Description"] = "ReadyCheckDescription",
+            ["Feature.ReadyCheck.AllianceList"] = "Feature.ReadyCheck.AllianceList",
+            ["Feature.ReadyCheck.ClearAfterTime"] = "Feature.ReadyCheck.ClearAfterTime",
+            ["Feature.ReadyCheck.ClearOnCombat"] = "Feature.ReadyCheck.ClearOnCombat",
+            ["Feature.ReadyCheck.ClearOnInstancedCombat"] = "Feature.ReadyCheck.ClearOnInstancedCombat",
+            ["Feature.ReadyCheck.ClearOnTerritoryChanged"] = "Feature.ReadyCheck.ClearOnTerritoryChanged",
+            ["Feature.ReadyCheck.CrossWorldAllianceList"] = "Feature.ReadyCheck.CrossWorldAllianceList",
+            ["Feature.ReadyCheck.IconSettings"] = "Feature.ReadyCheck.IconSettings",
+            ["Feature.ReadyCheck.List"] = "Feature.ReadyCheck.List",
+            ["Feature.ReadyCheck.Offset"] = "Feature.ReadyCheck.Offset",
+            ["Feature.ReadyCheck.PartyList"] = "Feature.ReadyCheck.PartyList",
+            ["Feature.ReadyCheck.Scale"] = "Feature.ReadyCheck.Scale"
+        });
+
+    private readonly List<ReadyCheckMember>                     members                         = new(48);
+    private readonly HashSet<uint>                              instancedTerritories            = [];
+    private Hook<AgentReadyCheck.Delegates.InitiateReadyCheck>? InitiateReadyCheckHook;
+    private Hook<AgentReadyCheck.Delegates.EndReadyCheck>?      EndReadyCheckHook;
+    private ISharedImmediateTexture?                            readyCheckTexture;
+    private ISharedImmediateTexture?                            notPresentTexture;
+    private bool                                                instancedTerritoriesInitialized;
+    private bool                                                readyCheckActive;
+    private bool                                                overlayVisible;
+    private long                                                clearAfterTick;
+
+    protected override void OnStart(FeatureLifetime activation)
+    {
+        PopulateInstancedTerritories();
+        readyCheckTexture ??= DalamudServices.TextureProvider.GetFromGame("ui/uld/ReadyCheck_hr1.tex");
+        notPresentTexture ??= DalamudServices.TextureProvider.GetFromGameIcon(new GameIconLookup(61504));
+        var lifetime = Activation;
+        lifetime.Add(() =>
+        {
+            InitiateReadyCheckHook = null;
+            EndReadyCheckHook      = null;
+            ClearState();
+        });
+        InitiateReadyCheckHook = DalamudServices.Hook.HookFromAddress<AgentReadyCheck.Delegates.InitiateReadyCheck>(
+            AgentReadyCheck.MemberFunctionPointers.InitiateReadyCheck,
+            OnInitiateReadyCheck);
+        lifetime.Add(InitiateReadyCheckHook.Dispose);
+        lifetime.OnStopping(InitiateReadyCheckHook.Disable);
+        InitiateReadyCheckHook.Enable();
+
+        EndReadyCheckHook = DalamudServices.Hook.HookFromAddress<AgentReadyCheck.Delegates.EndReadyCheck>(
+            AgentReadyCheck.MemberFunctionPointers.EndReadyCheck,
+            OnEndReadyCheck);
+        lifetime.Add(EndReadyCheckHook.Dispose);
+        lifetime.OnStopping(EndReadyCheckHook.Disable);
+        EndReadyCheckHook.Enable();
+
+        if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate, 100))
+        {
+            throw new InvalidOperationException("Ready-check update registration failed.");
+        }
+
+        lifetime.OnStopping(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
+        lifetime.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= DrawOverlay);
+        DalamudServices.PluginInterface.UiBuilder.Draw += DrawOverlay;
+
+        lifetime.OnStopping(() => DalamudServices.ClientState.Logout -= OnLogout);
+        DalamudServices.ClientState.Logout += OnLogout;
+        lifetime.OnStopping(() => DalamudServices.ClientState.TerritoryChanged -= OnTerritoryChanged);
+        DalamudServices.ClientState.TerritoryChanged += OnTerritoryChanged;
+        lifetime.OnStopping(() => DalamudServices.Condition.ConditionChange -= OnConditionChanged);
+        DalamudServices.Condition.ConditionChange += OnConditionChanged;
+    }
+
+    public override bool HasSettings => true;
+
+    public override bool DrawSettings() => Panel.Draw(config);
+
+    private void DrawOverlay()
+    {
+        if (!overlayVisible || members.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var infoProxy = InfoProxyCrossRealm.Instance();
+            var groupManager = GroupManager.Instance();
+            var agentHud = AgentHUD.Instance();
+            if (infoProxy == null || groupManager == null || agentHud == null)
+            {
+                return;
+            }
+
+            var readyCheckTextureHandle = readyCheckTexture?.GetWrapOrDefault()?.Handle ?? default;
+            var notPresentTextureHandle = notPresentTexture?.GetWrapOrDefault()?.Handle ?? default;
+            if (readyCheckTextureHandle == nint.Zero && notPresentTextureHandle == nint.Zero)
+            {
+                return;
+            }
+
+            var drawList = ImGui.GetBackgroundDrawList();
+            var partyList = AddonHelper.GetByName<AddonPartyList>("_PartyList");
+            var alliance1List = AddonHelper.GetByName<AddonAllianceListX>("_AllianceList1");
+            var alliance2List = AddonHelper.GetByName<AddonAllianceListX>("_AllianceList2");
+            var crossWorldAllianceList = AddonHelper.GetByName<AddonAlliance48>("Alliance48");
+            foreach (var member in members)
+            {
+                if (!TryGetHudPosition(
+                        member.ContentID,
+                        member.EntityID,
+                        infoProxy,
+                        groupManager,
+                        agentHud,
+                        out var position))
+                {
+                    continue;
+                }
+
+                if (position.GroupNumber == 0)
+                {
+                    DrawOnPartyList(
+                        position.MemberIndex,
+                        member.Status,
+                        partyList,
+                        drawList,
+                        readyCheckTextureHandle,
+                        notPresentTextureHandle);
+                }
+                else if (position.CrossWorld)
+                {
+                    DrawOnCrossWorldAllianceList(
+                        position.GroupNumber,
+                        position.MemberIndex,
+                        member.Status,
+                        crossWorldAllianceList,
+                        drawList,
+                        readyCheckTextureHandle,
+                        notPresentTextureHandle);
+                }
+                else if (position.GroupNumber is 1 or 2)
+                {
+                    DrawOnAllianceList(
+                        position.MemberIndex,
+                        member.Status,
+                        position.GroupNumber == 1 ? alliance1List : alliance2List,
+                        drawList,
+                        readyCheckTextureHandle,
+                        notPresentTextureHandle);
+                }
+            }
+        }
+        catch (Exception catchEx)
+        {
+            DalamudServices.PluginLog.Debug(catchEx, "Ignored exception.");
+        }
+    }
+
+    private void DrawOnPartyList
+    (
+        int              index,
+        ReadyCheckStatus status,
+        AddonPartyList*  partyList,
+        ImDrawListPtr    drawList,
+        ImTextureID      readyCheckTextureHandle,
+        ImTextureID      notPresentTextureHandle
+    )
+    {
+        if (!PartyListHelper.IsVisiblePartySlot(partyList, index))
+        {
+            return;
+        }
+
+        var partyMember = partyList->PartyMembers[index];
+        if (partyMember.PartyMemberComponent == null ||
+            partyMember.PartyMemberComponent->OwnerNode == null ||
+            partyMember.ClassJobIcon == null ||
+            partyList->PartyListAtkResNode == null)
+        {
+            return;
+        }
+
+        var memberNode = partyMember.PartyMemberComponent->OwnerNode;
+        var iconNode = partyMember.ClassJobIcon;
+        var iconSize = new Vector2(iconNode->Width / 1.5f, iconNode->Height / 1.5f)
+                       * Math.Clamp(config.PartyIconScale, 0.3f, 5f)
+                       * partyList->Scale;
+        var iconPosition = new Vector2(
+            partyList->X + memberNode->AtkResNode.X * partyList->Scale +
+            iconNode->X * partyList->Scale + iconNode->Width * partyList->Scale / 2f,
+            partyList->Y + partyList->PartyListAtkResNode->Y +
+            memberNode->AtkResNode.Y * partyList->Scale +
+            iconNode->Y * partyList->Scale + iconNode->Height * partyList->Scale / 2f);
+        DrawReadyCheckIcon(
+            drawList,
+            status,
+            iconPosition + (new Vector2(-7f, -5f) + config.PartyIconOffset) * partyList->Scale,
+            iconSize,
+            readyCheckTextureHandle,
+            notPresentTextureHandle);
+    }
+
+    private void DrawOnAllianceList
+    (
+        int                 index,
+        ReadyCheckStatus    status,
+        AddonAllianceListX* allianceList,
+        ImDrawListPtr       drawList,
+        ImTextureID         readyCheckTextureHandle,
+        ImTextureID         notPresentTextureHandle
+    )
+    {
+        if (!PartyListHelper.IsVisibleAllianceSlot(allianceList, index))
+        {
+            return;
+        }
+
+        var allianceMember = allianceList->AllianceMembers[index];
+        if (allianceMember.ComponentBase == null ||
+            allianceMember.ComponentBase->OwnerNode == null ||
+            allianceMember.ClassJobImageNode == null)
+        {
+            return;
+        }
+
+        var memberNode = allianceMember.ComponentBase->OwnerNode;
+        var iconNode = allianceMember.ClassJobImageNode;
+        var iconSize = new Vector2(iconNode->Width / 3f, iconNode->Height / 3f)
+                       * Math.Clamp(config.AllianceIconScale, 0.3f, 5f)
+                       * allianceList->Scale;
+        var iconPosition = new Vector2(
+            allianceList->X + memberNode->AtkResNode.X * allianceList->Scale +
+            iconNode->X * allianceList->Scale + iconNode->Width * allianceList->Scale / 2f,
+            allianceList->Y + memberNode->AtkResNode.Y * allianceList->Scale +
+            iconNode->Y * allianceList->Scale + iconNode->Height * allianceList->Scale / 2f);
+        DrawReadyCheckIcon(
+            drawList,
+            status,
+            iconPosition + config.AllianceIconOffset * allianceList->Scale,
+            iconSize,
+            readyCheckTextureHandle,
+            notPresentTextureHandle);
+    }
+
+    private void DrawOnCrossWorldAllianceList
+    (
+        int              allianceIndex,
+        int              memberIndex,
+        ReadyCheckStatus status,
+        AddonAlliance48* allianceList,
+        ImDrawListPtr    drawList,
+        ImTextureID      readyCheckTextureHandle,
+        ImTextureID      notPresentTextureHandle
+    )
+    {
+        if (!PartyListHelper.IsVisibleCrossWorldAllianceSlot(allianceList, allianceIndex, memberIndex))
+        {
+            return;
+        }
+
+        var alliance = allianceList->Alliances[allianceIndex - 1];
+        if (alliance.ComponentBase == null || alliance.ComponentBase->OwnerNode == null)
+        {
+            return;
+        }
+
+        var member = alliance.Members[memberIndex];
+        if (member.AtkComponentBase == null ||
+            member.AtkComponentBase->OwnerNode == null ||
+            member.ClassJobImageNode == null)
+        {
+            return;
+        }
+
+        var allianceNode = alliance.ComponentBase->OwnerNode;
+        var memberNode = member.AtkComponentBase->OwnerNode;
+        var iconNode = member.ClassJobImageNode;
+        var iconSize = new Vector2(iconNode->Width / 2f, iconNode->Height / 2f)
+                       * Math.Clamp(config.CrossWorldAllianceIconScale, 0.3f, 5f)
+                       * allianceList->Scale;
+        var iconPosition = new Vector2(
+            allianceList->X + allianceNode->AtkResNode.X * allianceList->Scale +
+            memberNode->AtkResNode.X * allianceList->Scale +
+            iconNode->X * allianceList->Scale + iconNode->Width * allianceList->Scale / 2f,
+            allianceList->Y + allianceNode->AtkResNode.Y * allianceList->Scale +
+            memberNode->AtkResNode.Y * allianceList->Scale +
+            iconNode->Y * allianceList->Scale + iconNode->Height * allianceList->Scale / 2f);
+        DrawReadyCheckIcon(
+            drawList,
+            status,
+            iconPosition + config.CrossWorldAllianceIconOffset * allianceList->Scale,
+            iconSize,
+            readyCheckTextureHandle,
+            notPresentTextureHandle);
+    }
+
+    private static void DrawReadyCheckIcon
+    (
+        ImDrawListPtr    drawList,
+        ReadyCheckStatus status,
+        Vector2          position,
+        Vector2          size,
+        ImTextureID      readyCheckTextureHandle,
+        ImTextureID      notPresentTextureHandle
+    )
+    {
+        var viewportPos = ImGui.GetMainViewport().Pos;
+        var min = PixelSnap(viewportPos + position);
+        var max = PixelSnap(viewportPos + position + size);
+        foreach (var clip in GameWindowClip.GetVisibleRegions())
+        {
+            if (max.X <= clip.Min.X || min.X >= clip.Max.X ||
+                max.Y <= clip.Min.Y || min.Y >= clip.Max.Y)
+            {
+                continue;
+            }
+
+            drawList.PushClipRect(clip.Min, clip.Max, true);
+            if (status == ReadyCheckStatus.MemberNotPresent)
+            {
+                if (notPresentTextureHandle != nint.Zero)
+                {
+                    drawList.AddImage(notPresentTextureHandle, min, max);
+                }
+            }
+            else if (readyCheckTextureHandle != nint.Zero)
+            {
+                if (status == ReadyCheckStatus.NotReady)
+                {
+                    drawList.AddImage(
+                        readyCheckTextureHandle,
+                        min,
+                        max,
+                        new Vector2(0.5f, 0f),
+                        Vector2.One);
+                }
+                else if (status == ReadyCheckStatus.Ready)
+                {
+                    drawList.AddImage(
+                        readyCheckTextureHandle,
+                        min,
+                        max,
+                        Vector2.Zero,
+                        new Vector2(0.5f, 1f));
+                }
+            }
+            drawList.PopClipRect();
+        }
+    }
+
+    private void OnInitiateReadyCheck(AgentReadyCheck* agent)
+    {
+        InitiateReadyCheckHook!.Original(agent);
+        try
+        {
+            if (!DalamudServices.ClientState.IsLoggedIn)
+            {
+                return;
+            }
+
+            readyCheckActive = true;
+            overlayVisible   = true;
+            clearAfterTick   = 0;
+            ProcessReadyCheckResults();
+        }
+        catch (Exception catchEx)
+        {
+            DalamudServices.PluginLog.Debug(catchEx, "Ignored exception.");
+        }
+    }
+
+    private void OnEndReadyCheck(AgentReadyCheck* agent)
+    {
+        EndReadyCheckHook!.Original(agent);
+        try
+        {
+            if (!DalamudServices.ClientState.IsLoggedIn)
+            {
+                return;
+            }
+
+            readyCheckActive = false;
+            overlayVisible   = true;
+            ProcessReadyCheckResults();
+            ScheduleOverlayClear();
+        }
+        catch (Exception catchEx)
+        {
+            DalamudServices.PluginLog.Debug(catchEx, "Ignored exception.");
+        }
+    }
+
+    private void OnFrameworkUpdate(IFramework _)
+    {
+        if (!DalamudServices.ClientState.IsLoggedIn)
+        {
+            ClearState();
+            return;
+        }
+
+        if (readyCheckActive)
+        {
+            ProcessReadyCheckResults();
+            return;
+        }
+
+        CheckOverlayExpiration();
+    }
+
+    private void OnLogout
+    (
+        int _,
+        int unusedReason
+    ) => ClearState();
+
+    private void OnTerritoryChanged(uint _)
+    {
+        if (config.ClearOnTerritoryChanged)
+        {
+            ClearState();
+        }
+    }
+
+    private void OnConditionChanged
+    (
+        ConditionFlag flag,
+        bool          value
+    )
+    {
+        if (flag != ConditionFlag.InCombat || !value || !overlayVisible)
+        {
+            return;
+        }
+
+        if (config.ClearOnCombat ||
+            config.ClearOnInstancedCombat && instancedTerritories.Contains(DalamudServices.ClientState.TerritoryType))
+        {
+            ClearState();
+        }
+    }
+
+    private void PopulateInstancedTerritories()
+    {
+        if (instancedTerritoriesInitialized)
+        {
+            return;
+        }
+
+        foreach (var row in LuminaGetter.Get<ContentFinderCondition>())
+        {
+            if (row.TerritoryType.RowId != 0)
+            {
+                instancedTerritories.Add(row.TerritoryType.RowId);
+            }
+        }
+
+        instancedTerritoriesInitialized = true;
+    }
+
+    private void ClearState()
+    {
+        readyCheckActive = false;
+        overlayVisible   = false;
+        clearAfterTick   = 0;
+        members.Clear();
+    }
+
+    private void ScheduleOverlayClear() =>
+        clearAfterTick = config.ClearAfterTime
+            ? Environment.TickCount64 + Math.Clamp(config.ClearAfterSeconds, 30, 900) * 1_000L
+            : 0;
+
+    private void CheckOverlayExpiration()
+    {
+        if (!overlayVisible)
+        {
+            return;
+        }
+
+        if (!config.ClearAfterTime)
+        {
+            clearAfterTick = 0;
+            return;
+        }
+
+        if (clearAfterTick == 0)
+        {
+            ScheduleOverlayClear();
+        }
+
+        if (Environment.TickCount64 >= clearAfterTick)
+        {
+            ClearState();
+        }
+    }
+
+    private void ProcessReadyCheckResults()
+    {
+        var infoProxy = InfoProxyCrossRealm.Instance();
+        var groupManager = GroupManager.Instance();
+        if (infoProxy == null || groupManager == null)
+        {
+            return;
+        }
+
+        if (infoProxy->IsCrossRealm &&
+            !infoProxy->IsInAllianceRaid &&
+            groupManager->MainGroup.MemberCount < 1)
+        {
+            ProcessCrossWorldReadyCheckResults();
+        }
+        else
+        {
+            ProcessRegularReadyCheckResults(groupManager);
+        }
+    }
+
+    private void ProcessRegularReadyCheckResults(GroupManager* groupManager)
+    {
+        var agent = AgentReadyCheck.Instance();
+        if (agent == null)
+        {
+            return;
+        }
+
+        members.Clear();
+        var readyCheckEntries = agent->ReadyCheckEntries;
+        var partyCount = Math.Min((int)groupManager->MainGroup.MemberCount, 8);
+        var localPlayerEntityID = DalamudServices.ObjectTable.LocalPlayer?.EntityID ?? 0;
+        var foundSelf = false;
+        for (var index = 0; index < partyCount; index++)
+        {
+            var partyMember = groupManager->MainGroup.GetPartyMemberByIndex(index);
+            if (partyMember == null)
+            {
+                continue;
+            }
+
+            var isSelf = partyMember->EntityId == localPlayerEntityID;
+            var statusIndex = isSelf ? 0 : foundSelf ? index : index + 1;
+            foundSelf |= isSelf;
+            if (statusIndex >= readyCheckEntries.Length ||
+                !ShouldDrawStatus(readyCheckEntries[statusIndex].Status))
+            {
+                continue;
+            }
+
+            members.Add(new(
+                partyMember->ContentId,
+                partyMember->EntityId,
+                readyCheckEntries[statusIndex].Status));
+        }
+
+        for (var index = partyCount; index < readyCheckEntries.Length; index++)
+        {
+            var entry = readyCheckEntries[index];
+            var entityID = (uint)entry.ContentId;
+            if (entry.ContentId == 0 ||
+                entityID == INVALID_ENTITY_ID ||
+                !ShouldDrawStatus(entry.Status))
+            {
+                continue;
+            }
+
+            members.Add(new(0, entityID, entry.Status));
+        }
+    }
+
+    private void ProcessCrossWorldReadyCheckResults()
+    {
+        var agent = AgentReadyCheck.Instance();
+        if (agent == null)
+        {
+            return;
+        }
+
+        members.Clear();
+        var readyCheckEntries = agent->ReadyCheckEntries;
+        for (var index = 0; index < readyCheckEntries.Length; index++)
+        {
+            var entry = readyCheckEntries[index];
+            if (!ShouldDrawStatus(entry.Status))
+            {
+                continue;
+            }
+
+            var member = entry.ContentId > uint.MaxValue
+                ? InfoProxyCrossRealm.GetMemberByContentId(entry.ContentId)
+                : InfoProxyCrossRealm.GetMemberByEntityId((uint)entry.ContentId);
+            if (member != null)
+            {
+                members.Add(new(member->ContentId, member->EntityId, entry.Status));
+            }
+        }
+    }
+
+    private static bool TryGetHudPosition
+    (
+        ulong                 contentID,
+        uint                  entityID,
+        InfoProxyCrossRealm*  infoProxy,
+        GroupManager*         groupManager,
+        AgentHUD*             agentHud,
+        out PartyListPosition position
+    )
+    {
+        position = default;
+        if (contentID == 0 && entityID is 0 or INVALID_ENTITY_ID)
+        {
+            return false;
+        }
+
+        if (groupManager->MainGroup.MemberCount > 0)
+        {
+            for (var index = 0; index < 8; index++)
+            {
+                var partyMember = agentHud->PartyMembers[index];
+                if ((contentID > 0 && contentID == partyMember.ContentId) ||
+                    (entityID is > 0 and not INVALID_ENTITY_ID && entityID == partyMember.EntityId))
+                {
+                    position = new(false, 0, index);
+                    return true;
+                }
+            }
+
+            for (var index = 0; index < 40; index++)
+            {
+                if (entityID is > 0 and not INVALID_ENTITY_ID && entityID == agentHud->RaidMemberIds[index])
+                {
+                    position = new(false, index / 8 + 1, index % 8);
+                    return true;
+                }
+            }
+        }
+        else if (infoProxy->IsCrossRealm && contentID != 0)
+        {
+            var crossRealmMember = InfoProxyCrossRealm.GetMemberByContentId(contentID);
+            if (crossRealmMember != null)
+            {
+                position = new(
+                    !infoProxy->IsInAllianceRaid,
+                    crossRealmMember->GroupIndex,
+                    crossRealmMember->MemberIndex);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ShouldDrawStatus(ReadyCheckStatus status) =>
+        status is ReadyCheckStatus.Ready or ReadyCheckStatus.NotReady or ReadyCheckStatus.MemberNotPresent;
+
+    private static Vector2 PixelSnap(Vector2 value) =>
+        new(MathF.Round(value.X), MathF.Round(value.Y));
+
+    private readonly struct ReadyCheckMember
+    (
+        ulong            contentID,
+        uint             entityID,
+        ReadyCheckStatus status
+    )
+    {
+        public ulong ContentID { get; } = contentID;
+
+        public uint EntityID { get; } = entityID;
+
+        public ReadyCheckStatus Status { get; } = status;
+    }
+
+    #region 常量
+
+    private const uint INVALID_ENTITY_ID = 0xE0000000;
+
+    #endregion
+}

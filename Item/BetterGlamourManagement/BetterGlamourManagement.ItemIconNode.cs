@@ -1,0 +1,57 @@
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using AddonToolkit.Nodes;
+using OmenTools.Interop.Game.Lumina;
+using KernelTexture = FFXIVClientStructs.FFXIV.Client.Graphics.Kernel.Texture;
+using Item = Lumina.Excel.Sheets.Item;
+
+namespace OmniToolbox.TreePublic;
+
+public sealed partial class BetterGlamourManagement
+{
+    internal sealed class BetterGlamourItemIconNode : CustomComponentNode
+    {
+        private readonly IconNode iconNode;
+
+        public BetterGlamourItemIconNode(bool interactive = true)
+        {
+            iconNode = new();
+            iconNode.AttachNode(this);
+            if (!interactive)
+            {
+                CollisionNode.RemoveNodeFlags(NodeFlags.HasCollision);
+                iconNode.CollisionNode.RemoveNodeFlags(NodeFlags.HasCollision);
+            }
+        }
+
+        public uint IconID
+        {
+            get => iconNode.IconID;
+            set
+            {
+                iconNode.IconID = value;
+                ItemIconDyeIndicators.Apply(iconNode, 0);
+            }
+        }
+
+        public void SetItem
+        (
+            uint itemID,
+            byte stain0 = 0,
+            byte stain1 = 0
+        )
+        {
+            iconNode.IconID = LuminaWrapper.GetItemIconID(itemID);
+            ItemIconDyeIndicators.Apply(iconNode, itemID, stain0, stain1);
+        }
+
+        protected override void OnSizeChanged()
+        {
+            base.OnSizeChanged();
+            var scale = MathF.Max(0.01f, MathF.Min(Width, Height) / 48f);
+            iconNode.Size     = new(40f, 40f);
+            iconNode.Scale    = new(scale, scale);
+            iconNode.Position = new((Width - 40f * scale) / 2f, (Height - 40f * scale) / 2f);
+        }
+    }
+
+}
