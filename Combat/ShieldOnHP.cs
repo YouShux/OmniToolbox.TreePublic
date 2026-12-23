@@ -196,7 +196,9 @@ public sealed unsafe class ShieldOnHP(ShieldOnHP.Settings config) : OmniModuleBa
         if (!hasShield)
         {
             HideBars(shieldBar, overShieldBar);
-            shieldBarsActive = false;
+            shieldBarsActive         = false;
+            lastAppliedShieldBar     = nint.Zero;
+            lastAppliedOverShieldBar = nint.Zero;
             return;
         }
 
@@ -221,12 +223,41 @@ public sealed unsafe class ShieldOnHP(ShieldOnHP.Settings config) : OmniModuleBa
 
         var showPrimary = metrics.ShieldPercentage > 0f;
         var showOver    = metrics.OverShieldPercentage > 0f;
-        UpdateBar(shieldBar, metrics.HpPercentage * BAR_BODY_WIDTH,
-            ToBarWidth(metrics.ShieldPercentage), showPrimary);
-        UpdateBar(overShieldBar, 0f, ToBarWidth(metrics.OverShieldPercentage), showOver);
-        ApplyBarColor(shieldBar, overShieldBar, config.Color);
+        var primaryX    = metrics.HpPercentage * BAR_BODY_WIDTH;
+        var primaryW    = ToBarWidth(metrics.ShieldPercentage);
+        var overW       = ToBarWidth(metrics.OverShieldPercentage);
+        if (lastAppliedShieldBar != (nint)shieldBar ||
+            lastAppliedOverShieldBar != (nint)overShieldBar ||
+            lastShowPrimary != showPrimary ||
+            lastShowOver != showOver ||
+            MathF.Abs(lastPrimaryX - primaryX) > 0.01f ||
+            MathF.Abs(lastPrimaryW - primaryW) > 0.01f ||
+            MathF.Abs(lastOverW - overW) > 0.01f ||
+            lastAppliedColor != config.Color)
+        {
+            UpdateBar(shieldBar, primaryX, primaryW, showPrimary);
+            UpdateBar(overShieldBar, 0f, overW, showOver);
+            ApplyBarColor(shieldBar, overShieldBar, config.Color);
+            lastAppliedShieldBar     = (nint)shieldBar;
+            lastAppliedOverShieldBar = (nint)overShieldBar;
+            lastShowPrimary          = showPrimary;
+            lastShowOver             = showOver;
+            lastPrimaryX             = primaryX;
+            lastPrimaryW             = primaryW;
+            lastOverW                = overW;
+            lastAppliedColor         = config.Color;
+        }
         shieldBarsActive = showPrimary || showOver;
     }
+
+    private nint    lastAppliedShieldBar;
+    private nint    lastAppliedOverShieldBar;
+    private bool    lastShowPrimary;
+    private bool    lastShowOver;
+    private float   lastPrimaryX;
+    private float   lastPrimaryW;
+    private float   lastOverW;
+    private Vector3 lastAppliedColor;
 
     private bool TryGetHpBarOnly(out AtkComponentNode* hpBar)
     {

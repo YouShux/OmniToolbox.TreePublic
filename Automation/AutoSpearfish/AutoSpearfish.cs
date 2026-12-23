@@ -367,15 +367,30 @@ public sealed class AutoSpearfish : OmniModuleBase, IModuleAutomation
             TickAll();
     }
 
+    private long nextSpearfishAddonCheckTick;
+    private bool spearfishWindowOpen;
+
     private unsafe void TickAll()
     {
         if (!DalamudServices.ClientState.IsLoggedIn || DalamudServices.ObjectTable.LocalPlayer is not { } player)
             return;
 
+        if (!isRunning && !spearfishWindowOpen)
+        {
+            var nowTick = Environment.TickCount64;
+            if (nowTick < nextSpearfishAddonCheckTick)
+                return;
+            nextSpearfishAddonCheckTick = nowTick + 100;
+        }
+
         // 优先处理刺鱼小游戏窗口（手动辅助与队列模式均自动出叉）
         if (TryDriveMinigame(player))
+        {
+            spearfishWindowOpen = true;
             return;
+        }
 
+        spearfishWindowOpen = false;
         if (isRunning)
             TickFarmTravel(player);
     }
