@@ -32,7 +32,7 @@ public sealed partial class LightingAdjustment
 
     private sealed class ShaderCodeInfo
     {
-        private const int ResourceStride = 16;
+        private const int RESOURCE_STRIDE = 16;
 
         public uint Crc32 { get; private init; }
         public int BytecodeSize { get; private init; }
@@ -64,9 +64,9 @@ public sealed partial class LightingAdjustment
 
             var offset = 0x2C;
             var buffers = new ShaderResourceDesc[cbCount];
-            for (var i = 0; i < cbCount; i++, offset += ResourceStride)
+            for (var i = 0; i < cbCount; i++, offset += RESOURCE_STRIDE)
             {
-                if (offset + ResourceStride > data.Length)
+                if (offset + RESOURCE_STRIDE > data.Length)
                     throw new FormatException("Shader constant buffer table out of bounds.");
 
                 var slot = BinaryPrimitives.ReadUInt16LittleEndian(data[(offset + 12)..]);
@@ -110,7 +110,7 @@ public sealed partial class LightingAdjustment
 
     private sealed unsafe class ShaderPassSlot : IDisposable
     {
-        private const long ActiveTimeoutMs = 2000;
+        private const long ACTIVE_TIMEOUT_MS = 2000;
 
         private readonly string name;
         private readonly string hlslSource;
@@ -173,7 +173,7 @@ public sealed partial class LightingAdjustment
                     return PassState.Failed;
 
                 var last = Volatile.Read(ref lastReplacedTick);
-                return last != 0 && Environment.TickCount64 - last < ActiveTimeoutMs
+                return last != 0 && Environment.TickCount64 - last < ACTIVE_TIMEOUT_MS
                     ? PassState.Active
                     : PassState.Waiting;
             }
@@ -280,9 +280,9 @@ public sealed partial class LightingAdjustment
 
     private sealed unsafe class LightingShaderReplacer : IDisposable
     {
-        private const uint ParamsSlot = 13;
-        private const long FirstHookRetryMs = 2000;
-        private const long MaxHookRetryMs = 30000;
+        private const uint PARAMS_SLOT = 13;
+        private const long FIRST_HOOK_RETRY_MS = 2000;
+        private const long MAX_HOOK_RETRY_MS = 30000;
 
         private delegate void SetPixelShaderDelegate(ImmediateContext* context, PixelShader* shader, void** constantBuffers);
 
@@ -318,9 +318,9 @@ public sealed partial class LightingAdjustment
         {
             SetParams(initialParams);
 
-            toneMapPass = new ShaderPassSlot("ToneMapping", toneMapBytes, Shaders.ToneMappingCrc, Shaders.ToneMappingHlsl);
-            brightPassUpdate = new ShaderPassSlot("BrightPassFilterUpdate", brightPassUpdateBytes, Shaders.BrightPassUpdateCrc, Shaders.BrightPassUpdateHlsl);
-            brightPassLegacy = new ShaderPassSlot("BrightPassFilter", brightPassLegacyBytes, Shaders.BrightPassLegacyCrc, Shaders.BrightPassLegacyHlsl);
+            toneMapPass = new ShaderPassSlot("ToneMapping", toneMapBytes, Shaders.TONE_MAPPING_CRC, Shaders.TONE_MAPPING_HLSL);
+            brightPassUpdate = new ShaderPassSlot("BrightPassFilterUpdate", brightPassUpdateBytes, Shaders.BRIGHT_PASS_UPDATE_CRC, Shaders.BRIGHT_PASS_UPDATE_HLSL);
+            brightPassLegacy = new ShaderPassSlot("BrightPassFilter", brightPassLegacyBytes, Shaders.BRIGHT_PASS_LEGACY_CRC, Shaders.BRIGHT_PASS_LEGACY_HLSL);
 
             toneMapPass.PrepareBytecode();
             brightPassUpdate.PrepareBytecode();
@@ -409,7 +409,7 @@ public sealed partial class LightingAdjustment
                 setPixelShaderHook?.Dispose();
                 setPixelShaderHook = null;
                 hookFailures++;
-                var delay = Math.Min(FirstHookRetryMs << Math.Min(hookFailures - 1, 4), MaxHookRetryMs);
+                var delay = Math.Min(FIRST_HOOK_RETRY_MS << Math.Min(hookFailures - 1, 4), MAX_HOOK_RETRY_MS);
                 nextHookTryTick = Environment.TickCount64 + delay;
                 DalamudServices.PluginLog.Warning(
                     ex,
@@ -508,10 +508,10 @@ public sealed partial class LightingAdjustment
                 d3d->PSSetShader(replacement, null, 0);
 
                 ID3D11Buffer* previous = null;
-                d3d->PSGetConstantBuffers(ParamsSlot, 1, &previous);
+                d3d->PSGetConstantBuffers(PARAMS_SLOT, 1, &previous);
                 savedBuffer = previous;
                 var buffer = paramsBuffer;
-                d3d->PSSetConstantBuffers(ParamsSlot, 1, &buffer);
+                d3d->PSSetConstantBuffers(PARAMS_SLOT, 1, &buffer);
                 boundContext = context;
                 pass.MarkReplaced();
             }
@@ -526,7 +526,7 @@ public sealed partial class LightingAdjustment
             var initial = currentParams;
             var desc = new D3D11_BUFFER_DESC
             {
-                ByteWidth      = ShaderParams.ByteSize,
+                ByteWidth      = ShaderParams.BYTE_SIZE,
                 Usage          = D3D11_USAGE.D3D11_USAGE_DYNAMIC,
                 BindFlags      = (uint)D3D11_BIND_FLAG.D3D11_BIND_CONSTANT_BUFFER,
                 CPUAccessFlags = (uint)D3D11_CPU_ACCESS_FLAG.D3D11_CPU_ACCESS_WRITE
@@ -563,7 +563,7 @@ public sealed partial class LightingAdjustment
             if (d3d != null)
             {
                 var previous = savedBuffer;
-                d3d->PSSetConstantBuffers(ParamsSlot, 1, &previous);
+                d3d->PSSetConstantBuffers(PARAMS_SLOT, 1, &previous);
             }
 
             ReleaseCom(ref savedBuffer);

@@ -44,7 +44,8 @@ public sealed partial class AutoMemoryCleanup
         ulong          ManagedHeapFreedBytes,
         CleanupRegion  ExecutedRegions,
         double         ElapsedMS,
-        DateTime       CompletedAtUTC
+        DateTime       CompletedAtUTC,
+        MemorySnapshot AfterSnapshot
     );
 
     private static unsafe class NativeMemoryCleaner
@@ -175,7 +176,8 @@ public sealed partial class AutoMemoryCleanup
                 ManagedHeapFreedBytes: ComputeFreed(before.ManagedHeapBytes, after.ManagedHeapBytes),
                 ExecutedRegions: executed,
                 ElapsedMS: elapsedMS,
-                CompletedAtUTC: DateTime.UtcNow);
+                CompletedAtUTC: DateTime.UtcNow,
+                AfterSnapshot: after);
         }
 
         private static void CollectManagedHeap

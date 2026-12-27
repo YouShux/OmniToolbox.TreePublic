@@ -13,9 +13,9 @@ namespace OmniToolbox.TreePublic;
 [ModuleApiVersion(1)]
 public sealed partial class AutoCancelPartyBuff(AutoCancelPartyBuff.Settings config) : OmniModuleBase
 {
-    internal const int FirstProfileID = 1;
-    private const long RemovalCooldownMs = 500;
-    private const uint UnknownSourceObjectID = 0xE000_0000;
+    internal const int FIRST_PROFILE_ID = 1;
+    private const long REMOVAL_COOLDOWN_MS = 500;
+    private const uint UNKNOWN_SOURCE_OBJECT_ID = 0xE000_0000;
 
     private readonly Settings config = Prepare(config);
     private readonly Dictionary<(uint StatusID, uint SourceID), long> removalCooldowns = [];
@@ -120,11 +120,11 @@ public sealed partial class AutoCancelPartyBuff(AutoCancelPartyBuff.Settings con
             if (profile.OnlyOtherPlayers && sourceID == localEntityID)
                 continue;
 
-            var targetSourceID = sourceID == 0 ? UnknownSourceObjectID : sourceID;
+            var targetSourceID = sourceID == 0 ? UNKNOWN_SOURCE_OBJECT_ID : sourceID;
             var key = (statusID, targetSourceID);
             visibleMatchingKeys.Add(key);
 
-            if (removalCooldowns.TryGetValue(key, out var lastTick) && now - lastTick < RemovalCooldownMs)
+            if (removalCooldowns.TryGetValue(key, out var lastTick) && now - lastTick < REMOVAL_COOLDOWN_MS)
                 continue;
 
             removalCooldowns[key] = now;
@@ -171,15 +171,15 @@ public sealed partial class AutoCancelPartyBuff(AutoCancelPartyBuff.Settings con
 
     public sealed class Settings
     {
-        public int ActiveProfileID = FirstProfileID;
-        public List<CancelProfile> Profiles = [new() { ID = FirstProfileID }];
+        public int ActiveProfileID = FIRST_PROFILE_ID;
+        public List<CancelProfile> Profiles = [new() { ID = FIRST_PROFILE_ID }];
         public List<uint> ZoneOrder = [];
         public Dictionary<uint, int> ZoneProfiles = [];
 
         internal bool IsDefault =>
-            ActiveProfileID == FirstProfileID &&
+            ActiveProfileID == FIRST_PROFILE_ID &&
             Profiles.Count == 1 &&
-            Profiles[0].ID == FirstProfileID &&
+            Profiles[0].ID == FIRST_PROFILE_ID &&
             Profiles[0].IsDefault &&
             ZoneOrder.Count == 0 &&
             ZoneProfiles.Count == 0;
@@ -187,7 +187,7 @@ public sealed partial class AutoCancelPartyBuff(AutoCancelPartyBuff.Settings con
         internal CancelProfile GetActiveProfile() => GetProfile(ActiveProfileID);
 
         internal CancelProfile GetProfile(int profileID) =>
-            FindProfile(profileID) ?? FindProfile(FirstProfileID) ?? Profiles[0];
+            FindProfile(profileID) ?? FindProfile(FIRST_PROFILE_ID) ?? Profiles[0];
 
         internal bool TryGetProfile(int profileID, out CancelProfile profile)
         {
@@ -203,14 +203,14 @@ public sealed partial class AutoCancelPartyBuff(AutoCancelPartyBuff.Settings con
 
             var seen = new HashSet<int>();
             Profiles.RemoveAll(profile => profile is null || profile.ID <= 0 || !seen.Add(profile.ID));
-            if (FindProfile(FirstProfileID) is null)
-                Profiles.Insert(0, new() { ID = FirstProfileID });
+            if (FindProfile(FIRST_PROFILE_ID) is null)
+                Profiles.Insert(0, new() { ID = FIRST_PROFILE_ID });
 
             foreach (var profile in Profiles)
                 profile.Normalize();
 
             if (FindProfile(ActiveProfileID) is null)
-                ActiveProfileID = FirstProfileID;
+                ActiveProfileID = FIRST_PROFILE_ID;
 
             for (var index = ZoneOrder.Count - 1; index >= 0; index--)
             {
@@ -222,7 +222,7 @@ public sealed partial class AutoCancelPartyBuff(AutoCancelPartyBuff.Settings con
             foreach (var territoryID in ZoneProfiles.Keys.ToArray())
             {
                 if (FindProfile(ZoneProfiles[territoryID]) is null)
-                    ZoneProfiles[territoryID] = FirstProfileID;
+                    ZoneProfiles[territoryID] = FIRST_PROFILE_ID;
             }
 
             foreach (var territoryID in ZoneProfiles.Keys)
@@ -234,8 +234,8 @@ public sealed partial class AutoCancelPartyBuff(AutoCancelPartyBuff.Settings con
 
         internal void ResetToDefaults()
         {
-            ActiveProfileID = FirstProfileID;
-            Profiles = [new() { ID = FirstProfileID }];
+            ActiveProfileID = FIRST_PROFILE_ID;
+            Profiles = [new() { ID = FIRST_PROFILE_ID }];
             ZoneOrder.Clear();
             ZoneProfiles.Clear();
         }
@@ -246,14 +246,14 @@ public sealed partial class AutoCancelPartyBuff(AutoCancelPartyBuff.Settings con
 
     public sealed class CancelProfile
     {
-        public int ID = FirstProfileID;
+        public int ID = FIRST_PROFILE_ID;
         public string Name = string.Empty;
         public bool OnlyOtherPlayers = true;
         public bool OnlyInCombat;
         public HashSet<uint> SelectedStatusIDs = [];
         public List<uint> CustomStatusIDs = [];
 
-        internal bool IsLockedDefault => ID == FirstProfileID;
+        internal bool IsLockedDefault => ID == FIRST_PROFILE_ID;
 
         internal bool IsDefault =>
             Name.Length == 0 &&

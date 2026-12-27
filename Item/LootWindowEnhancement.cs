@@ -606,7 +606,7 @@ public sealed unsafe class LootWindowEnhancement
         storedItemIDs.Clear();
         foreach (var entry in inventoryService.GetItemsSnapshot())
         {
-            if ((entry.Location & StoredLocationsMask) != 0)
+            if ((entry.Location & STORED_LOCATIONS_MASK) != 0)
                 storedItemIDs.Add(ItemUtil.GetBaseId(entry.ItemID).ItemId);
         }
     }
@@ -875,7 +875,7 @@ public sealed unsafe class LootWindowEnhancement
             new(88f / RECIPE_BOOK_SD_WIDTH, 52f / RECIPE_BOOK_SD_HEIGHT))
     ];
 
-    private const ItemInventoryLocation StoredLocationsMask =
+    private const ItemInventoryLocation STORED_LOCATIONS_MASK =
         ItemInventoryLocation.GlamourDresser |
         ItemInventoryLocation.Armoire |
         ItemInventoryLocation.Retainer |

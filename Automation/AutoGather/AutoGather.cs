@@ -20,6 +20,7 @@ using OmniToolbox.UI;
 using OmniToolbox.UI.Controls;
 using OmniToolbox.UI.Theme;
 using TreeTools.Dalamud;
+using TreeTools.Interop;
 using Action = System.Action;
 using NativeGatheringPoint = FFXIVClientStructs.FFXIV.Client.Game.Object.GatheringPointObject;
 
@@ -154,7 +155,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
 
     public string StatusText => statusText;
 
-    public int CollectedCount => targetItemID == 0 ? 0 : Math.Max(0, GetOwnedItemCount(targetItemID) - baselineCount);
+    public int CollectedCount => targetItemID == 0 ? 0 : Math.Max(0, GameUIHelper.GetOwnedItemCount(targetItemID) - baselineCount);
 
     public int TargetQuantity => targetDeltaQuantity;
 
@@ -320,7 +321,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
         targetActiveHourMask      = activeHourMask;
         targetTimedWindowText     = timedWindowText;
         depletedWindowKey         = -1;
-        baselineCount             = GetOwnedItemCount(itemID);
+        baselineCount             = GameUIHelper.GetOwnedItemCount(itemID);
         lastCollectedCount        = 0;
         targetDeltaQuantity       = Math.Clamp(quantity, 1, 999);
         anchorIndex               = -1;
@@ -484,7 +485,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
         if (now < nextActionAt)
             return;
 
-        // Timed node check: surface waiting state early so queue schedulers can skip ahead to ready items instead of blocking on a closed ET window.
+        // 限时采集点提前暴露等待状态，便于队列调度先执行其他已就绪条目而不阻塞在未开启的窗口期。
         if (targetActiveHourMask != 0 && !DalamudServices.Condition[ConditionFlag.Gathering])
         {
             var etNow = GetCurrentEorzeaTimeSeconds();
@@ -512,7 +513,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
                         targetTimedWindowText,
                         $"{etHour:00}:{etMin:00}");
 
-                // Still teleport & fly to the first anchor ahead of time if not yet in zone or far away when idle waiting.
+                // 等待窗口开启期间若尚未进入目标地图或远离首个锚点，仍提前传送并飞往就位。
                 if (DalamudServices.ClientState.TerritoryType == targetTerritoryID && anchorPoints.Count > 0)
                 {
                     var preAnchor = anchorPoints[0].Position;
@@ -741,7 +742,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
 
         if (luckUsedOnNode || activeNodeObjectID != 0 || activeNodeBaseID != 0)
         {
-            // Gathering window just closed naturally after exhausting a node: rotate to another cluster or mark timed window depleted.
+            // 采集点耗尽后窗口自然关闭，记录已访问点位以便轮巡下一簇或标记当前窗口期耗尽。
             if (activeNodeBaseID != 0 || activeNodeObjectID != 0)
                 RecordVisitedNode(activeNodeBaseID, activeNodeObjectID, now);
             activeNodeObjectID    = 0;
@@ -782,7 +783,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
                 }
                 else if (now - nodeInteractStartedAt > NODE_INTERACT_TIMEOUT_MS)
                 {
-                    // Skip a stubborn/despawning node temporarily instead of aborting the whole task.
+                    // 交互超时多为点位正在消失或无法响应，临时加入冷却跳过而非中止整项任务。
                     cooldownObjects[node.GameObjectID] = now + NODE_OBJECT_COOLDOWN_MS;
                     activeNodeObjectID    = 0;
                     activeNodeBaseID      = 0;
@@ -925,7 +926,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
                     return;
                 }
 
-                // Every anchor was checked with no node up; pause briefly then clear history to retry respawned clusters.
+                // 全部锚点均已巡检且暂无点位刷新，短暂等待后清空巡检记录以重扫新刷出的采集簇。
                 seenEmptyAnchors.Clear();
                 visitedPointIDs.Clear();
                 anchorIndex      = -1;
@@ -947,7 +948,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
             if (anchorArrivedAt == 0)
                 anchorArrivedAt = now;
 
-            // Allow a short settle window for nearby nodes to stream in and become targetable.
+            // 抵达锚点后留出短暂加载窗口，等待附近采集点流式加载并变为可选中状态。
             if (now - anchorArrivedAt < ANCHOR_SCAN_WAIT_MS)
             {
                 statusText = string.Format(OmniLoc.Get(this, "Feature.AutoGather.WaitingRespawn"), targetItemName, collected, targetDeltaQuantity);
@@ -1063,7 +1064,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
         pos;
 
     private static bool HasStatus(IPlayerCharacter player, uint statusID) =>
-        player.StatusList.TryGetStatus(statusID, out var status, out _) && status is not null;
+        player.StatusList.HasStatus(statusID);
 
     private void RecordVisitedNode(uint pointBaseID, ulong objectID, long now)
     {
@@ -1255,14 +1256,5 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
             if (addon != null && addon->IsVisible)
                 addon->Close(true);
         }
-    }
-
-    private static unsafe int GetOwnedItemCount(uint itemID)
-    {
-        var manager = InventoryManager.Instance();
-        if (manager == null || itemID == 0)
-            return 0;
-
-        return manager->GetInventoryItemCount(itemID) + manager->GetInventoryItemCount(itemID, true);
     }
 }

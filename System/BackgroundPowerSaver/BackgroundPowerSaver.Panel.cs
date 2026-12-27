@@ -16,11 +16,11 @@ public sealed partial class BackgroundPowerSaver
 
         if (DrawNvidiaPowerWarning())
         {
-            DrawSectionDivider();
+            OmniControls.SectionDivider();
         }
 
         changed |= DrawModeRow(spacing, helpSpacing, helpSize);
-        DrawSectionDivider();
+        OmniControls.SectionDivider();
         changed |= DrawOptionsAndFrameRateRow(helpSpacing, helpSize);
 
         return changed;
@@ -215,12 +215,5 @@ public sealed partial class BackgroundPowerSaver
         }
 
         return changed;
-    }
-
-    private static void DrawSectionDivider()
-    {
-        ImGui.Dummy(new Vector2(0f, OmniTheme.Scale(6f)));
-        ImGui.Separator();
-        ImGui.Dummy(new Vector2(0f, OmniTheme.Scale(6f)));
     }
 }

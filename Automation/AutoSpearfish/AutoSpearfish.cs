@@ -19,6 +19,7 @@ using OmniToolbox.UI.Controls;
 using OmniToolbox.UI.Theme;
 using OmniToolbox.UI.Widgets;
 using TreeTools.Dalamud;
+using TreeTools.Interop;
 using Action = System.Action;
 
 namespace OmniToolbox.TreePublic;
@@ -138,7 +139,7 @@ public sealed class AutoSpearfish : OmniModuleBase, IModuleAutomation
 
     public string StatusText => statusText;
 
-    public int CollectedCount => targetItemID == 0 ? 0 : Math.Max(0, GetOwnedItemCount(targetItemID) - baselineCount);
+    public int CollectedCount => targetItemID == 0 ? 0 : Math.Max(0, GameUIHelper.GetOwnedItemCount(targetItemID) - baselineCount);
 
     public IReadOnlyList<string> AutomationActions => ["start", "stop"];
 
@@ -243,7 +244,7 @@ public sealed class AutoSpearfish : OmniModuleBase, IModuleAutomation
         targetItemID        = itemID;
         targetItemName      = string.IsNullOrEmpty(itemName) ? $"#{itemID}" : itemName;
         targetTerritoryID   = territoryID;
-        baselineCount       = GetOwnedItemCount(itemID);
+        baselineCount       = GameUIHelper.GetOwnedItemCount(itemID);
         targetDeltaQuantity = Math.Clamp(quantity, 1, 999);
         anchorIndex         = 0;
         teleportDispatched  = false;
@@ -878,16 +879,7 @@ public sealed class AutoSpearfish : OmniModuleBase, IModuleAutomation
     };
 
     private static bool HasStatus(IPlayerCharacter player, uint statusID) =>
-        player.StatusList.TryGetStatus(statusID, out var status, out _) && status is not null;
-
-    private static unsafe int GetOwnedItemCount(uint itemID)
-    {
-        var manager = InventoryManager.Instance();
-        if (manager == null || itemID == 0)
-            return 0;
-
-        return manager->GetInventoryItemCount(itemID) + manager->GetInventoryItemCount(itemID, true);
-    }
+        player.StatusList.HasStatus(statusID);
 
     private static bool TryResolveSpearfishTarget
     (

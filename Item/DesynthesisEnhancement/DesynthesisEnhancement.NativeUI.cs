@@ -506,7 +506,7 @@ public sealed partial class DesynthesisEnhancement
             int         depth
         )
         {
-            if (node == null || depth > ListItemLockStateCache.MaxDepth)
+            if (node == null || depth > ListItemLockStateCache.MAX_DEPTH)
             {
                 return null;
             }

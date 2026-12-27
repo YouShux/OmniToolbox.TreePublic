@@ -254,10 +254,15 @@ public sealed partial class FrameOptimization : OmniModuleBase
 
     private static int                        activeFrameMultiplier = 1;
     private static PipelineTelemetrySnapshot? currentTelemetry;
+    private static int                        debugLogEnabled;
 
     internal static int ActiveFrameMultiplier => Math.Max(1, Volatile.Read(ref activeFrameMultiplier));
 
     internal static PipelineTelemetrySnapshot? CurrentTelemetry => Volatile.Read(ref currentTelemetry);
+
+    private static bool IsDebugLogEnabled => Volatile.Read(ref debugLogEnabled) != 0;
+
+    private void SyncDebugLogFlag() => Volatile.Write(ref debugLogEnabled, config.EnableDebugLog ? 1 : 0);
 
     private readonly Settings                config;
     private readonly Action                  saveConfig;
@@ -300,6 +305,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
     private bool                      backendSyncedFromHardware;
     private bool                      pendingDLSS5MigrationSave;
     private bool                      pendingNGXSessionReload;
+    private bool                      runtimeVersionsInitialized;
     private int                       lastPanelDrawFrame = -100;
 
     private DLSSController?           dlssController;
@@ -315,17 +321,17 @@ public sealed partial class FrameOptimization : OmniModuleBase
         Action   saveConfig
     )
     {
-        this.config     = config;
-        this.saveConfig = saveConfig;
+        this.config               = config;
+        this.saveConfig           = saveConfig;
         pendingDLSS5MigrationSave = config.MigrateDLSS5TuningIfNeeded();
-        gameSettings    = new(config, saveConfig);
-        selectedBackend = config.Backend ?? UpscaleBackend.NvidiaDLSS;
-        RefreshRuntimeVersions();
-        EnsureHardwareDetection();
+        gameSettings              = new(config, saveConfig);
+        selectedBackend           = config.Backend ?? UpscaleBackend.NvidiaDLSS;
     }
 
     protected override void OnStart(FeatureLifetime activation)
     {
+        if (!runtimeVersionsInitialized)
+            RefreshRuntimeVersions();
         EnsureHardwareDetection();
         CollectHardwareDetection();
         FlushPendingConfigMigration();
@@ -338,6 +344,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
         nextFPSRolloverUTC       = DateTime.UtcNow.AddSeconds(1d);
         nextTelemetryPublishTick = 0L;
         pendingNGXSessionReload  = false;
+        SyncDebugLogFlag();
 
         try
         {
@@ -361,6 +368,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
     {
         Volatile.Write(ref activeFrameMultiplier, 1);
         Volatile.Write(ref currentTelemetry, null);
+        Volatile.Write(ref debugLogEnabled, 0);
         nextTelemetryPublishTick = 0L;
         pendingNGXSessionReload  = false;
     }
@@ -380,6 +388,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
     public override bool ResetSettings()
     {
         config.ResetToDefaults();
+        SyncDebugLogFlag();
         SyncBackendFromPreferences();
         NotifySettingsChanged(rebuild: true);
         return true;
@@ -450,6 +459,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
         }
 
         var debugLog = config.EnableDebugLog;
+        Volatile.Write(ref debugLogEnabled, debugLog ? 1 : 0);
         var updateStartQPC = debugLog ? Stopwatch.GetTimestamp() : 0L;
         try
         {
@@ -783,6 +793,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
 
     private void RefreshRuntimeVersions()
     {
+        runtimeVersionsInitialized = true;
         xessDX11Path = xessStore.TryResolveDLLPath(useD3D12: false, out var dx11) ? dx11 : string.Empty;
         xessDX12Path = xessStore.TryResolveDLLPath(useD3D12: true, out var dx12) ? dx12 : string.Empty;
 

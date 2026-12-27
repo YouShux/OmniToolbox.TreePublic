@@ -18,6 +18,7 @@ using OmenTools.OmenService;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
+using TreeTools.Interop;
 using TreeTools.Threading;
 
 namespace OmniToolbox.TreePublic;
@@ -101,9 +102,7 @@ public sealed unsafe partial class TimeCardGuard
         var window = new ConfirmationWindow(this);
         confirmationWindow = window;
         activation.Add(() => confirmationWindow = null);
-        activation.OnStopping(window.Close);
-        activation.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= window.Draw);
-        DalamudServices.PluginInterface.UiBuilder.Draw += window.Draw;
+        activation.OnStopping(window.Dispose);
 
         var events = new AddonEventRegistry(DalamudServices.AddonLifecycle);
         addonEvents = events;
@@ -111,10 +110,8 @@ public sealed unsafe partial class TimeCardGuard
         activation.Add(() => addonEvents = null);
         events.Register(AddonEvent.PostSetup, "CharaSelect", OnLobbyAddon);
         events.Register(AddonEvent.PostRequestedUpdate, "CharaSelect", OnLobbyAddon);
-        events.Register(AddonEvent.PostDraw, "CharaSelect", OnLobbyAddon);
         events.Register(AddonEvent.PostSetup, "_CharaSelectRemain", OnLobbyAddon);
         events.Register(AddonEvent.PostRequestedUpdate, "_CharaSelectRemain", OnLobbyAddon);
-        events.Register(AddonEvent.PostDraw, "_CharaSelectRemain", OnLobbyAddon);
         events.Register(AddonEvent.PostSetup, "_CharaSelectListMenu", OnLobbyAddon);
 
         activation.OnStopping(() => DalamudServices.ClientState.Login -= OnLogin);
@@ -123,7 +120,7 @@ public sealed unsafe partial class TimeCardGuard
         DalamudServices.ClientState.Logout += OnLogout;
 
         activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
-        if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate))
+        if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate, 500))
         {
             throw new InvalidOperationException("Time card guard update registration failed.");
         }
@@ -602,7 +599,7 @@ public sealed unsafe partial class TimeCardGuard
             return false;
         }
 
-        var prompt = NormalizePrompt(new ReadOnlySeStringSpan(addon->AtkValues[0].String.AsSpan()).ToString());
+        var prompt = GameUIHelper.NormalizePromptLine(new ReadOnlySeStringSpan(addon->AtkValues[0].String.AsSpan()).ToString());
         if (prompt.Length == 0 || !MatchesAnyPrompt(prompt, expectedPrompts))
         {
             return false;
@@ -1164,8 +1161,8 @@ public sealed unsafe partial class TimeCardGuard
         var queuedRow = exitsGame ? ADDON_QUEUED_SHUTDOWN_PROMPT : ADDON_QUEUED_LOGOUT_PROMPT;
         return
         [
-            NormalizePrompt(LuminaWrapper.GetAddonText(primaryRow)),
-            NormalizePrompt(LuminaWrapper.GetAddonText(queuedRow))
+            GameUIHelper.NormalizePromptLine(LuminaWrapper.GetAddonText(primaryRow)),
+            GameUIHelper.NormalizePromptLine(LuminaWrapper.GetAddonText(queuedRow))
         ];
     }
 
@@ -1185,9 +1182,6 @@ public sealed unsafe partial class TimeCardGuard
 
         return false;
     }
-
-    private static string NormalizePrompt(string text) =>
-        text.Replace("\r", string.Empty).Replace("\n", string.Empty).Trim();
 
     private static bool HasStickMovement
     (

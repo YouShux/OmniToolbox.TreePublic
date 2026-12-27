@@ -1643,9 +1643,9 @@ public sealed partial class FrameOptimization
                 DalamudServices.PluginLog.Information(
                     $"[FrameOptimization] SwapChain desc: {desc.BufferCount} buffers, {desc.BufferDesc.Width}x{desc.BufferDesc.Height}, fmt={desc.BufferDesc.Format}, swapEffect={desc.SwapEffect}, flags=0x{desc.Flags:X}, windowed={desc.Windowed != 0}, maxLat={(maxLat.HasValue ? maxLat.Value.ToString() : "n/a")}.");
             }
-            catch
+            catch (Exception exception)
             {
-                // 诊断读取失败不影响正常呈送路径。
+                DalamudServices.PluginLog.Debug(exception, "[FrameOptimization] Failed to inspect SwapChain description.");
             }
         }
 

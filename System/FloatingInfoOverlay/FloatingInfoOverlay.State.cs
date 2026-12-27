@@ -19,6 +19,8 @@ internal sealed partial class FloatingInfoOverlay
         private readonly FloatingInfoOverlayConfig             config;
         private readonly NonEntityTargetVisibility             targetVisibility;
         private readonly List<FloatingInfoObject>              objects                  = [];
+        private readonly List<FloatingInfoObject>              objectPool               = [];
+        private int                                            objectPoolIndex;
         private readonly Dictionary<uint, Vector2>             screenPositions          = [];
         private readonly Dictionary<uint, FloatingInfoGroup>   groups                   = [];
         private readonly List<FloatingInfoGroup>               groupBuffer              = [];
@@ -114,6 +116,8 @@ internal sealed partial class FloatingInfoOverlay
             targetVisibility.NonEntityTargetDetected -= OnNonEntityTargetDetected;
             targetVisibility.SetOverlayPolicy(false, false);
             ClearObjects();
+            objectPool.Clear();
+            objectPoolIndex = 0;
             ClearNonEntityTargets();
             statusNameCache.Clear();
             lastSeenFrames.Clear();
@@ -124,6 +128,7 @@ internal sealed partial class FloatingInfoOverlay
         private void ScanObjects(IGameObject localPlayer)
         {
             objects.Clear();
+            objectPoolIndex = 0;
             screenPositions.Clear();
             ClearGroups();
             seenEntityIds.Clear();
@@ -282,24 +287,51 @@ internal sealed partial class FloatingInfoOverlay
             return config.UseDataIDWhitelist ? contains : !contains;
         }
 
+        private FloatingInfoObject AcquirePooledObject()
+        {
+            FloatingInfoObject item;
+            if (objectPoolIndex < objectPool.Count)
+            {
+                item = objectPool[objectPoolIndex++];
+                item.CurrentHp       = 0;
+                item.MaxHp           = 0;
+                item.CurrentMp       = 0;
+                item.MaxMp           = 0;
+                item.Rotation        = 0f;
+                item.HitboxRadius    = 0f;
+                item.Marker          = FloatingInfoMarker.None;
+                item.IsCasting       = false;
+                item.CastActionID    = 0;
+                item.CurrentCastTime = 0f;
+                item.TotalCastTime   = 0f;
+                item.CastRotation    = null;
+                item.IsNonEntity     = false;
+                item.Statuses.Clear();
+                return item;
+            }
+
+            item = new FloatingInfoObject();
+            objectPool.Add(item);
+            objectPoolIndex++;
+            return item;
+        }
+
         private FloatingInfoObject CreateObjectInfo
         (
             IGameObject gameObject,
             float       distance
         )
         {
-            var item = new FloatingInfoObject
-            {
-                EntityID = gameObject.EntityID,
-                DataID = gameObject.DataID,
-                Name = gameObject.Name,
-                ObjectKind = gameObject.ObjectKind,
-                Position = gameObject.Position,
-                Rotation = gameObject.Rotation,
-                Distance = distance,
-                Marker = config.ShowMarker ? GetObjectMarker(gameObject) : FloatingInfoMarker.None,
-                HitboxRadius = gameObject.HitboxRadius
-            };
+            var item = AcquirePooledObject();
+            item.EntityID     = gameObject.EntityID;
+            item.DataID       = gameObject.DataID;
+            item.Name         = gameObject.Name;
+            item.ObjectKind   = gameObject.ObjectKind;
+            item.Position     = gameObject.Position;
+            item.Rotation     = gameObject.Rotation;
+            item.Distance     = distance;
+            item.Marker       = config.ShowMarker ? GetObjectMarker(gameObject) : FloatingInfoMarker.None;
+            item.HitboxRadius = gameObject.HitboxRadius;
 
             if (gameObject is not IBattleChara battleChara)
             {
@@ -341,16 +373,14 @@ internal sealed partial class FloatingInfoOverlay
 
         private FloatingInfoObject CreateNonEntityObjectInfo(NonEntityTargetInfo target)
         {
-            var item = new FloatingInfoObject
-            {
-                EntityID = target.EntityID,
-                DataID = target.DataID,
-                Name = OmniLoc.Get("Feature.FloatingInfoOverlay.NonEntityTarget"),
-                ObjectKind = ObjectKind.BattleNpc,
-                Position = target.Position,
-                Distance = target.Distance,
-                IsNonEntity = true
-            };
+            var item = AcquirePooledObject();
+            item.EntityID    = target.EntityID;
+            item.DataID      = target.DataID;
+            item.Name        = OmniLoc.Get("Feature.FloatingInfoOverlay.NonEntityTarget");
+            item.ObjectKind  = ObjectKind.BattleNpc;
+            item.Position    = target.Position;
+            item.Distance    = target.Distance;
+            item.IsNonEntity = true;
 
             if (target.Address == nint.Zero)
             {

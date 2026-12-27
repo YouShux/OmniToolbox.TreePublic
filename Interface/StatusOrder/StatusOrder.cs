@@ -54,7 +54,7 @@ public sealed unsafe partial class StatusOrder : OmniModuleBase
     private readonly List<int>                              subsetIndices            = new(30);
     private readonly List<Vector2>                          targetPositions          = new(30);
     private readonly Dictionary<uint, bool>                 statusIsDebuffCache      = [];
-    private          long                                   nextDebuffPollTick;
+    private          bool                                   debuffPollRegistered;
     private          bool                                   seededArrivals;
 
     public StatusOrder(Settings config)
@@ -75,20 +75,43 @@ public sealed unsafe partial class StatusOrder : OmniModuleBase
         RegisterAddonListeners(addonEvents, STATUS_ENFEEBLEMENTS_ADDON_NAME);
         RegisterAddonListeners(addonEvents, STATUS_CONDITIONAL_ADDON_NAME);
 
-        if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate))
-        {
-            throw new InvalidOperationException("Status order update registration failed.");
-        }
-
-        activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
+        activation.OnStopping(UnregisterDebuffPoll);
+        SyncDebuffPollRegistration();
     }
 
     protected override void OnStop()
     {
+        UnregisterDebuffPoll();
         RestoreAllAddons(clearOriginals: true);
         ResetRuntimeState();
         statusIsDebuffCache.Clear();
-        nextDebuffPollTick = 0;
+    }
+
+    private void SyncDebuffPollRegistration()
+    {
+        var shouldPoll = config.DebuffOrder != SortMode.Default && !Activation.IsStopping;
+        if (shouldPoll == debuffPollRegistered)
+            return;
+
+        if (shouldPoll)
+        {
+            if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate, 100))
+                throw new InvalidOperationException("Status order update registration failed.");
+            debuffPollRegistered = true;
+        }
+        else
+        {
+            UnregisterDebuffPoll();
+        }
+    }
+
+    private void UnregisterDebuffPoll()
+    {
+        if (!debuffPollRegistered)
+            return;
+
+        debuffPollRegistered = false;
+        FrameworkManager.Instance().Unreg(OnFrameworkUpdate);
     }
 
     private void RegisterAddonListeners
@@ -129,6 +152,8 @@ public sealed unsafe partial class StatusOrder : OmniModuleBase
         {
             RestoreAddon(STATUS_ADDON_NAME, combinedState, clearOriginals: false);
         }
+
+        SyncDebuffPollRegistration();
     }
 
     private void OnAddonReset
@@ -157,16 +182,10 @@ public sealed unsafe partial class StatusOrder : OmniModuleBase
                 ClearArrivalTracking();
             }
 
+            UnregisterDebuffPoll();
             return;
         }
 
-        var now = Environment.TickCount64;
-        if (seededArrivals && now < nextDebuffPollTick)
-        {
-            return;
-        }
-
-        nextDebuffPollTick = now + 100;
         UpdateDebuffArrivals(recordAsUnknown: !seededArrivals);
     }
 

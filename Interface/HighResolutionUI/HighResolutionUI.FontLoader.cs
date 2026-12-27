@@ -163,6 +163,14 @@ public sealed unsafe partial class HighResolutionUI
         public bool WasPackServed(string packID) =>
             !string.IsNullOrEmpty(packID) && servedPackIDs.ContainsKey(packID);
 
+        public void MarkPackServed(string packID)
+        {
+            if (!string.IsNullOrEmpty(packID))
+            {
+                servedPackIDs.TryAdd(packID, 0);
+            }
+        }
+
         public void DeferPackRemoval(string packID)
         {
             if (!string.IsNullOrEmpty(packID))
@@ -238,16 +246,21 @@ public sealed unsafe partial class HighResolutionUI
         private const int  FONT_RELOAD_VTABLE_INDEX     = 43;
         private const int  LOCAL_FILE_INTERFACE_QWORDS  = 6;
         private const int  LOD_CONFIG_VALUE_OFFSET      = 0x0E;
-        private const int  CN_ATK_FONT_STRIDE           = 0x1A8;
-        private const int  CN_ATK_FONT_STATE_OFFSET     = 0x19C;
-        private const int  CN_ATK_FONT_FLAGS_OFFSET     = 0x1A2;
-        private const int  GLOBAL_ATK_FONT_STRIDE       = 0xF8;
-        private const int  GLOBAL_ATK_FONT_STATE_OFFSET = 0xEC;
-        private const int  GLOBAL_ATK_FONT_FLAGS_OFFSET = 0xF2;
-        private const int  GFD_FONT_STATE_OFFSET        = 0x28;
-        private const int  FONT_LOAD_STATE_FAILED       = 3;
-        private const byte FONT_FLAG_REQUESTED          = 0x01;
-        private const byte TEXTURE_LOAD_SUCCESS         = 1;
+        private const int    CN_ATK_FONT_STRIDE             = 0x1A8;
+        private const int    CN_ATK_FONT_STATE_OFFSET       = 0x19C;
+        private const int    CN_ATK_FONT_TEX_COUNT_OFFSET   = 0x1A0;
+        private const int    CN_ATK_FONT_FLAGS_OFFSET       = 0x1A2;
+        private const int    GLOBAL_ATK_FONT_STRIDE         = 0xF8;
+        private const int    GLOBAL_ATK_FONT_STATE_OFFSET   = 0xEC;
+        private const int    GLOBAL_ATK_FONT_FLAGS_OFFSET   = 0xF2;
+        private const int    GFD_FONT_STATE_OFFSET          = 0x28;
+        private const int    FONT_LOAD_STATE_READY          = 2;
+        private const int    FONT_LOAD_STATE_FAILED         = 3;
+        private const ushort CN_GAME_1X_ATLAS_COUNT         = 7;
+        private const ushort CN_LOBBY_1X_ATLAS_COUNT        = 2;
+        private const byte   FONT_FLAG_REQUESTED            = 0x01;
+        private const byte   FONT_FLAGS_LOADED_MASK         = 0x03;
+        private const byte   TEXTURE_LOAD_SUCCESS           = 1;
 
         // TextureOnLoad、LodConfig 与 CheckFileState 优先经 FFXIVClientStructs 虚表与指令结构自动解析；CompSig 仅作兜底。
         private static readonly CompSig ReadFileSignature = new(
@@ -377,10 +390,24 @@ public sealed unsafe partial class HighResolutionUI
             this.onFontReloadFailed     = onFontReloadFailed;
         }
 
-        public void NotifyStartupScaleState(bool initialScaleWas2x)
+        public void SyncLiveStartupState(bool initialScaleWas2x, bool hadSaved1xUIAssetType)
         {
-            initialChineseTableWasHighRes = FontPackFiles.IsChineseFontArchitecture() && initialScaleWas2x;
-            appliedHighResChineseTable    = initialChineseTableWasHighRes;
+            var isChineseArch = FontPackFiles.IsChineseFontArchitecture();
+            initialChineseTableWasHighRes = isChineseArch && initialScaleWas2x && !hadSaved1xUIAssetType;
+
+            var stage = AtkStage.Instance();
+            var fontMgr = stage == null ? null : (byte*)stage->AtkFontManager;
+            if (TryInspectLiveFontState(fontMgr, store.RootDirectory, isChineseArch, out var liveHighRes, out var livePackID))
+            {
+                appliedHighResChineseTable = isChineseArch && liveHighRes;
+                appliedPackID              = livePackID;
+                registry.MarkPackServed(livePackID);
+            }
+            else
+            {
+                appliedHighResChineseTable = initialChineseTableWasHighRes;
+                appliedPackID              = string.Empty;
+            }
         }
 
         public bool WasPackServedInSession(string packID) => registry.WasPackServed(packID);
@@ -388,6 +415,114 @@ public sealed unsafe partial class HighResolutionUI
         public bool IsPendingRemoval(string packID) => registry.IsPendingRemoval(packID);
 
         public void DeferPackRemoval(string packID) => registry.DeferPackRemoval(packID);
+
+        public static bool AreNativeFontsReady()
+        {
+            var stage = AtkStage.Instance();
+            var fontMgr = stage == null ? null : (byte*)stage->AtkFontManager;
+            return AreNativeFontsReadyCore(fontMgr, FontPackFiles.IsChineseFontArchitecture());
+        }
+
+        internal static bool AreNativeFontsReadyCore(byte* fontMgr, bool isChineseArch)
+        {
+            if (fontMgr == null)
+            {
+                return false;
+            }
+
+            var typedFontMgr = (AtkFontManager*)fontMgr;
+            if (typedFontMgr->SetupState != FONT_LOAD_STATE_READY)
+            {
+                return false;
+            }
+
+            var fontsBase = (byte*)typedFontMgr->Fonts;
+            if (fontsBase == null)
+            {
+                return false;
+            }
+
+            var stride = isChineseArch ? CN_ATK_FONT_STRIDE : GLOBAL_ATK_FONT_STRIDE;
+            var stateOffset = isChineseArch ? CN_ATK_FONT_STATE_OFFSET : GLOBAL_ATK_FONT_STATE_OFFSET;
+            var flagsOffset = isChineseArch ? CN_ATK_FONT_FLAGS_OFFSET : GLOBAL_ATK_FONT_FLAGS_OFFSET;
+            var count = typedFontMgr->FontCount;
+
+            for (ushort index = 0; index < count; index++)
+            {
+                var slot = fontsBase + index * stride;
+                var flags = *(slot + flagsOffset);
+                if ((flags & FONT_FLAG_REQUESTED) != 0 &&
+                    (*(int*)(slot + stateOffset) != FONT_LOAD_STATE_READY ||
+                     (flags & FONT_FLAGS_LOADED_MASK) != FONT_FLAGS_LOADED_MASK))
+                {
+                    return false;
+                }
+            }
+
+            var gfd = (byte*)typedFontMgr->Gfd;
+            return gfd != null && *(int*)(gfd + GFD_FONT_STATE_OFFSET) == FONT_LOAD_STATE_READY;
+        }
+
+        internal static bool TryInspectLiveFontState
+        (
+            byte*      fontMgr,
+            string     fontsRootDirectory,
+            bool       isChineseArch,
+            out bool   isHighResChineseLoaded,
+            out string loadedPackID
+        )
+        {
+            isHighResChineseLoaded = false;
+            loadedPackID           = string.Empty;
+            if (!AreNativeFontsReadyCore(fontMgr, isChineseArch))
+            {
+                return false;
+            }
+
+            var typedFontMgr = (AtkFontManager*)fontMgr;
+            if (typedFontMgr->FontCount == 0)
+            {
+                return false;
+            }
+
+            var fontsBase = (byte*)typedFontMgr->Fonts;
+            var firstHandle = *(TextureResourceHandle**)fontsBase;
+            var firstPath = string.Empty;
+            if (firstHandle != null)
+            {
+                var rawBytes = firstHandle->ResourceHandle.FileName.AsSpan();
+                if (!rawBytes.IsEmpty)
+                {
+                    firstPath = Encoding.UTF8.GetString(rawBytes).TrimEnd('\0');
+                }
+            }
+
+            if (isChineseArch)
+            {
+                var texCount = *(ushort*)(fontsBase + CN_ATK_FONT_TEX_COUNT_OFFSET);
+                var isLobbyFont = firstPath.Contains("font_lobby", StringComparison.OrdinalIgnoreCase);
+                isHighResChineseLoaded = isLobbyFont
+                    ? texCount > CN_LOBBY_1X_ATLAS_COUNT
+                    : texCount > CN_GAME_1X_ATLAS_COUNT;
+            }
+
+            if (firstPath.Length > 0 && !string.IsNullOrWhiteSpace(fontsRootDirectory))
+            {
+                var normalizedRoot = Path.GetFullPath(fontsRootDirectory).Replace('\\', '/').TrimEnd('/') + "/";
+                var normalizedPath = firstPath.Replace('\\', '/');
+                if (normalizedPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    var remainder = normalizedPath.AsSpan(normalizedRoot.Length);
+                    var slashIndex = remainder.IndexOf('/');
+                    if (slashIndex > 0)
+                    {
+                        loadedPackID = remainder[..slashIndex].ToString();
+                    }
+                }
+            }
+
+            return true;
+        }
 
         public bool HasAnyFontSlotFailed()
         {
@@ -533,11 +668,12 @@ public sealed unsafe partial class HighResolutionUI
             }
 
             var expandedRoutes = FontPackFiles.ExpandRedirectRoutes(rawRoutes, isChineseArch);
-            var packChanged = !string.Equals(appliedPackID, desiredPackID, StringComparison.Ordinal) ||
-                              registry.ActiveCount == 0;
+            var previousPackID = appliedPackID;
             var cnTableChanged = isChineseArch && appliedHighResChineseTable != useHighResChineseTable;
 
             appliedRouteCount          = registry.Activate(desiredPackID, expandedRoutes);
+            var packChanged            = !string.Equals(previousPackID, desiredPackID, StringComparison.OrdinalIgnoreCase) ||
+                                         appliedRouteCount == 0;
             appliedPackID              = desiredPackID;
             appliedHighResChineseTable = useHighResChineseTable;
             watchingPenumbra           = true;

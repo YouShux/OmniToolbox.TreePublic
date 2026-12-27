@@ -59,13 +59,13 @@ public sealed unsafe partial class HighResolutionUI
         }
     }
 
-    private void StopIconHD(bool restoreSystemConfig)
+    private void StopIconHD(bool restoreTextureScale, bool restoreSystemConfig)
     {
         CancelPendingIconUpgrades();
         unupgradableIcons.Clear();
 
         var textureMgr = GetTextureResourceManager();
-        if (textureMgr != null && originalDefaultTextureScale == TEXTURE_SCALE_1X)
+        if (restoreTextureScale && textureMgr != null && originalDefaultTextureScale == TEXTURE_SCALE_1X)
         {
             textureMgr->DefaultTextureScale = TEXTURE_SCALE_1X;
         }

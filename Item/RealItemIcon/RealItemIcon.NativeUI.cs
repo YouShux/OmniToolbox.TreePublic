@@ -29,10 +29,8 @@ public sealed partial class RealItemIcon
         private readonly RealItemIconReplacementResolver                      resolver     = new();
         private readonly RealItemIconShopHandler                              shopHandler;
         private readonly RealItemIconInterfaceHandler                         interfaceHandler;
-        private readonly RealItemIconInventoryIndex                           inventoryIndex;
         private readonly InventoryGridAddonHelper.InventoryGridVisitor        inventoryGridVisitor;
         private readonly InventoryGridAddonHelper.InventorySlotVisitor        inventorySlotVisitor;
-        private readonly InventoryGridAddonHelper.InventorySlotItemResolver   inventoryItemResolver;
         private readonly AddonEventRegistry                                   addonEvents;
         private readonly Dictionary<nint, ReplacementEntry>                   replacements = [];
         private readonly List<nint>                                           keysToRemove = [];
@@ -42,17 +40,14 @@ public sealed partial class RealItemIcon
 
         public RealItemIconNativeUI
         (
-            RealItemIconConfig       config,
-            IInventorySnapshotReader inventoryService
+            RealItemIconConfig config
         )
         {
             this.config           = config;
             shopHandler           = new(config, resolver);
             interfaceHandler      = new(config, resolver);
-            inventoryIndex        = new(inventoryService);
             inventoryGridVisitor  = ApplyToInventoryGrid;
             inventorySlotVisitor  = ApplyToInventorySlot;
-            inventoryItemResolver = inventoryIndex.TryGetItemID;
             addonEvents           = new(DalamudServices.AddonLifecycle);
             try
             {
@@ -698,7 +693,6 @@ public sealed partial class RealItemIcon
                 return;
             }
 
-            inventoryIndex.Refresh();
             InventoryGridAddonHelper.ForEachInventoryGrid(addon, addonName, sorter, inventoryGridVisitor);
         }
 
@@ -726,13 +720,11 @@ public sealed partial class RealItemIcon
         )
         {
             var target = CreateTarget(dragDrop);
-            if (!InventoryGridAddonHelper.TryGetInventoryItemID(
+            if (!InventoryGridAddonHelper.TryGetLiveInventoryItemID(
                     addonName,
                     sorter,
                     visibleSlot,
                     parentTab,
-                    holderID,
-                    inventoryItemResolver,
                     out var itemID))
             {
                 RestoreTarget((nint)addon, target);
@@ -749,6 +741,14 @@ public sealed partial class RealItemIcon
                     LoadIcon(target, disabledReplacement.VanillaIconID);
                 }
 
+                return;
+            }
+
+            var currentIconID = GetCurrentIconID(target);
+            if (currentIconID != replacement.VanillaIconID &&
+                !resolver.IsReplacementIcon(replacement, currentIconID))
+            {
+                RestoreTarget((nint)addon, target);
                 return;
             }
 

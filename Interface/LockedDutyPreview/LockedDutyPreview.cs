@@ -52,6 +52,7 @@ public sealed unsafe partial class LockedDutyPreview
     private LockedDutyPreviewNativeUI?          nativeUI;
     private bool                                contentsFinderOpen;
     private bool                                contentsFinderWasVisible;
+    private bool                                activeCallbacksRegistered;
     private LockedDutyPreviewView               currentView;
     private long                                nextRefreshTick;
 
@@ -85,22 +86,45 @@ public sealed unsafe partial class LockedDutyPreview
             DalamudServices.AddonLifecycle.UnregisterListener(AddonEvent.PreFinalize, CONTENTS_FINDER_ADDON_NAME, OnContentsFinderClosed);
         });
 
-        if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate))
-        {
-            throw new InvalidOperationException("Locked-duty preview update registration failed.");
-        }
-
-        lifetime.OnStopping(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
-        lifetime.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= DrawOverlay);
-        DalamudServices.PluginInterface.UiBuilder.Draw += DrawOverlay;
+        lifetime.OnStopping(DetachActiveCallbacks);
+        if (contentsFinderOpen)
+            AttachActiveCallbacks();
     }
 
-    private void OnContentsFinderOpened(AddonEvent type, AddonArgs args) => contentsFinderOpen = true;
+    private void AttachActiveCallbacks()
+    {
+        if (activeCallbacksRegistered || Activation.IsStopping)
+            return;
+
+        if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate, 1_000))
+            throw new InvalidOperationException("Locked-duty preview update registration failed.");
+
+        DalamudServices.PluginInterface.UiBuilder.Draw += DrawOverlay;
+        activeCallbacksRegistered                       = true;
+    }
+
+    private void DetachActiveCallbacks()
+    {
+        if (!activeCallbacksRegistered)
+            return;
+
+        activeCallbacksRegistered                       = false;
+        DalamudServices.PluginInterface.UiBuilder.Draw -= DrawOverlay;
+        FrameworkManager.Instance().Unreg(OnFrameworkUpdate);
+    }
+
+    private void OnContentsFinderOpened(AddonEvent type, AddonArgs args)
+    {
+        contentsFinderOpen = true;
+        AttachActiveCallbacks();
+        OnFrameworkUpdate(DalamudServices.Framework);
+    }
 
     private void OnContentsFinderClosed(AddonEvent type, AddonArgs args)
     {
         contentsFinderOpen       = false;
         contentsFinderWasVisible = false;
+        DetachActiveCallbacks();
         nativeUI?.Close();
     }
 

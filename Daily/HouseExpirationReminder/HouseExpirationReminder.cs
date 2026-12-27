@@ -80,7 +80,7 @@ public sealed unsafe partial class HouseExpirationReminder
         GetCurrentCharacterRecord(false);
 
     internal int GetRemainingDays(DateTime lastVisitUTC) =>
-        (int)Math.Ceiling((AsUTC(lastVisitUTC).AddDays(AutoDemolitionDays) - DateTime.UtcNow).TotalDays);
+        (int)Math.Ceiling((AsUTC(lastVisitUTC).AddDays(AUTO_DEMOLITION_DAYS) - DateTime.UtcNow).TotalDays);
 
     internal void Preview() => SendReminder(
             OmniLoc.Get(this, "Feature.HouseExpirationReminder.Title"),
@@ -271,7 +271,7 @@ public sealed unsafe partial class HouseExpirationReminder
                     CultureInfo.CurrentCulture,
                     OmniLoc.Get(this, "Feature.HouseExpirationReminder.HouseExpired"),
                     houseName,
-                    OmniNumberFormatter.FormatDays(AutoDemolitionDays)));
+                    OmniNumberFormatter.FormatDays(AUTO_DEMOLITION_DAYS)));
             return;
         }
 
@@ -411,7 +411,7 @@ public sealed unsafe partial class HouseExpirationReminder
     }
 
     internal static int NormalizeWarnDays(int warnDays) =>
-        Math.Clamp(warnDays <= 0 ? DefaultWarnDays : warnDays, 1, AutoDemolitionDays);
+        Math.Clamp(warnDays <= 0 ? DEFAULT_WARN_DAYS : warnDays, 1, AUTO_DEMOLITION_DAYS);
 
     private static string GetReminderKeyPrefix
     (
@@ -429,9 +429,9 @@ public sealed unsafe partial class HouseExpirationReminder
 
     #region 常量
 
-    internal const int AutoDemolitionDays = 45;
+    internal const int AUTO_DEMOLITION_DAYS = 45;
 
-    internal const int DefaultWarnDays = 10;
+    internal const int DEFAULT_WARN_DAYS = 10;
 
     #endregion
 }

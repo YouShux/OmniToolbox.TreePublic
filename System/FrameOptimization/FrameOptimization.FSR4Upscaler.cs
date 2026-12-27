@@ -234,7 +234,7 @@ public sealed partial class FrameOptimization
                 {
                     DalamudServices.PluginLog.Warning($"[FrameOptimization] FFX: {text}");
                 }
-                else
+                else if (IsDebugLogEnabled)
                 {
                     DalamudServices.PluginLog.Debug($"[FrameOptimization] FFX: {text}");
                 }

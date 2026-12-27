@@ -68,7 +68,7 @@ public sealed unsafe class ShieldOnHP(ShieldOnHP.Settings config) : OmniModuleBa
             PARAMETER_WIDGET_ADDON_NAME,
             OnParameterWidgetFinalize);
 
-        if (!FrameworkManager.Instance().Reg(OnUpdate))
+        if (!FrameworkManager.Instance().Reg(OnUpdate, 33))
         {
             throw new InvalidOperationException("Shield-on-HP update registration failed.");
         }

@@ -10,6 +10,7 @@ using OmenTools.Interop.Game.Lumina;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
+using TreeTools.Interop;
 
 namespace OmniToolbox.TreePublic;
 
@@ -42,7 +43,7 @@ public sealed unsafe class AutoConfirmAreaTravel : OmniModuleBase
             if (warp.Question.IsEmpty)
                 continue;
 
-            var question = NormalizePrompt(warp.Question.ToString());
+            var question = GameUIHelper.NormalizePromptLine(warp.Question.ToString());
             if (question.Length == 0)
                 continue;
 
@@ -87,7 +88,7 @@ public sealed unsafe class AutoConfirmAreaTravel : OmniModuleBase
             !addon->AtkValues[0].String.HasValue)
             return;
 
-        var prompt = NormalizePrompt(new ReadOnlySeStringSpan(addon->AtkValues[0].String.AsSpan()).ToString());
+        var prompt = GameUIHelper.NormalizePromptLine(new ReadOnlySeStringSpan(addon->AtkValues[0].String.AsSpan()).ToString());
         if (prompt.Length == 0)
             return;
 
@@ -127,9 +128,6 @@ public sealed unsafe class AutoConfirmAreaTravel : OmniModuleBase
 
         return true;
     }
-
-    private static string NormalizePrompt(string text) =>
-        text.Replace("\r", string.Empty).Replace("\n", string.Empty).Trim();
 
     private const string ADDON_NAME = "SelectYesno";
 }

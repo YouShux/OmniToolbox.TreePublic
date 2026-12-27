@@ -3,7 +3,6 @@ using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
-using Dalamud.Plugin;
 using OmenTools.Dalamud;
 using TreeTools.Dalamud;
 
@@ -53,73 +52,12 @@ internal readonly record struct VnavmeshSetupResult
 
 internal sealed partial class DalamudVnavmeshBridge
 {
-    private const BindingFlags InstanceFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-    private const string VnavmeshInternalName = "vnavmesh";
+    private const string VNAVMESH_INTERNAL_NAME = "vnavmesh";
 
-    internal const string OriginalRepoURL = "https://puni.sh/api/repository/veyn";
-    internal const string NavexRepoURL = "https://plugins.atmoomen.top/pluginmaster.json";
+    internal const string ORIGINAL_REPO_URL = "https://puni.sh/api/repository/veyn";
+    internal const string NAVEX_REPO_URL    = "https://plugins.atmoomen.top/pluginmaster.json";
 
-    private object? pluginManager;
-    private object? profileManager;
-
-    private PropertyInfo? installedPluginsProperty;
-    private FieldInfo?    installedPluginsListField;
-    private FieldInfo?    pluginListLockField;
-    private PropertyInfo? reposProperty;
-    private MethodInfo?   setPluginReposMethod;
-    private MethodInfo?   reloadRepoMethod;
-    private MethodInfo?   waitForReposMethod;
-    private MethodInfo?   downloadPluginMethod;
-    private MethodInfo?   installPluginMethod;
-    private MethodInfo?   installPluginInternalMethod;
-    private MethodInfo?   updateSinglePluginMethod;
-    private MethodInfo?   removePluginMethod;
-    private MethodInfo?   notifyInstalledPluginsChangedMethod;
-    private MethodInfo?   notifyAvailablePluginsChangedMethod;
-
-    private PropertyInfo? repoMasterURLProperty;
-    private PropertyInfo? repoIsEnabledProperty;
-    private PropertyInfo? repoStateProperty;
-    private PropertyInfo? repoPluginMasterProperty;
-
-    private PropertyInfo? remoteInternalNameProperty;
-    private PropertyInfo? remoteNameProperty;
-    private PropertyInfo? remoteAuthorProperty;
-    private PropertyInfo? remoteAssemblyVersionProperty;
-    private ConstructorInfo? availablePluginUpdateCtor;
-
-    private PropertyInfo? defaultProfileProperty;
-    private PropertyInfo? profilesProperty;
-    private PropertyInfo? profileManagerIsBusyProperty;
-    private MethodInfo?   applyAllWantStatesMethod;
-
-    private PropertyInfo? profileIsEnabledProperty;
-    private PropertyInfo? profileIsDefaultProperty;
-    private MethodInfo?   profileWantsPluginMethod;
-    private MethodInfo?   profileClearEphemeralOverrideMethod;
-    private MethodInfo?   profileAddOrUpdateMethod;
-    private MethodInfo?   profileRemoveMethod;
-
-    private PropertyInfo? localInternalNameProperty;
-    private PropertyInfo? localNameProperty;
-    private PropertyInfo? localDLLFileProperty;
-    private PropertyInfo? localStateProperty;
-    private PropertyInfo? localIsLoadedProperty;
-    private PropertyInfo? localHasEverStartedLoadProperty;
-    private PropertyInfo? localIsBannedProperty;
-    private PropertyInfo? localIsDecommissionedProperty;
-    private PropertyInfo? localWorkingIDProperty;
-    private PropertyInfo? localEffectiveVersionProperty;
-    private PropertyInfo? localManifestProperty;
-    private MethodInfo?   localLoadMethod;
-    private MethodInfo?   localUnloadMethod;
-    private MethodInfo?   localDisposeAsyncMethod;
-
-    private PropertyInfo? manifestAuthorProperty;
-    private PropertyInfo? manifestScheduledForDeletionProperty;
-
-    private object? installerLoadReason;
-    private object? waitBeforeDisposeMode;
+    private DalamudPluginInternals? internals;
 
     public bool CanAutoRestoreVariant(VnavmeshVariant variant)
     {
@@ -250,7 +188,9 @@ internal sealed partial class DalamudVnavmeshBridge
         try
         {
             ThrowIfStopping(cancellationToken);
-            if (installPluginMethod is null || updateSinglePluginMethod is null || availablePluginUpdateCtor is null)
+            if (internals!.InstallPluginMethod is null ||
+                internals.UpdateSinglePluginMethod is null ||
+                internals.AvailablePluginUpdateCtor is null)
                 return new(false, string.Empty, string.Empty, "Dalamud plugin installation methods are unavailable.");
 
             await WaitForStableStateAsync(cancellationToken).ConfigureAwait(false);
@@ -263,18 +203,18 @@ internal sealed partial class DalamudVnavmeshBridge
             var navexManifest = FindLatestRemoteManifest(VnavmeshVariant.Navex);
             var reposToEnsure = new List<string>(2);
             if (origManifest is null)
-                reposToEnsure.Add(OriginalRepoURL);
+                reposToEnsure.Add(ORIGINAL_REPO_URL);
             if (navexManifest is null)
-                reposToEnsure.Add(NavexRepoURL);
+                reposToEnsure.Add(NAVEX_REPO_URL);
 
             if (reposToEnsure.Count > 0)
             {
                 await EnsureRepositoriesEnabledAndReloadedAsync(reposToEnsure, cancellationToken).ConfigureAwait(false);
                 var existingReposToRefresh = new List<string>(2);
-                if (!reposToEnsure.Contains(OriginalRepoURL))
-                    existingReposToRefresh.Add(origManifest?.RepoURL ?? OriginalRepoURL);
-                if (!reposToEnsure.Contains(NavexRepoURL))
-                    existingReposToRefresh.Add(navexManifest?.RepoURL ?? NavexRepoURL);
+                if (!reposToEnsure.Contains(ORIGINAL_REPO_URL))
+                    existingReposToRefresh.Add(origManifest?.RepoURL ?? ORIGINAL_REPO_URL);
+                if (!reposToEnsure.Contains(NAVEX_REPO_URL))
+                    existingReposToRefresh.Add(navexManifest?.RepoURL ?? NAVEX_REPO_URL);
 
                 if (existingReposToRefresh.Count > 0)
                     await ReloadMatchingRepositoriesAsync(existingReposToRefresh, cancellationToken).ConfigureAwait(false);
@@ -286,8 +226,8 @@ internal sealed partial class DalamudVnavmeshBridge
             {
                 var reposToRefresh = new List<string>(2)
                 {
-                    origManifest?.RepoURL ?? OriginalRepoURL,
-                    navexManifest?.RepoURL ?? NavexRepoURL
+                    origManifest?.RepoURL ?? ORIGINAL_REPO_URL,
+                    navexManifest?.RepoURL ?? NAVEX_REPO_URL
                 };
                 await ReloadMatchingRepositoriesAsync(reposToRefresh, cancellationToken).ConfigureAwait(false);
                 origManifest = FindLatestRemoteManifest(VnavmeshVariant.Original) ?? origManifest;
@@ -295,9 +235,9 @@ internal sealed partial class DalamudVnavmeshBridge
             }
 
             if (origManifest is null)
-                return new(false, string.Empty, string.Empty, $"Cannot fetch original vnavmesh manifest from {OriginalRepoURL}.");
+                return new(false, string.Empty, string.Empty, $"Cannot fetch original vnavmesh manifest from {ORIGINAL_REPO_URL}.");
             if (navexManifest is null)
-                return new(false, string.Empty, string.Empty, $"Cannot fetch Navex manifest from {NavexRepoURL}.");
+                return new(false, string.Empty, string.Empty, $"Cannot fetch Navex manifest from {NAVEX_REPO_URL}.");
 
             // 2. 先卸载全部已加载的寻路插件（含残留旧版 vnavmesh CN），并清理损坏实例。
             var existingEntries = GetInstalledVnavmeshEntries(includeBroken: true);
@@ -354,9 +294,9 @@ internal sealed partial class DalamudVnavmeshBridge
             return new(VnavmeshSwitchStatus.Failed, target, "Target vnavmesh failed to unload previously; please restart Dalamud.");
 
         var remote = FindLatestRemoteManifest(target);
-        if (remote is null && waitForReposMethod is not null)
+        if (remote is null && internals!.WaitForReposMethod is not null)
         {
-            await InvokeTaskAsync(waitForReposMethod, pluginManager, null).ConfigureAwait(false);
+            await InvokeTaskAsync(internals.WaitForReposMethod, internals.PluginManager, null).ConfigureAwait(false);
             ThrowIfStopping(cancellationToken);
             remote = FindLatestRemoteManifest(target);
         }
@@ -369,25 +309,25 @@ internal sealed partial class DalamudVnavmeshBridge
             return new(VnavmeshSwitchStatus.TargetNotInstalled, target);
         }
 
-        if (installPluginMethod is null && installPluginInternalMethod is null)
+        if (internals!.InstallPluginMethod is null && internals.InstallPluginInternalMethod is null)
             return new(VnavmeshSwitchStatus.Failed, target, "Dalamud plugin installation methods are unavailable.");
 
-        if (downloadPluginMethod is not null && installPluginInternalMethod is not null)
+        if (internals.DownloadPluginMethod is not null && internals.InstallPluginInternalMethod is not null)
         {
             // 先完成下载再卸载当前版本，避免离线或网络失败导致原运行中的 vnavmesh 被误停。
             using var zipStream = await DownloadPluginStreamAsync(remote.Manifest, cancellationToken).ConfigureAwait(false);
             ThrowIfStopping(cancellationToken);
             await PrepareForTargetReinstallAsync(target, cancellationToken).ConfigureAwait(false);
             ThrowIfStopping(cancellationToken);
-            await InvokeTaskAsync(installPluginInternalMethod, pluginManager,
-                [remote.Manifest, false, installerLoadReason!, zipStream, null]).ConfigureAwait(false);
+            await InvokeTaskAsync(internals.InstallPluginInternalMethod, internals.PluginManager,
+                [remote.Manifest, false, internals.InstallerLoadReason, zipStream, null]).ConfigureAwait(false);
         }
         else
         {
             await PrepareForTargetReinstallAsync(target, cancellationToken).ConfigureAwait(false);
             ThrowIfStopping(cancellationToken);
-            await InvokeTaskAsync(installPluginMethod, pluginManager,
-                [remote.Manifest, false, installerLoadReason!]).ConfigureAwait(false);
+            await InvokeTaskAsync(internals.InstallPluginMethod, internals.PluginManager,
+                [remote.Manifest, false, internals.InstallerLoadReason]).ConfigureAwait(false);
         }
 
         await WaitForStableStateAsync(cancellationToken).ConfigureAwait(false);
@@ -432,21 +372,21 @@ internal sealed partial class DalamudVnavmeshBridge
 
         // 同步更新默认配置方案与显式禁用该插件的活跃方案。
         var profiles = GetProfiles();
-        var defaultProfile = defaultProfileProperty?.GetValue(profileManager);
+        var defaultProfile = internals!.DefaultProfileProperty.GetValue(internals.ProfileManager);
         foreach (var profile in profiles)
         {
             var isDefault = ReferenceEquals(profile, defaultProfile) ||
-                            profileIsDefaultProperty?.GetValue(profile) as bool? == true;
-            var isEnabled = profileIsEnabledProperty?.GetValue(profile) as bool? == true;
-            var wants = profileWantsPluginMethod?.Invoke(profile, [targetEntry.WorkingPluginID]) as bool?;
+                            internals.ProfileIsDefaultProperty?.GetValue(profile) as bool? == true;
+            var isEnabled = internals.ProfileIsEnabledProperty?.GetValue(profile) as bool? == true;
+            var wants = internals.ProfileWantsPluginMethod?.Invoke(profile, [targetEntry.WorkingPluginID]) as bool?;
             if (!isDefault && (!isEnabled || wants != false))
                 continue;
-            profileClearEphemeralOverrideMethod?.Invoke(profile, [targetEntry.WorkingPluginID]);
-            await InvokeTaskAsync(profileAddOrUpdateMethod, profile,
+            internals.ProfileClearEphemeralOverrideMethod?.Invoke(profile, [targetEntry.WorkingPluginID]);
+            await InvokeTaskAsync(internals.ProfileAddOrUpdateMethod, profile,
                 [targetEntry.WorkingPluginID, targetEntry.InternalName, true, false]).ConfigureAwait(false);
         }
 
-        await InvokeTaskAsync(applyAllWantStatesMethod, profileManager,
+        await InvokeTaskAsync(internals.ApplyAllWantStatesMethod, internals.ProfileManager,
             ["OmniToolbox.AutoSwitchVnavmesh.Enable"]).ConfigureAwait(false);
 
         if (!ReadIsLoaded(targetEntry.LocalPlugin))
@@ -457,8 +397,8 @@ internal sealed partial class DalamudVnavmeshBridge
             if (string.Equals(ReadPluginState(targetEntry.LocalPlugin), "UnloadError", StringComparison.Ordinal))
                 throw new InvalidOperationException("Target vnavmesh failed to unload previously; please restart Dalamud.");
 
-            await InvokeTaskAsync(localLoadMethod, targetEntry.LocalPlugin,
-                [installerLoadReason!, false, cancellationToken]).ConfigureAwait(false);
+            await InvokeTaskAsync(internals.LocalLoadMethod, targetEntry.LocalPlugin,
+                [internals.InstallerLoadReason, false, cancellationToken]).ConfigureAwait(false);
         }
     }
 
@@ -484,16 +424,16 @@ internal sealed partial class DalamudVnavmeshBridge
         if (installed is null)
         {
             await ActivateVariantStorageAsync(variant, cancellationToken).ConfigureAwait(false);
-            await InvokeTaskAsync(installPluginMethod, pluginManager,
-                [remote.Manifest, false, installerLoadReason!]).ConfigureAwait(false);
+            await InvokeTaskAsync(internals!.InstallPluginMethod, internals.PluginManager,
+                [remote.Manifest, false, internals.InstallerLoadReason]).ConfigureAwait(false);
             return;
         }
 
         if (remote.Version is not null && (installed.Version is null || installed.Version < remote.Version))
         {
             await ActivateVariantStorageAsync(variant, cancellationToken).ConfigureAwait(false);
-            var updateMetadata = availablePluginUpdateCtor!.Invoke([installed.LocalPlugin, remote.Manifest, false]);
-            await InvokeTaskAsync(updateSinglePluginMethod, pluginManager,
+            var updateMetadata = internals!.AvailablePluginUpdateCtor!.Invoke([installed.LocalPlugin, remote.Manifest, false]);
+            await InvokeTaskAsync(internals.UpdateSinglePluginMethod, internals.PluginManager,
                 [updateMetadata, false, false]).ConfigureAwait(false);
         }
     }
@@ -552,7 +492,7 @@ internal sealed partial class DalamudVnavmeshBridge
         }).ConfigureAwait(false);
 
         if (changed)
-            await InvokeTaskAsync(setPluginReposMethod, pluginManager, [false]).ConfigureAwait(false);
+            await InvokeTaskAsync(internals!.SetPluginReposMethod, internals.PluginManager, [false]).ConfigureAwait(false);
 
         await ReloadMatchingRepositoriesAsync(urls, cancellationToken, onlyWhenNotSuccess: changed).ConfigureAwait(false);
     }
@@ -564,10 +504,11 @@ internal sealed partial class DalamudVnavmeshBridge
         bool                  onlyWhenNotSuccess = false
     )
     {
-        if (waitForReposMethod is not null)
-            await InvokeTaskAsync(waitForReposMethod, pluginManager, null).ConfigureAwait(false);
+        if (internals!.WaitForReposMethod is not null)
+            await InvokeTaskAsync(internals.WaitForReposMethod, internals.PluginManager, null).ConfigureAwait(false);
 
-        if (reposProperty?.GetValue(pluginManager) is not IEnumerable repos || reloadRepoMethod is null)
+        if (internals.ReposProperty?.GetValue(internals.PluginManager) is not IEnumerable repos ||
+            internals.ReloadRepoMethod is null)
             return;
 
         var normalizedTargets = urls
@@ -580,23 +521,23 @@ internal sealed partial class DalamudVnavmeshBridge
             cancellationToken.ThrowIfCancellationRequested();
             if (repo is null)
                 continue;
-            if (repoIsEnabledProperty?.GetValue(repo) as bool? == false)
+            if (internals.RepoIsEnabledProperty?.GetValue(repo) as bool? == false)
                 continue;
-            var repoURL = repoMasterURLProperty?.GetValue(repo) as string;
+            var repoURL = internals.RepoMasterURLProperty?.GetValue(repo) as string;
             if (string.IsNullOrWhiteSpace(repoURL))
                 continue;
             if (!normalizedTargets.Contains(DalamudRepositoryCatalog.NormalizeURL(repoURL)))
                 continue;
             if (onlyWhenNotSuccess &&
-                string.Equals(repoStateProperty?.GetValue(repo)?.ToString(), "Success", StringComparison.Ordinal))
+                string.Equals(internals.RepoStateProperty?.GetValue(repo)?.ToString(), "Success", StringComparison.Ordinal))
                 continue;
-            await InvokeTaskAsync(reloadRepoMethod, pluginManager, [repo]).ConfigureAwait(false);
+            await InvokeTaskAsync(internals.ReloadRepoMethod, internals.PluginManager, [repo]).ConfigureAwait(false);
         }
     }
 
     private RemoteVnavmeshEntry? FindLatestRemoteManifest(VnavmeshVariant variant)
     {
-        if (reposProperty?.GetValue(pluginManager) is not IEnumerable repos)
+        if (internals!.ReposProperty?.GetValue(internals.PluginManager) is not IEnumerable repos)
             return null;
 
         RemoteVnavmeshEntry? best = null;
@@ -604,26 +545,26 @@ internal sealed partial class DalamudVnavmeshBridge
         {
             if (repo is null)
                 continue;
-            if (repoIsEnabledProperty?.GetValue(repo) as bool? == false)
+            if (internals.RepoIsEnabledProperty?.GetValue(repo) as bool? == false)
                 continue;
-            if (!string.Equals(repoStateProperty?.GetValue(repo)?.ToString(), "Success", StringComparison.Ordinal))
+            if (!string.Equals(internals.RepoStateProperty?.GetValue(repo)?.ToString(), "Success", StringComparison.Ordinal))
                 continue;
-            if (repoPluginMasterProperty?.GetValue(repo) is not IEnumerable manifests)
+            if (internals.RepoPluginMasterProperty?.GetValue(repo) is not IEnumerable manifests)
                 continue;
 
-            var repoURL = repoMasterURLProperty?.GetValue(repo) as string;
+            var repoURL = internals.RepoMasterURLProperty?.GetValue(repo) as string;
             foreach (var manifest in manifests)
             {
                 if (manifest is null)
                     continue;
-                var internalName = remoteInternalNameProperty?.GetValue(manifest) as string;
-                var name = remoteNameProperty?.GetValue(manifest) as string ?? string.Empty;
-                var author = remoteAuthorProperty?.GetValue(manifest) as string ?? string.Empty;
+                var internalName = internals.RemoteInternalNameProperty?.GetValue(manifest) as string;
+                var name = internals.RemoteNameProperty?.GetValue(manifest) as string ?? string.Empty;
+                var author = internals.RemoteAuthorProperty?.GetValue(manifest) as string ?? string.Empty;
                 var matchedVariant = ClassifyRemotePlugin(internalName, name, author);
                 if (matchedVariant != variant)
                     continue;
 
-                var version = remoteAssemblyVersionProperty?.GetValue(manifest) as Version;
+                var version = internals.RemoteAssemblyVersionProperty?.GetValue(manifest) as Version;
                 if (best is null || (version is not null && (best.Version is null || version > best.Version)))
                     best = new(manifest, version, repoURL);
             }
@@ -636,7 +577,7 @@ internal sealed partial class DalamudVnavmeshBridge
     {
         if (string.Equals(internalName, NavexNavigation.INTERNAL_NAME, StringComparison.OrdinalIgnoreCase))
             return VnavmeshVariant.Navex;
-        if (string.Equals(internalName, VnavmeshInternalName, StringComparison.OrdinalIgnoreCase) &&
+        if (string.Equals(internalName, VNAVMESH_INTERNAL_NAME, StringComparison.OrdinalIgnoreCase) &&
             !IsLegacyCNMetadata(name, author))
             return VnavmeshVariant.Original;
         return VnavmeshVariant.None;
@@ -657,24 +598,24 @@ internal sealed partial class DalamudVnavmeshBridge
             ThrowIfStopping(cancellationToken);
             foreach (var profile in profiles)
             {
-                var isDefault = profileIsDefaultProperty?.GetValue(profile) as bool? == true;
-                var wants = profileWantsPluginMethod?.Invoke(profile, [entry.WorkingPluginID]) as bool?;
+                var isDefault = internals!.ProfileIsDefaultProperty?.GetValue(profile) as bool? == true;
+                var wants = internals.ProfileWantsPluginMethod?.Invoke(profile, [entry.WorkingPluginID]) as bool?;
                 if (!isDefault && wants != true)
                     continue;
-                profileClearEphemeralOverrideMethod?.Invoke(profile, [entry.WorkingPluginID]);
-                await InvokeTaskAsync(profileAddOrUpdateMethod, profile,
+                internals.ProfileClearEphemeralOverrideMethod?.Invoke(profile, [entry.WorkingPluginID]);
+                await InvokeTaskAsync(internals.ProfileAddOrUpdateMethod, profile,
                     [entry.WorkingPluginID, entry.InternalName, false, false]).ConfigureAwait(false);
             }
         }
 
-        await InvokeTaskAsync(applyAllWantStatesMethod, profileManager,
+        await InvokeTaskAsync(internals!.ApplyAllWantStatesMethod, internals.ProfileManager,
             ["OmniToolbox.AutoSwitchVnavmesh.Disable"]).ConfigureAwait(false);
 
         foreach (var entry in entries)
         {
             ThrowIfStopping(cancellationToken);
             if (ReadIsLoaded(entry.LocalPlugin))
-                await InvokeTaskAsync(localUnloadMethod, entry.LocalPlugin, [waitBeforeDisposeMode!]).ConfigureAwait(false);
+                await InvokeTaskAsync(internals.LocalUnloadMethod, entry.LocalPlugin, [internals.WaitBeforeDisposeMode]).ConfigureAwait(false);
         }
 
         // 若刚卸载的实例磁盘 DLL 已经丢失，立即从 PluginManager 与配置方案移除残留项，
@@ -716,25 +657,25 @@ internal sealed partial class DalamudVnavmeshBridge
     private async Task RemoveFromProfilesAsync(Guid workingPluginID, string internalName, CancellationToken cancellationToken)
     {
         var profiles = GetProfiles();
-        var defaultProfile = defaultProfileProperty?.GetValue(profileManager);
+        var defaultProfile = internals!.DefaultProfileProperty.GetValue(internals.ProfileManager);
         var orderedProfiles = profiles
             .OrderBy(profile => ReferenceEquals(profile, defaultProfile) ||
-                                profileIsDefaultProperty?.GetValue(profile) as bool? == true ? 1 : 0)
+                                internals.ProfileIsDefaultProperty?.GetValue(profile) as bool? == true ? 1 : 0)
             .ToList();
 
         foreach (var profile in orderedProfiles)
         {
             ThrowIfStopping(cancellationToken);
-            var wants = profileWantsPluginMethod?.Invoke(profile, [workingPluginID]) as bool?;
+            var wants = internals.ProfileWantsPluginMethod?.Invoke(profile, [workingPluginID]) as bool?;
             if (!wants.HasValue)
                 continue;
 
-            profileClearEphemeralOverrideMethod?.Invoke(profile, [workingPluginID]);
-            if (profileRemoveMethod is not null)
+            internals.ProfileClearEphemeralOverrideMethod?.Invoke(profile, [workingPluginID]);
+            if (internals.ProfileRemoveMethod is not null)
             {
                 try
                 {
-                    await InvokeTaskAsync(profileRemoveMethod, profile, [workingPluginID, false, false]).ConfigureAwait(false);
+                    await InvokeTaskAsync(internals.ProfileRemoveMethod, profile, [workingPluginID, false, false]).ConfigureAwait(false);
                     continue;
                 }
                 catch
@@ -745,7 +686,7 @@ internal sealed partial class DalamudVnavmeshBridge
 
             try
             {
-                await InvokeTaskAsync(profileAddOrUpdateMethod, profile,
+                await InvokeTaskAsync(internals.ProfileAddOrUpdateMethod, profile,
                     [workingPluginID, internalName, false, false]).ConfigureAwait(false);
             }
             catch
@@ -757,14 +698,16 @@ internal sealed partial class DalamudVnavmeshBridge
 
     private async Task RemoveLocalPluginEntryAsync(object localPlugin, string state)
     {
-        var hasEverStartedLoad = localHasEverStartedLoadProperty?.GetValue(localPlugin) as bool? == true;
+        var hasEverStartedLoad = internals!.LocalHasEverStartedLoadProperty?.GetValue(localPlugin) as bool? == true;
         var removed = false;
 
-        if (removePluginMethod is not null && (state == "Unloaded" || !hasEverStartedLoad))
+        if (internals.RemovePluginMethod is not null && (state == "Unloaded" || !hasEverStartedLoad))
         {
             try
             {
-                removePluginMethod.Invoke(pluginManager, [localPlugin]);
+                var result = internals.RemovePluginMethod.Invoke(internals.PluginManager, [localPlugin]);
+                if (result is Task removeTask)
+                    await removeTask.ConfigureAwait(false);
                 removed = true;
             }
             catch
@@ -776,9 +719,9 @@ internal sealed partial class DalamudVnavmeshBridge
         // 若旧实例已因缺失 DLL 落入 LoadError / DependencyResolutionFailed，LoadAsync catch 已释放其资源；
         // 此时官方 RemovePlugin 会拒绝移除，需在锁内移除并通知列表刷新以便同路径重新安装。
         if (!removed && state is "LoadError" or "DependencyResolutionFailed" &&
-            installedPluginsListField?.GetValue(pluginManager) is IList installedList)
+            internals.InstalledPluginsListField?.GetValue(internals.PluginManager) is IList installedList)
         {
-            var listLock = pluginListLockField?.GetValue(pluginManager);
+            var listLock = internals.PluginListLockField?.GetValue(internals.PluginManager);
             if (listLock is Lock typedLock)
             {
                 using (typedLock.EnterScope())
@@ -804,8 +747,8 @@ internal sealed partial class DalamudVnavmeshBridge
 
             if (removed)
             {
-                notifyInstalledPluginsChangedMethod?.Invoke(pluginManager, null);
-                notifyAvailablePluginsChangedMethod?.Invoke(pluginManager, null);
+                internals.NotifyInstalledPluginsChangedMethod?.Invoke(internals.PluginManager, null);
+                internals.NotifyAvailablePluginsChangedMethod?.Invoke(internals.PluginManager, null);
             }
         }
 
@@ -815,12 +758,12 @@ internal sealed partial class DalamudVnavmeshBridge
 
     private async Task DisposeLocalPluginAsync(object localPlugin)
     {
-        if (localDisposeAsyncMethod is null)
+        if (internals!.LocalDisposeAsyncMethod is null)
             return;
 
         try
         {
-            var result = localDisposeAsyncMethod.Invoke(localPlugin, null);
+            var result = internals.LocalDisposeAsyncMethod.Invoke(localPlugin, null);
             if (result is ValueTask valueTask)
                 await valueTask.ConfigureAwait(false);
             else if (result is Task task)
@@ -835,10 +778,10 @@ internal sealed partial class DalamudVnavmeshBridge
     private async Task<Stream> DownloadPluginStreamAsync(object remoteManifest, CancellationToken cancellationToken)
     {
         ThrowIfStopping(cancellationToken);
-        if (downloadPluginMethod is null || pluginManager is null)
+        if (internals?.DownloadPluginMethod is null)
             throw new InvalidOperationException("Dalamud plugin download method is unavailable.");
 
-        if (downloadPluginMethod.Invoke(pluginManager, [remoteManifest, false]) is not Task<Stream> task)
+        if (internals.DownloadPluginMethod.Invoke(internals.PluginManager, [remoteManifest, false]) is not Task<Stream> task)
             throw new InvalidOperationException("Unexpected return value from DownloadPluginAsync.");
 
         return await task.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -850,7 +793,7 @@ internal sealed partial class DalamudVnavmeshBridge
         while (Environment.TickCount64 < deadline)
         {
             ThrowIfStopping(cancellationToken);
-            var busy = profileManagerIsBusyProperty?.GetValue(profileManager) as bool? == true;
+            var busy = internals!.ProfileManagerIsBusyProperty?.GetValue(internals.ProfileManager) as bool? == true;
             var transitioning = GetInstalledVnavmeshEntries(includeBroken: true).Any(static item => item.IsTransitioning);
             if (!busy && !transitioning)
                 return;
@@ -864,7 +807,7 @@ internal sealed partial class DalamudVnavmeshBridge
         while (Environment.TickCount64 < deadline)
         {
             ThrowIfStopping(cancellationToken);
-            if (profileManagerIsBusyProperty?.GetValue(profileManager) as bool? != true)
+            if (internals!.ProfileManagerIsBusyProperty?.GetValue(internals.ProfileManager) as bool? != true)
                 return;
             await Task.Delay(50, cancellationToken).ConfigureAwait(false);
         }
@@ -891,40 +834,40 @@ internal sealed partial class DalamudVnavmeshBridge
     private List<LocalVnavmeshEntry> GetInstalledVnavmeshEntries(bool includeBroken = false)
     {
         var result = new List<LocalVnavmeshEntry>(3);
-        if (installedPluginsProperty?.GetValue(pluginManager) is not IEnumerable plugins)
+        if (internals!.InstalledPluginsProperty.GetValue(internals.PluginManager) is not IEnumerable plugins)
             return result;
 
         foreach (var plugin in plugins)
         {
             if (plugin is null)
                 continue;
-            var internalName = localInternalNameProperty?.GetValue(plugin) as string;
+            var internalName = internals.LocalInternalNameProperty?.GetValue(plugin) as string;
             var isNavex = string.Equals(internalName, NavexNavigation.INTERNAL_NAME, StringComparison.OrdinalIgnoreCase);
-            var isVnavmesh = string.Equals(internalName, VnavmeshInternalName, StringComparison.OrdinalIgnoreCase);
+            var isVnavmesh = string.Equals(internalName, VNAVMESH_INTERNAL_NAME, StringComparison.OrdinalIgnoreCase);
             if (!isNavex && !isVnavmesh)
                 continue;
-            if (localIsBannedProperty?.GetValue(plugin) as bool? == true ||
-                localIsDecommissionedProperty?.GetValue(plugin) as bool? == true)
+            if (internals.LocalIsBannedProperty?.GetValue(plugin) as bool? == true ||
+                internals.LocalIsDecommissionedProperty?.GetValue(plugin) as bool? == true)
                 continue;
 
-            var manifest = localManifestProperty?.GetValue(plugin);
+            var manifest = internals.LocalManifestProperty?.GetValue(plugin);
             var isScheduledForDeletion = manifest is not null &&
-                                         manifestScheduledForDeletionProperty?.GetValue(manifest) as bool? == true;
+                                         internals.ManifestScheduledForDeletionProperty?.GetValue(manifest) as bool? == true;
             if (!includeBroken && isScheduledForDeletion)
                 continue;
 
-            if (localWorkingIDProperty?.GetValue(plugin) is not Guid workingID || workingID == Guid.Empty)
+            if (internals.LocalWorkingIDProperty?.GetValue(plugin) is not Guid workingID || workingID == Guid.Empty)
                 continue;
 
-            var name = localNameProperty?.GetValue(plugin) as string ?? string.Empty;
-            var author = manifest is null ? string.Empty : manifestAuthorProperty?.GetValue(manifest) as string ?? string.Empty;
+            var name = internals.LocalNameProperty?.GetValue(plugin) as string ?? string.Empty;
+            var author = manifest is null ? string.Empty : internals.ManifestAuthorProperty?.GetValue(manifest) as string ?? string.Empty;
             var isLegacyCN = isVnavmesh && IsLegacyCNMetadata(name, author);
             var variant = isNavex
                 ? VnavmeshVariant.Navex
                 : isLegacyCN
                     ? VnavmeshVariant.None
                     : VnavmeshVariant.Original;
-            var version = localEffectiveVersionProperty?.GetValue(plugin) as Version;
+            var version = internals.LocalEffectiveVersionProperty?.GetValue(plugin) as Version;
             var isLoaded = ReadIsLoaded(plugin);
             var dllExists = CheckDLLExists(plugin);
             var state = ReadPluginState(plugin);
@@ -952,16 +895,16 @@ internal sealed partial class DalamudVnavmeshBridge
 
     private bool CheckDLLExists(object localPlugin)
     {
-        if (localDLLFileProperty is null)
+        if (internals!.LocalDLLFileProperty is null)
             return true;
-        if (localDLLFileProperty.GetValue(localPlugin) is not FileInfo dllFile)
+        if (internals.LocalDLLFileProperty.GetValue(localPlugin) is not FileInfo dllFile)
             return false;
         dllFile.Refresh();
         return dllFile.Exists;
     }
 
     private string ReadPluginState(object localPlugin) =>
-        localStateProperty?.GetValue(localPlugin)?.ToString() ?? string.Empty;
+        internals!.LocalStateProperty?.GetValue(localPlugin)?.ToString() ?? string.Empty;
 
     private static bool IsLegacyCNMetadata(string name, string author) =>
         string.Equals(name, "vnavmesh CN", StringComparison.OrdinalIgnoreCase) ||
@@ -970,10 +913,10 @@ internal sealed partial class DalamudVnavmeshBridge
     private List<object> GetProfiles()
     {
         var list = new List<object>();
-        var defaultProfile = defaultProfileProperty?.GetValue(profileManager);
+        var defaultProfile = internals!.DefaultProfileProperty.GetValue(internals.ProfileManager);
         if (defaultProfile is not null)
             list.Add(defaultProfile);
-        if (profilesProperty?.GetValue(profileManager) is IEnumerable profiles)
+        if (internals.ProfilesProperty.GetValue(internals.ProfileManager) is IEnumerable profiles)
         {
             foreach (var profile in profiles)
             {
@@ -985,7 +928,7 @@ internal sealed partial class DalamudVnavmeshBridge
     }
 
     private bool ReadIsLoaded(object localPlugin) =>
-        localIsLoadedProperty?.GetValue(localPlugin) as bool? == true;
+        internals!.LocalIsLoadedProperty?.GetValue(localPlugin) as bool? == true;
 
     private static async Task InvokeTaskAsync(MethodInfo? method, object? instance, object?[]? parameters)
     {
@@ -998,131 +941,10 @@ internal sealed partial class DalamudVnavmeshBridge
     private bool EnsureInitialized(out string? error)
     {
         error = null;
-        if (pluginManager is not null && profileManager is not null &&
-            installedPluginsProperty is not null && profileAddOrUpdateMethod is not null &&
-            applyAllWantStatesMethod is not null)
+        if (internals is not null)
             return true;
 
-        try
-        {
-            var dal = typeof(IDalamudPluginInterface).Assembly;
-            var pluginManagerType = dal.GetType("Dalamud.Plugin.Internal.PluginManager", true)!;
-            var profileManagerType = dal.GetType("Dalamud.Plugin.Internal.Profiles.ProfileManager", true)!;
-            var profileType = dal.GetType("Dalamud.Plugin.Internal.Profiles.Profile", true)!;
-            var localPluginType = dal.GetType("Dalamud.Plugin.Internal.Types.LocalPlugin", true)!;
-            var manifestType = dal.GetType("Dalamud.Plugin.Internal.Types.Manifest.LocalPluginManifest", true)!;
-            var remoteManifestType = dal.GetType("Dalamud.Plugin.Internal.Types.Manifest.RemotePluginManifest", true)!;
-            var repositoryType = dal.GetType("Dalamud.Plugin.Internal.Types.PluginRepository", true)!;
-            var availableUpdateType = dal.GetType("Dalamud.Plugin.Internal.Types.AvailablePluginUpdate", false)
-                                      ?? dal.GetTypes().FirstOrDefault(static type => type.Name == "AvailablePluginUpdate");
-            var loadReasonType = dal.GetType("Dalamud.Plugin.PluginLoadReason", true)!;
-            var disposalModeType = dal.GetType("Dalamud.Plugin.Internal.Types.PluginLoaderDisposalMode", true)!;
-            var serviceGenericType = dal.GetType("Dalamud.Service`1", true)!;
-
-            pluginManager = serviceGenericType.MakeGenericType(pluginManagerType)
-                .GetMethod("Get", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null)
-                ?.Invoke(null, null)
-                ?? throw new InvalidOperationException("Dalamud PluginManager is unavailable.");
-
-            profileManager = pluginManagerType.GetField("profileManager", InstanceFlags)?.GetValue(pluginManager)
-                ?? serviceGenericType.MakeGenericType(profileManagerType)
-                    .GetMethod("Get", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null)
-                    ?.Invoke(null, null)
-                ?? throw new InvalidOperationException("Dalamud ProfileManager is unavailable.");
-
-            installedPluginsProperty = pluginManagerType.GetProperty("InstalledPlugins", InstanceFlags)
-                ?? throw new InvalidOperationException("PluginManager.InstalledPlugins is unavailable.");
-            installedPluginsListField = pluginManagerType.GetField("installedPluginsList", InstanceFlags);
-            pluginListLockField = pluginManagerType.GetField("pluginListLock", InstanceFlags);
-            reposProperty = pluginManagerType.GetProperty("Repos", InstanceFlags);
-            setPluginReposMethod = pluginManagerType.GetMethod(
-                "SetPluginReposFromConfigAsync", InstanceFlags, null, [typeof(bool)], null);
-            reloadRepoMethod = pluginManagerType.GetMethod(
-                "ReloadRepoAsync", InstanceFlags, null, [repositoryType], null);
-            waitForReposMethod = pluginManagerType.GetMethod(
-                "WaitForReposAsync", InstanceFlags, null, Type.EmptyTypes, null);
-            downloadPluginMethod = pluginManagerType.GetMethod(
-                "DownloadPluginAsync", InstanceFlags, null, [remoteManifestType, typeof(bool)], null);
-            installPluginMethod = pluginManagerType.GetMethod(
-                "InstallPluginAsync", InstanceFlags, null, [remoteManifestType, typeof(bool), loadReasonType], null);
-            installPluginInternalMethod = pluginManagerType.GetMethod(
-                "InstallPluginInternalAsync", InstanceFlags, null,
-                [remoteManifestType, typeof(bool), loadReasonType, typeof(Stream), localPluginType], null);
-            removePluginMethod = pluginManagerType.GetMethod(
-                "RemovePlugin", InstanceFlags, null, [localPluginType], null);
-            notifyInstalledPluginsChangedMethod = pluginManagerType.GetMethod(
-                "NotifyInstalledPluginsChanged", InstanceFlags, null, Type.EmptyTypes, null);
-            notifyAvailablePluginsChangedMethod = pluginManagerType.GetMethod(
-                "NotifyAvailablePluginsChanged", InstanceFlags, null, Type.EmptyTypes, null);
-            if (availableUpdateType is not null)
-            {
-                availablePluginUpdateCtor = availableUpdateType.GetConstructor(
-                    InstanceFlags, null, [localPluginType, remoteManifestType, typeof(bool)], null);
-                updateSinglePluginMethod = pluginManagerType.GetMethod(
-                    "UpdateSinglePluginAsync", InstanceFlags, null, [availableUpdateType, typeof(bool), typeof(bool)], null);
-            }
-
-            repoMasterURLProperty = repositoryType.GetProperty("PluginMasterUrl", InstanceFlags);
-            repoIsEnabledProperty = repositoryType.GetProperty("IsEnabled", InstanceFlags);
-            repoStateProperty = repositoryType.GetProperty("State", InstanceFlags);
-            repoPluginMasterProperty = repositoryType.GetProperty("PluginMaster", InstanceFlags);
-
-            remoteInternalNameProperty = remoteManifestType.GetProperty("InternalName", InstanceFlags);
-            remoteNameProperty = remoteManifestType.GetProperty("Name", InstanceFlags);
-            remoteAuthorProperty = remoteManifestType.GetProperty("Author", InstanceFlags);
-            remoteAssemblyVersionProperty = remoteManifestType.GetProperty("AssemblyVersion", InstanceFlags);
-
-            defaultProfileProperty = profileManagerType.GetProperty("DefaultProfile", InstanceFlags)
-                ?? throw new InvalidOperationException("ProfileManager.DefaultProfile is unavailable.");
-            profilesProperty = profileManagerType.GetProperty("Profiles", InstanceFlags)
-                ?? throw new InvalidOperationException("ProfileManager.Profiles is unavailable.");
-            profileManagerIsBusyProperty = profileManagerType.GetProperty("IsBusy", InstanceFlags);
-            applyAllWantStatesMethod = profileManagerType.GetMethod(
-                "ApplyAllWantStatesAsync", InstanceFlags, null, [typeof(string)], null)
-                ?? throw new InvalidOperationException("ProfileManager.ApplyAllWantStatesAsync is unavailable.");
-
-            profileIsEnabledProperty = profileType.GetProperty("IsEnabled", InstanceFlags);
-            profileIsDefaultProperty = profileType.GetProperty("IsDefaultProfile", InstanceFlags);
-            profileWantsPluginMethod = profileType.GetMethod(
-                "WantsPlugin", InstanceFlags, null, [typeof(Guid)], null);
-            profileClearEphemeralOverrideMethod = profileType.GetMethod(
-                "ClearEphemeralOverride", InstanceFlags, null, [typeof(Guid)], null);
-            profileAddOrUpdateMethod = profileType.GetMethod(
-                "AddOrUpdateAsync", InstanceFlags, null, [typeof(Guid), typeof(string), typeof(bool), typeof(bool)], null)
-                ?? throw new InvalidOperationException("Profile.AddOrUpdateAsync is unavailable.");
-            profileRemoveMethod = profileType.GetMethod(
-                "RemoveAsync", InstanceFlags, null, [typeof(Guid), typeof(bool), typeof(bool)], null);
-
-            localInternalNameProperty = localPluginType.GetProperty("InternalName", InstanceFlags);
-            localNameProperty = localPluginType.GetProperty("Name", InstanceFlags);
-            localDLLFileProperty = localPluginType.GetProperty("DllFile", InstanceFlags);
-            localStateProperty = localPluginType.GetProperty("State", InstanceFlags);
-            localIsLoadedProperty = localPluginType.GetProperty("IsLoaded", InstanceFlags);
-            localHasEverStartedLoadProperty = localPluginType.GetProperty("HasEverStartedLoad", InstanceFlags);
-            localIsBannedProperty = localPluginType.GetProperty("IsBanned", InstanceFlags);
-            localIsDecommissionedProperty = localPluginType.GetProperty("IsDecommissioned", InstanceFlags);
-            localWorkingIDProperty = localPluginType.GetProperty("EffectiveWorkingPluginId", InstanceFlags);
-            localEffectiveVersionProperty = localPluginType.GetProperty("EffectiveVersion", InstanceFlags);
-            localManifestProperty = localPluginType.GetProperty("Manifest", InstanceFlags);
-            localLoadMethod = localPluginType.GetMethod(
-                "LoadAsync", InstanceFlags, null, [loadReasonType, typeof(bool), typeof(CancellationToken)], null);
-            localUnloadMethod = localPluginType.GetMethod(
-                "UnloadAsync", InstanceFlags, null, [disposalModeType], null);
-            localDisposeAsyncMethod = localPluginType.GetMethod(
-                "DisposeAsync", InstanceFlags, null, Type.EmptyTypes, null);
-
-            manifestAuthorProperty = manifestType.GetProperty("Author", InstanceFlags);
-            manifestScheduledForDeletionProperty = manifestType.GetProperty("ScheduledForDeletion", InstanceFlags);
-
-            installerLoadReason = Enum.Parse(loadReasonType, "Installer");
-            waitBeforeDisposeMode = Enum.Parse(disposalModeType, "WaitBeforeDispose");
-            return true;
-        }
-        catch (Exception exception)
-        {
-            error = exception.GetBaseException().Message;
-            return false;
-        }
+        return DalamudPluginInternals.TryGet(out internals, out error);
     }
 
     private sealed record LocalVnavmeshEntry

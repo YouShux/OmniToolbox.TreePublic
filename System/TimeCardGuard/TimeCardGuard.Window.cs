@@ -7,7 +7,7 @@ namespace OmniToolbox.TreePublic;
 
 public sealed partial class TimeCardGuard
 {
-    private sealed class ConfirmationWindow(TimeCardGuard feature) : IEscapeClosableWindow
+    private sealed class ConfirmationWindow(TimeCardGuard feature) : IEscapeClosableWindow, IDisposable
     {
         private readonly EscapeCloseController escape = new(DalamudServices.KeyState);
         private bool                           open;
@@ -15,6 +15,7 @@ public sealed partial class TimeCardGuard
         private bool                           focused;
         private bool                           focusRequested;
         private bool                           centerRequested;
+        private bool                           drawRegistered;
         private float                          measuredContentHeight;
         private float                          measuredContentWidth;
         private float                          measuredScale;
@@ -34,6 +35,7 @@ public sealed partial class TimeCardGuard
             centerRequested       = true;
             measuredContentHeight = 0f;
             measuredContentWidth  = 0f;
+            EnsureDrawRegistered();
         }
 
         public void Close()
@@ -45,6 +47,31 @@ public sealed partial class TimeCardGuard
             centerRequested       = false;
             measuredContentHeight = 0f;
             measuredContentWidth  = 0f;
+            if (!escape.IsSuppressingEscape)
+                UnregisterDraw();
+        }
+
+        public void Dispose()
+        {
+            open    = false;
+            focused = false;
+            UnregisterDraw();
+        }
+
+        private void EnsureDrawRegistered()
+        {
+            if (drawRegistered)
+                return;
+            drawRegistered = true;
+            DalamudServices.PluginInterface.UiBuilder.Draw += Draw;
+        }
+
+        private void UnregisterDraw()
+        {
+            if (!drawRegistered)
+                return;
+            drawRegistered = false;
+            DalamudServices.PluginInterface.UiBuilder.Draw -= Draw;
         }
 
         public void Draw()
@@ -54,6 +81,8 @@ public sealed partial class TimeCardGuard
                 open    = false;
                 focused = false;
                 OmniWindowChrome.UpdateEscapeClose(escape, this);
+                if (!escape.IsSuppressingEscape)
+                    UnregisterDraw();
                 return;
             }
 

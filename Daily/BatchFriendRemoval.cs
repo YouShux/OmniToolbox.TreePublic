@@ -78,7 +78,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
 
     protected override void OnStop()
     {
-        StopOperation("Stopped");
+        StopOperation();
         EndRequestHook?.Dispose();
         EndRequestHook      = null;
         tasks               = null;
@@ -93,7 +93,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
         if (tasks?.IsBusy != true)
             return false;
 
-        StopOperation("Stopped");
+        StopOperation();
         return true;
     }
 
@@ -157,7 +157,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
         OmniControls.SameLineOrWrap(stopSize.X);
         using (ImRaii.Disabled(!busy))
             if (OmniControls.SmallButton(stopLabel, false, stopSize))
-                StopOperation("Stopped");
+                StopOperation();
 
         if (openConfirmation)
             ImGui.OpenPopup(CONFIRM_POPUP_ID);
@@ -313,7 +313,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
         int unusedReason
     )
     {
-        StopOperation("CharacterChanged");
+        StopOperation();
         snapshot = new(0, [], snapshot.Version + 1);
     }
 
@@ -508,7 +508,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
 
         EnqueueStep(version, ownerContentID, "Complete", () =>
         {
-            StopOperation("Completed");
+            StopOperation();
             return true;
         });
     }
@@ -527,7 +527,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
         if (proxy == null || !((AtkUnitBase*)addon)->IsAddonAndNodesReady() || addon->FriendList == null ||
             proxy->FilterGroup != InfoProxyCommonList.DisplayGroup.All)
         {
-            StopOperation("NativeWindowRequired");
+            StopOperation();
             return true;
         }
 
@@ -537,7 +537,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
 
         if (friendAddonID != 0 && friendAddonID != addon->Id)
         {
-            StopOperation("NativeWindowRequired");
+            StopOperation();
             return true;
         }
 
@@ -553,7 +553,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
             if (context == null || agent == null || context->OwnerAddon != friendAddonID ||
                 (menuAddonID != 0 && menu->Id != menuAddonID))
             {
-                StopOperation("TargetMismatch");
+                StopOperation();
                 return true;
             }
 
@@ -573,7 +573,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
 
         if (menu->IsAddonAndNodesReady() || Addons.SelectYesno->IsAddonAndNodesReady())
         {
-            StopOperation("MenuBusy");
+            StopOperation();
             return true;
         }
         menuAddonID = 0;
@@ -592,7 +592,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
             }
             if (preferredIndex < 0)
             {
-                StopOperation("TargetMismatch");
+                StopOperation();
                 return true;
             }
         }
@@ -602,7 +602,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
                 scanIndex++;
             if (scanIndex >= addon->FriendList->ListLength)
             {
-                StopOperation("TargetMismatch");
+                StopOperation();
                 return true;
             }
             nativeRowIndex = scanIndex++;
@@ -629,7 +629,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
             context->OwnerAddon != friendAddonID || agent->SelectedContentId != friend.ContentID ||
             menu->Id != menuAddonID)
         {
-            StopOperation("TargetMismatch");
+            StopOperation();
             return true;
         }
 
@@ -669,7 +669,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
             agent->SelectedContentId != friend.ContentID || agent->SelectYesNoAddonId != confirmation->Id ||
             confirmation->PromptText == null)
         {
-            StopOperation("TargetMismatch");
+            StopOperation();
             return true;
         }
 
@@ -679,7 +679,7 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
         var actualText = new ReadOnlySeString(confirmation->PromptText->NodeText.AsSpan()).ToString();
         if (expectedText.Length == 0 || actualText != expectedText)
         {
-            StopOperation("TargetMismatch");
+            StopOperation();
             return true;
         }
 
@@ -696,27 +696,14 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
         string     step,
         Func<bool> action,
         int        timeoutMS = 30_000
-    )
-    {
-        var started = false;
+    ) =>
         tasks!.EnqueueAsync(
             _ => DalamudServices.Framework.RunOnFrameworkThread(() =>
-            {
-                if (!IsCurrentOperation(version, ownerContentID))
-                    return true;
-
-                if (!started)
-                {
-                    started     = true;
-                }
-
-                return action();
-            }),
+                !IsCurrentOperation(version, ownerContentID) || action()),
             name: $"{ModuleName}.{step}",
             timeoutMS: timeoutMS,
-            timeoutAction: () => OnTaskFailed(version, step, true),
-            exceptionAction: () => OnTaskFailed(version, step, false));
-    }
+            timeoutAction: () => OnTaskFailed(version),
+            exceptionAction: () => OnTaskFailed(version));
 
     private bool IsCurrentOperation
     (
@@ -731,26 +718,18 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
             DalamudServices.PlayerState.ContentId == ownerContentID)
             return true;
 
-        StopOperation("CharacterChanged");
+        StopOperation();
         return false;
     }
 
-    private void OnTaskFailed
-    (
-        int    version,
-        string step,
-        bool   timedOut
-    ) => _ = DalamudServices.Framework.RunOnFrameworkThread(() =>
-                                                                               {
-                                                                                   if (version != Volatile.Read(ref operationVersion))
-                                                                                       return;
-                                                                                   StopOperation(!timedOut
-                                                                                       ? "OperationFailed"
-                                                                                       : step == "PrepareFriendList" ? "NativeWindowRequired"
-                                                                                       : currentFriend is null ? "LoadFailed" : "RemoveFailed");
-                                                                               });
+    private void OnTaskFailed(int version) =>
+        _ = DalamudServices.Framework.RunOnFrameworkThread(() =>
+        {
+            if (version == Volatile.Read(ref operationVersion))
+                StopOperation();
+        });
 
-    private void StopOperation(string reason)
+    private void StopOperation()
     {
         Interlocked.Increment(ref operationVersion);
         tasks?.Abort();

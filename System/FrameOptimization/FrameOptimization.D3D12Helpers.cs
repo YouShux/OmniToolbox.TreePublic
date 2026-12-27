@@ -50,6 +50,11 @@ public sealed partial class FrameOptimization
             string? trailingDetail = null
         )
         {
+            if (!IsDebugLogEnabled)
+            {
+                return;
+            }
+
             var resolution = $"{maxRenderWidth}x{maxRenderHeight} -> {upscaleWidth}x{upscaleHeight}";
             var summary = (leadingDetail, trailingDetail) switch
             {

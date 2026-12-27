@@ -1,7 +1,6 @@
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
-using OmniToolbox.Items;
 using OmniToolbox.UI.Theme;
 
 namespace OmniToolbox.TreePublic;
@@ -9,8 +8,7 @@ namespace OmniToolbox.TreePublic;
 [ModuleApiVersion(1)]
 public sealed partial class RealItemIcon
 (
-    RealItemIconConfig       config,
-    IInventorySnapshotReader inventoryService
+    RealItemIconConfig config
 ) : OmniModuleBase
 {
     public override ModuleInfo Info { get; } = new()
@@ -51,7 +49,7 @@ public sealed partial class RealItemIcon
 
     protected override void OnStart(FeatureLifetime activation)
     {
-        nativeUI = new(config, inventoryService);
+        nativeUI = new(config);
         activation.Add(DisposeNativeUI);
     }
 

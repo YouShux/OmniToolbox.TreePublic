@@ -16,7 +16,7 @@ public sealed partial class LightingAdjustment
         public float GlareSoftKnee;
         public float GlarePeakCap;
 
-        public const uint ByteSize = 32;
+        public const uint BYTE_SIZE = 32;
 
         public static ShaderParams From(Settings settings)
         {
@@ -45,17 +45,17 @@ public sealed partial class LightingAdjustment
 
     internal static class Shaders
     {
-        public const string ToneMappingPath = "shader/sm5/posteffect/ToneMapping.shcd";
-        public const uint ToneMappingCrc = 0x85E777EF;
+        public const string TONE_MAPPING_PATH = "shader/sm5/posteffect/ToneMapping.shcd";
+        public const uint TONE_MAPPING_CRC = 0x85E777EF;
 
-        public const string BrightPassUpdatePath = "shader/sm5/posteffect/brightpassfilterupdate.shcd";
-        public const uint BrightPassUpdateCrc = 0xD31DE90F;
+        public const string BRIGHT_PASS_UPDATE_PATH = "shader/sm5/posteffect/brightpassfilterupdate.shcd";
+        public const uint BRIGHT_PASS_UPDATE_CRC = 0xD31DE90F;
 
-        public const string BrightPassLegacyPath = "shader/sm5/posteffect/BrightPassFilter.shcd";
-        public const uint BrightPassLegacyCrc = 0x830999CB;
+        public const string BRIGHT_PASS_LEGACY_PATH = "shader/sm5/posteffect/BrightPassFilter.shcd";
+        public const uint BRIGHT_PASS_LEGACY_CRC = 0x830999CB;
 
         // 匹配 shader/sm5/posteffect/ToneMapping.shcd 的输入签名（t0/s0、t1/s1、b0、b1），自定义参数走 b13 并在下个着色器恢复。
-        public const string ToneMappingHlsl =
+        public const string TONE_MAPPING_HLSL =
             """
             cbuffer cCommonTexParam : register(b0) { float4 cCommonTexParam; };
             cbuffer cToneMapParam : register(b1) { float4 cToneMapParam[2]; };
@@ -124,7 +124,7 @@ public sealed partial class LightingAdjustment
             """;
 
         // 与 shader/sm5/posteffect/brightpassfilterupdate.shcd 保持相同的 t1.xyw 采样语义（w 分量参与法线权重）。
-        public const string BrightPassUpdateHlsl =
+        public const string BRIGHT_PASS_UPDATE_HLSL =
             """
             cbuffer cBrightPassParam : register(b0) { float4 cBrightPassParam; };
             cbuffer LightingParams : register(b13)
@@ -190,7 +190,7 @@ public sealed partial class LightingAdjustment
             """;
 
         // 与 shader/sm5/posteffect/BrightPassFilter.shcd 保持相同语义（输入未开方）。
-        public const string BrightPassLegacyHlsl =
+        public const string BRIGHT_PASS_LEGACY_HLSL =
             """
             cbuffer cBrightPassParam : register(b0) { float4 cBrightPassParam; };
             cbuffer LightingParams : register(b13)

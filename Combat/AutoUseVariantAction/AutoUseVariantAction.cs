@@ -883,28 +883,22 @@ public sealed unsafe partial class AutoUseVariantAction : OmniModuleBase
     (
         IBattleChara target,
         uint         statusID
-    )
-    {
-        foreach (var status in target.StatusList)
-        {
-            if (status.StatusID == statusID)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    ) =>
+        target.StatusList.HasStatus(statusID);
 
     private static bool HasInvulnerableStatus(IBattleChara target)
     {
         var combat = CombatDataCatalog.Current;
-        foreach (var status in target.StatusList)
+        var statuses = target.StatusList;
+        for (var i = 0; i < statuses.Length; i++)
         {
-            if (combat.IsInvincibleStatus(status.StatusID))
-            {
+            var addr = statuses.GetStatusAddress(i);
+            if (addr == nint.Zero)
+                continue;
+
+            var statusID = ((FFXIVClientStructs.FFXIV.Client.Game.Status*)addr)->StatusId;
+            if (statusID != 0 && combat.IsInvincibleStatus(statusID))
                 return true;
-            }
         }
 
         return false;

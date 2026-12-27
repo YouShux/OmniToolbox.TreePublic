@@ -4,8 +4,8 @@ namespace OmniToolbox.TreePublic;
 
 public sealed partial class CustomizeSightDistance
 {
-    private const float RadiansToDegrees = 180f / MathF.PI;
-    private const float DegreesToRadians = MathF.PI / 180f;
+    private const float RADIANS_TO_DEGREES = 180f / MathF.PI;
+    private const float DEGREES_TO_RADIANS = MathF.PI / 180f;
 
     private static class Panel
     {
@@ -84,8 +84,8 @@ public sealed partial class CustomizeSightDistance
                     "dist",
                     ref config.MinDistance,
                     ref config.MaxDistance,
-                    MinAllowedDistance,
-                    MaxAllowedDistance,
+                    MIN_ALLOWED_DISTANCE,
+                    MAX_ALLOWED_DISTANCE,
                     "%.1f"));
 
             changed |= ZoneProfilePanel.DrawSettingRow(
@@ -104,8 +104,8 @@ public sealed partial class CustomizeSightDistance
                     "fov",
                     ref config.MinFoV,
                     ref config.MaxFoV,
-                    MinAllowedFoV,
-                    MaxAllowedFoV,
+                    MIN_ALLOWED_FOV,
+                    MAX_ALLOWED_FOV,
                     "%.3f"));
 
             return changed;
@@ -154,14 +154,14 @@ public sealed partial class CustomizeSightDistance
                 OmniTheme.Scale(72f),
                 MathF.Floor((ImGui.GetContentRegionAvail().X - separatorWidth - spacing * 2f) * 0.5f));
 
-            var minDeg = config.MinRotation * RadiansToDegrees;
-            var maxDeg = config.MaxRotation * RadiansToDegrees;
-            var allowedMinDeg = MinAllowedRotation * RadiansToDegrees;
-            var allowedMaxDeg = MaxAllowedRotation * RadiansToDegrees;
+            var minDeg = config.MinRotation * RADIANS_TO_DEGREES;
+            var maxDeg = config.MaxRotation * RADIANS_TO_DEGREES;
+            var allowedMinDeg = MIN_ALLOWED_ROTATION * RADIANS_TO_DEGREES;
+            var allowedMaxDeg = MAX_ALLOWED_ROTATION * RADIANS_TO_DEGREES;
 
             if (OmniControls.SliderFloat("##pitchMin", ref minDeg, allowedMinDeg, allowedMaxDeg, "%.1f°", sliderWidth))
             {
-                config.MinRotation = minDeg * DegreesToRadians;
+                config.MinRotation = minDeg * DEGREES_TO_RADIANS;
                 config.Normalize();
                 if (module.IsEnabled)
                     module.ApplyConfigToCamera();
@@ -169,7 +169,7 @@ public sealed partial class CustomizeSightDistance
 
             if (ImGui.IsItemDeactivatedAfterEdit())
             {
-                config.MinRotation = minDeg * DegreesToRadians;
+                config.MinRotation = minDeg * DEGREES_TO_RADIANS;
                 config.Normalize();
                 changed = true;
                 if (module.IsEnabled)
@@ -183,7 +183,7 @@ public sealed partial class CustomizeSightDistance
 
             if (OmniControls.SliderFloat("##pitchMax", ref maxDeg, allowedMinDeg, allowedMaxDeg, "%.1f°", sliderWidth))
             {
-                config.MaxRotation = maxDeg * DegreesToRadians;
+                config.MaxRotation = maxDeg * DEGREES_TO_RADIANS;
                 config.Normalize();
                 if (module.IsEnabled)
                     module.ApplyConfigToCamera();
@@ -191,7 +191,7 @@ public sealed partial class CustomizeSightDistance
 
             if (ImGui.IsItemDeactivatedAfterEdit())
             {
-                config.MaxRotation = maxDeg * DegreesToRadians;
+                config.MaxRotation = maxDeg * DEGREES_TO_RADIANS;
                 config.Normalize();
                 changed = true;
                 if (module.IsEnabled)

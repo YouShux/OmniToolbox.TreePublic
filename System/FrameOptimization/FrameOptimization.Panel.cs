@@ -82,6 +82,7 @@ public sealed partial class FrameOptimization
 
     public override bool DrawSettings()
     {
+        EnsureHardwareDetection();
         CollectHardwareDetection();
         FlushPendingConfigMigration();
 
@@ -105,7 +106,7 @@ public sealed partial class FrameOptimization
 
         if (DrawStatusSummary(in profile))
         {
-            DrawSectionDivider();
+            OmniControls.SectionDivider();
         }
 
         using (ImRaii.PushStyle(ImGuiStyleVar.CellPadding, new Vector2(OmniTheme.Scale(6f), OmniTheme.Scale(4f))))
@@ -119,18 +120,18 @@ public sealed partial class FrameOptimization
                 hardwareInfo is { IsNvidiaRTX: true } &&
                 config.DLSSTransport == NvDLSSTransport.DX12Bridge)
             {
-                DrawSectionDivider();
+                OmniControls.SectionDivider();
                 changed |= DrawDLSS5Section(in gridLayout, spacing, helpSpacing, ref rebuild);
             }
 
             if (config.Preset == OptimizationPreset.Custom)
             {
-                DrawSectionDivider();
+                OmniControls.SectionDivider();
                 changed |= DrawCustomSettings(in gridLayout, in profile, helpSpacing, ref rebuild);
             }
         }
 
-        DrawSectionDivider();
+        OmniControls.SectionDivider();
         var debugLogChanged = DrawDebugLogRow(spacing);
 
         if (changed)
@@ -145,6 +146,10 @@ public sealed partial class FrameOptimization
     private bool DrawDebugLogRow(float spacing)
     {
         var toggled = OmniControls.Checkbox($"{Text("DebugLog")}##frameOptDebugLog", ref config.EnableDebugLog);
+        if (toggled)
+        {
+            SyncDebugLogFlag();
+        }
 
         if (ResolveFrameGenRuntimeStatus() is { } status)
         {
@@ -1942,13 +1947,6 @@ public sealed partial class FrameOptimization
         }
 
         return ImGui.IsItemDeactivatedAfterEdit();
-    }
-
-    private static void DrawSectionDivider()
-    {
-        ImGui.Dummy(new Vector2(0f, OmniTheme.Scale(6f)));
-        ImGui.Separator();
-        ImGui.Dummy(new Vector2(0f, OmniTheme.Scale(6f)));
     }
 
     private (string Label, string Preview) ResolveTransportLabelAndPreview(UpscaleBackend backend)

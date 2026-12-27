@@ -12,6 +12,7 @@ using OmenTools.Interop.Game.Lumina;
 using OmenTools.OmenService;
 using OmniToolbox.NativeUI;
 using OmniToolbox.Notifications;
+using TreeTools.Interop;
 using TreeTools.Threading;
 
 namespace OmniToolbox.TreePublic;
@@ -619,9 +620,9 @@ public sealed unsafe partial class AutoSortItems
         !DalamudServices.Condition.IsCasting &&
         !GameState.IsInPVPArea &&
         GameState.ContentFinderCondition == 0 &&
-        !IsAddonVisible("SelectYesno") &&
-        !IsAddonVisible("ContextMenu") &&
-        !IsAddonVisible("InputNumeric");
+        !GameUIHelper.IsAddonVisible("SelectYesno") &&
+        !GameUIHelper.IsAddonVisible("ContextMenu") &&
+        !GameUIHelper.IsAddonVisible("InputNumeric");
 
     private static bool IsSaddlebagOverlayHidden()
     {

@@ -102,14 +102,8 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
             onFontReloadDispatched: () =>
             {
                 var now = DateTime.UtcNow;
-                var reloadInProgress = !IsFontManagerReady();
-                if (!reloadInProgress)
-                {
-                    RestoreFontRendererDrawing();
-                }
-
                 pendingFontCacheRefresh      = true;
-                sawFontReloadInProgress      = reloadInProgress;
+                sawFontReloadInProgress      = !IsFontManagerReady();
                 pendingFontReloadMinReadyUTC = now.AddMilliseconds(300d);
                 pendingFontReloadDeadlineUTC = now.AddSeconds(20d);
             },
@@ -136,6 +130,11 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
         lastFontOperationError  = string.Empty;
         pendingFontCacheRefresh = false;
         sawFontReloadInProgress = false;
+
+        var textureMgr = GetTextureResourceManager();
+        var startupScaleWas2x = textureMgr != null && textureMgr->DefaultTextureScale == TEXTURE_SCALE_2X;
+        var hadSaved1xUIAssetType = config.SavedUIAssetType.HasValue && config.SavedUIAssetType.Value != VALUE_UI_ASSET_4K;
+        fontLoader.SyncLiveStartupState(startupScaleWas2x, hadSaved1xUIAssetType);
 
         var configDirty = NormalizeLegacyFontConfig();
         if (fontStore.PurgeStalePresetPacks(fontLoader.WasPackServedInSession, config.SelectedFontPackID))
@@ -165,7 +164,6 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
         StartFontSupersample();
         StartIconHD();
         StartSamplerCrisp();
-        fontLoader.NotifyStartupScaleState(originalDefaultTextureScale == TEXTURE_SCALE_2X);
         if (!SyncFontState(triggerReload: true))
         {
             if (!IsFontManagerReady())
@@ -192,9 +190,13 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
         var skipVanillaFontReload = unloading || IsDisposing;
         StopSamplerCrisp();
         StopFontSupersample();
-        StopTextHD(restoreNodes: !unloading);
-        StopIconHD(restoreSystemConfig: !unloading);
         var fontReloadTriggered = fontLoader.Deactivate(triggerVanillaReload: !skipVanillaFontReload);
+        StopTextHD(
+            restoreNodes: !unloading,
+            keepBuildFontCacheGuard: !unloading && fontReloadTriggered);
+        StopIconHD(
+            restoreTextureScale: !skipVanillaFontReload,
+            restoreSystemConfig: !unloading);
         if (!unloading)
         {
             if (fontReloadTriggered)
@@ -216,13 +218,15 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
     protected override void OnDestroy()
     {
         CancelPostStopFontRefresh();
+        DisposeBuildFontCacheHook();
         RestoreFontRendererDrawing();
         CancelActiveFontDownload();
         StopSamplerCrisp();
         fontLoader.Dispose();
     }
 
-    private readonly Dictionary<nint, long> lastAddonRefreshTick = [];
+    private readonly Dictionary<nint, (long LastTick, ushort NodeCount)> lastAddonRefreshState = [];
+    private readonly List<nint>                                          staleAddonRefreshKeys = [];
 
     private void OnAddonLifecycleChanged(AddonEvent type, AddonArgs args)
     {
@@ -231,23 +235,37 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
             return;
         }
 
+        if (args.AddonName is NAMEPLATE_ADDON_NAME or "_FlyText" or "_PopUpText")
+        {
+            return;
+        }
+
         var addon = (AtkUnitBase*)args.Addon.Address;
+        var nodeCount = addon->UldManager.NodeListCount;
+        var nowTick = Environment.TickCount64;
         if (type == AddonEvent.PostRefresh)
         {
-            var nowTick = Environment.TickCount64;
-            if (lastAddonRefreshTick.TryGetValue(args.Addon.Address, out var lastTick) && nowTick - lastTick < 250)
+            if (lastAddonRefreshState.TryGetValue(args.Addon.Address, out var prev) &&
+                nowTick - prev.LastTick < (prev.NodeCount == nodeCount ? 2_000 : 250))
             {
                 return;
             }
 
-            if (lastAddonRefreshTick.Count > 256)
+            if (lastAddonRefreshState.Count > 256)
             {
-                lastAddonRefreshTick.Clear();
-            }
+                staleAddonRefreshKeys.Clear();
+                foreach (var (key, entry) in lastAddonRefreshState)
+                {
+                    if (nowTick - entry.LastTick > 30_000)
+                        staleAddonRefreshKeys.Add(key);
+                }
 
-            lastAddonRefreshTick[args.Addon.Address] = nowTick;
+                for (var i = 0; i < staleAddonRefreshKeys.Count; i++)
+                    lastAddonRefreshState.Remove(staleAddonRefreshKeys[i]);
+            }
         }
 
+        lastAddonRefreshState[args.Addon.Address] = (nowTick, nodeCount);
         ProcessAddonTextNodes(addon, forceRebuildCache: false);
         if (type == AddonEvent.PostSetup)
         {
@@ -297,6 +315,7 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
                 sawFontReloadInProgress = false;
                 RestoreFontRendererDrawing();
                 InvalidateAllFontRendererCaches();
+                InvalidateAllTextFontCaches();
                 RefreshAllLoadedAddonTextNodes(forceRebuildCache: true, sharpenText: true);
             }
         }
@@ -324,6 +343,10 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
         }
 
         postStopSawReloadInProgress = false;
+        if (!IsEnabled)
+        {
+            DisposeBuildFontCacheHook();
+        }
     }
 
     private void OnPostStopFontReloadUpdate(IFramework _)
@@ -358,6 +381,7 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
             CancelPostStopFontRefresh();
             RestoreFontRendererDrawing();
             InvalidateAllFontRendererCaches();
+            InvalidateAllTextFontCaches();
             RefreshAllLoadedAddonTextNodes(forceRebuildCache: true, sharpenText: false);
         }
     }
@@ -408,11 +432,7 @@ public sealed unsafe partial class HighResolutionUI : OmniModuleBase
     private static bool ShouldUseHighResChineseFontTable() =>
         FontPackFiles.IsChineseFontArchitecture();
 
-    private static bool IsFontManagerReady()
-    {
-        var stage = AtkStage.Instance();
-        return stage != null && stage->AtkFontManager != null && stage->AtkFontManager->SetupState == 2U;
-    }
+    private static bool IsFontManagerReady() => FontLoaderService.AreNativeFontsReady();
 
     private string Text(string suffix) => OmniLoc.Get(this, $"Feature.HighResolutionUI.{suffix}");
 }

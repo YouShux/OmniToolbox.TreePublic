@@ -74,7 +74,7 @@ internal sealed unsafe class ListItemLockStateCache
         int         depth
     )
     {
-        if (node == null || depth > MaxDepth)
+        if (node == null || depth > MAX_DEPTH)
         {
             return;
         }
@@ -125,7 +125,7 @@ internal sealed unsafe class ListItemLockStateCache
         int         depth
     )
     {
-        if (node == null || depth > MaxDepth)
+        if (node == null || depth > MAX_DEPTH)
         {
             return;
         }
@@ -166,7 +166,7 @@ internal sealed unsafe class ListItemLockStateCache
     private const NodeFlags INTERACTION_FLAGS =
         NodeFlags.RespondToMouse | NodeFlags.EmitsEvents | NodeFlags.HasCollision;
 
-    internal const int MaxDepth = 8;
+    internal const int MAX_DEPTH = 8;
 
     #endregion
 }

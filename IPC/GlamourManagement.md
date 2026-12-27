@@ -1,67 +1,78 @@
 # 幻化管理手机接口
 
-接口仅在幻化管理模块启用时注册，沿用宿主模块授权。它们是独立 companion IPC，尚未加入宿主 GetInfo 功能注册表；调用前检查 `HasFunction`。模块不开放网络端口，不承担手机连接认证；网络服务端须自行认证、限流并隔离不同用户。
+对应模块：更好的幻化管理（`BetterGlamourManagement`）。本组模块专用接口仅在该模块启用期间注册，沿用宿主模块授权，不列入宿主 `OmniToolbox.GetInfo()` 的 `supportedEndpoints`；每次调用前须检查 `HasFunction`。
 
-## 推荐异步入口
+模块本身不监听任何外部网络端口，也不承担远端身份认证；对接外部手机端或网页桥接服务时，外层网关须自行实施身份鉴权、访问限流与多用户会话隔离。
 
-| 名称 | 参数 | 返回 |
+## 推荐异步接口
+
+| IPC | 参数 | 返回内容 |
 | --- | --- | --- |
-| `Omni.Glamour.Management.V2` | JSON 字符串 | `Task<string>` |
-| `Omni.Glamour.FrameCache.V2` | `frame:<方案Id>` | `Task<string>` |
+| `Omni.Glamour.Management.V2` | `string requestJSON` | `Task<string>` |
+| `Omni.Glamour.FrameCache.V2` | `string request`（格式 `frame:<方案 ID>`） | `Task<string>` |
 
-管理接口自动转发到 Framework 线程；缓存接口只读取托管缓存，可从后台调用。必须 await，不可在游戏线程同步等待。返回 JSON：
+`Management.V2` 会自动调度至 Framework 主线程执行，`FrameCache.V2` 直接读取托管帧缓存（支持从后台线程调用）。调用方须使用 `await` 等待，禁止在主线程同步阻塞。V2 接口统一返回以下 JSON 信封：
 
 ```json
-{"schemaVersion":1,"available":true,"error":null,"data":{"ok":true}}
-```
-
-`data` 为操作结果，失败时 `data.ok=false` 并提供 `error`。操作可能只排队启动原生预览；成功返回不表示新人物已经完成加载。读取后续帧及状态确认就绪。
-
-```csharp
-var gate = pi.GetIpcSubscriber<string, Task<string>>("Omni.Glamour.Management.V2");
-if (gate.HasFunction)
 {
-    string snapshot = await gate.InvokeFunc("{\"action\":\"read\"}");
+  "schemaVersion": 1,
+  "available": true,
+  "error": null,
+  "data": {
+    "ok": true
+  }
 }
 ```
 
-## 操作
+`data` 承载具体业务载荷；业务执行失败时 `data.ok` 为 `false`，且顶层与 `data` 内提供中文错误说明 `error`。部分操作仅负责向原生预览管线提交排队请求，返回 `ok=true` 不代表新装备模型已完成加载，需结合后续预览帧状态确认就绪。
 
-所有请求含 `action`，方案以稳定 `id` 引用。`read` 返回方案、当前选择、套装及可选资源，`assets:false` 可省略资源。`save`、`delete`、`apply`、`preview-draft` 必须带最近快照的 `revision`；冲突时先刷新，再由用户决定重试。
+## 操作动作（`action`）
 
-| action | 其他参数／用途 |
+`Management.V2` 请求体均包含 `action` 字段（总长度上限 65536 个字符），幻化方案统一通过稳定的 `id` 标识引用：
+
+| `action` | 参数 / 用途说明 |
 | --- | --- |
-| `read` | 可选 `assets` |
-| `select` | `id`，选择并启动预览 |
-| `search` | `kind` 为 equipment/hair/glasses，`query`，装备还需 `slot` |
-| `preview-draft` | `id`、`revision`、`preset`，预览未保存编辑 |
-| `save` | `id`、`revision`、`preset`，可选 `gearsetIndices`，兼容 `gearsetIndex` |
-| `delete` / `apply` | `id`、`revision`，删除／场景试穿 |
-| `restore` | 撤销场景试穿覆盖 |
-| `import` | `text`，模块剪贴板导出内容，创建新方案 |
-| `import-website` | `data`，石之家解析结果，含 name、parts；服务端负责页面提取，模块校验并解析物品 |
-| `export` | `id`，返回 `text` |
-| `camera` | `id`，yaw/x/y/wheel 增量；客户端节流并合并手势 |
-| `button` | `id`、`node`，仅接受 32/33/34/35/37/38/39 原生按钮；35 为显示全部装备，37 为拔出或收回武器，38 为角色阅览模式（手柄专用） |
-| `frame` | `id`，读取预览帧及状态 |
-| `stop` | 结束手机预览租约；本地窗口仍打开时保留本地预览 |
+| `read` | 可选布尔值 `assets`（传 `false` 可省略静态图标图集资源），返回方案列表、当前选中项、套装列表与版本号 `revision` |
+| `select` | `id`；选中指定方案并启动原生角色预览 |
+| `search` | `kind`（`equipment` / `hair` / `glasses`）、`query`（最长 100 个字符），查询装备时另需整型槽位 `slot` |
+| `preview-draft` | `id`、`revision`、`preset`；在不落盘的前提下预览未保存草稿 |
+| `save` | `id`、`revision`、`preset`，可选 `gearsetIndices`（同时兼容旧单值字段 `gearsetIndex`）；保存方案修改 |
+| `delete` / `apply` | `id`、`revision`；删除指定方案 / 在当前场景角色身上试穿该方案 |
+| `restore` | 清除当前场景角色身上的试穿覆盖效果 |
+| `import` | `text`（模块剪贴板导出文本）；导入并新建方案条目 |
+| `import-website` | `data`（石之家页面提取结构，包含 `name` 与 `parts`）；校验物品后导入为新方案 |
+| `export` | `id`；导出对应方案的剪贴板共享文本 `text` |
+| `camera` | `id` 以及增量 `yaw` / `x` / `y` / `wheel`（滚轮单次限幅 `[-3, 3]`）；调用端应自行节流并合并手势增量 |
+| `button` | `id`、`node`；点击原生预览控制按钮，仅接受节点 ID `32`、`33`、`34`、`35`（显示全部装备）、`37`（拔出或收回武器）、`38`（手柄角色阅览模式）、`39` |
+| `frame` | `id`；在主线程主动采样并返回当前预览帧与状态 |
+| `stop` | 释放远端预览租约；若游戏内本地幻化管理窗口仍打开，则保留本地预览 |
 
-预设字段和网站 parts 的具体结构以 `GlamourClipboard.cs`、`GlamourRemote.cs` 为准。不要用显示名称代替稳定方案 Id；导入会新建条目且不继承套装绑定。
+版本并发与套装绑定约束：
 
-套装绑定按当前登录角色的 ContentID 隔离。`read` 返回字符串 `contentId`，每个方案的 `gearsetIndices` 是该角色绑定的套装索引数组（0 至 99）。`save` 传入 `gearsetIndices` 会替换该方案在当前角色的绑定，空数组清空绑定；省略则保留。一个方案可绑定多个套装，同一角色的一个套装只能绑定一个方案，重新绑定会解除其在其他方案的关联。其他角色的绑定保持不变。
+- `save`、`delete`、`apply`、`preview-draft` 必须携带最近一次快照返回的 `revision`（`revision` 同时绑定当前角色 `ContentID` 与全部方案摘要）；若另一端已修改方案或切换登录角色，接口会拒绝并提示刷新后重试。
+- 请始终使用稳定方案 `id`，不得使用方案显示名称代替；`import` 与 `import-website` 会创建全新方案条目，不继承既有套装绑定。预设序列化字段与 `parts` 结构以 `GlamourClipboard.cs`、`GlamourRemote.cs` 实现为准。
+- 职业套装绑定按当前登录角色的 `ContentID` 独立隔离：`read` 快照返回十进制字符串 `contentId`，每个方案的 `gearsetIndices` 为该角色绑定的套装索引数组（有效范围 `0` 至 `99`）。`save` 传入 `gearsetIndices` 时替换当前角色在该方案上的绑定（传空数组清空，省略则保持不变）；同一方案可绑定多个套装，同一角色的单个套装同一时刻只能关联一个方案，重新绑定会自动解除该套装在其他方案上的旧关联，且不影响账号下其他角色的绑定记录。
+- 旧客户端单值字段 `gearsetIndex` 兼容规则：快照取当前角色绑定列表的首个索引（无绑定时为 `-1`）；保存时若传入与当前首个索引不同的值则替换为单套装绑定，传 `-1` 清空，原样回传首个索引则保留原有全部多套装绑定；请求同时包含 `gearsetIndices` 与 `gearsetIndex` 时以 `gearsetIndices` 为准。
 
-`revision` 同时包含角色身份，切换角色后须重新读取。旧方案中缺少角色归属的 `GearsetIndex` 保留等待用户重新确认，不会自动应用。导入不继承这些绑定。
+## 预览帧拉取约定
 
-旧客户端仍可使用 `gearsetIndex`：快照返回当前角色绑定列表中的首个索引，无绑定时返回 -1；保存不同索引时替换为单个绑定，保存 -1 清空，原样回传首个索引则保留全部绑定。同时提供新旧字段时，以 `gearsetIndices` 为准。
+1. 先调用 `select` 选中方案并激活 5 秒远端预览租约，随后按单路串行方式请求 `Omni.Glamour.FrameCache.V2`（参数为 `frame:<方案 ID>`）。
+2. 返回的 `data` 包含 `image`（最高 720 像素高、目标约 30 FPS 的 JPEG Data URL）、帧序号 `serial`、`requestId`、`status`、`error`。`serial` 未变化时可跳过前端图像解码；预览模型尚未渲染就绪时 `image` 可能为空字符串；返回 `changed: true` 表示游戏内或另一端已切换选中方案，调用端应重新执行 `read` 同步快照。
+3. 每次帧缓存读取都会自动续期 5 秒预览租约；用户离开远端页面时应主动发送 `stop`。同一会话同一时刻只允许保留一个在途取帧请求，禁止并发堆积轮询；连接断开时应采用退避重连策略。
 
-## 帧传输
+## 旧版兼容接口
 
-先 select，然后循环调用帧缓存入口 `frame:<id>`。结果 data 含 `image`（JPEG data URL）、`serial`、`requestId`、`status`、`error`。相同 serial 可跳过解码；未就绪时 image 可为空。`changed:true` 表示另一端切换了方案，重新获取快照。请求续期预览租约，离开页面发送 stop。一次只保留一个待完成请求，禁止堆积轮询；收到新图后再显示，断线应退避重连。
+- `Omni.Glamour.Management.V1` 与 `Omni.Glamour.FrameCache.V1` 保留 `string -> string` 同步调用签名，不包裹 V2 信封；其中 `Management.V1` **仅允许在 Framework 主线程调用**，`FrameCache.V1` 读取托管帧缓存。
+- `Omni.BetterGlamourPreview.List.V1`、`Status.V1`、`Request.V1`、`Frame.V1` 为旧版进程内原生预览接口；`Frame.V1` 回调传出的原生图形纹理指针属于瞬时借用句柄，仅允许在同步回调内按图形设备生命周期读取，严禁缓存裸指针异步访问或跨进程传递。远端画面传输请统一使用 V2 JPEG 帧缓存接口。
 
-取帧目标约 30 FPS，CPU 缩放到最高 720 像素高并 JPEG 编码。
+## 调用示例
 
-## 兼容入口
+```csharp
+using System.Threading.Tasks;
 
-`Omni.Glamour.Management.V1` 和 `Omni.Glamour.FrameCache.V1` 保留 string→string 旧结果，不包 V2 envelope。Management.V1 **只能在 Framework 线程调用**；FrameCache.V1 只读托管缓存。
-
-`Omni.BetterGlamourPreview.*.V1` 为旧进程内预览接口；其中 Frame 事件的原生纹理指针是借用值，只能在同步回调中按图形资源生命周期安全处理，不能跨进程传给手机或保留裸指针异步使用。手机使用上述 JPEG 缓存接口。
+var management = pluginInterface.GetIpcSubscriber<string, Task<string>>("Omni.Glamour.Management.V2");
+if (management.HasFunction)
+{
+    var snapshot = await management.InvokeFunc("{\"action\":\"read\"}");
+}
+```

@@ -6,19 +6,19 @@ internal sealed partial class FloatingInfoOverlay
 {
     private sealed class FloatingInfoObject
     {
-        public uint EntityID { get; init; }
+        public uint EntityID { get; set; }
 
-        public uint DataID { get; init; }
+        public uint DataID { get; set; }
 
-        public string Name { get; init; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
 
-        public ObjectKind ObjectKind { get; init; }
+        public ObjectKind ObjectKind { get; set; }
 
-        public Vector3 Position { get; init; }
+        public Vector3 Position { get; set; }
 
-        public float Rotation { get; init; }
+        public float Rotation { get; set; }
 
-        public float Distance { get; init; }
+        public float Distance { get; set; }
 
         public uint CurrentHp { get; set; }
 
@@ -42,7 +42,7 @@ internal sealed partial class FloatingInfoOverlay
 
         public float HitboxRadius { get; set; }
 
-        public bool IsNonEntity { get; init; }
+        public bool IsNonEntity { get; set; }
 
         public List<FloatingInfoStatus> Statuses { get; } = [];
     }

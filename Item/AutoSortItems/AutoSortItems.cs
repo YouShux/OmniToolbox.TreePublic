@@ -12,6 +12,7 @@ using OmniToolbox.Commands;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
+using TreeTools.Interop;
 using TreeTools.Threading;
 
 namespace OmniToolbox.TreePublic;
@@ -333,13 +334,13 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
     {
         addonEvents!.Register(AddonEvent.PostSetup, addonName, (_, _) => queueAction());
         addonEvents.Register(AddonEvent.PostShow, addonName, (_, _) => queueAction());
-        if (IsAddonVisible(addonName))
+        if (GameUIHelper.IsAddonVisible(addonName))
             queueAction();
     }
 
     private void OnClassJobChanged(uint _)
     {
-        if (config.SortArmouryOnJobChange && IsAddonVisible("ArmouryBoard"))
+        if (config.SortArmouryOnJobChange && GameUIHelper.IsAddonVisible("ArmouryBoard"))
         {
             QueueArmoury();
         }
@@ -794,17 +795,14 @@ public sealed unsafe partial class AutoSortItems(AutoSortItems.Settings config) 
         GameState.TerritoryType != 0 &&
         (manual || !GameState.IsInPVPArea && GameState.ContentFinderCondition == 0);
 
-    private static bool IsAddonVisible(string addonName) =>
-        AddonHelper.TryGetByName(addonName, out var addon) && addon->IsVisible;
-
     private static bool IsCategoryVisible(string category) => category switch
     {
-        "retainer" => IsAddonVisible("InventoryRetainer") || IsAddonVisible("InventoryRetainerLarge"),
+        "retainer" => GameUIHelper.IsAddonVisible("InventoryRetainer") || GameUIHelper.IsAddonVisible("InventoryRetainerLarge"),
         "saddlebag" or "rightsaddlebag" =>
-            IsAddonVisible("InventoryBuddy") || IsAddonVisible("InventoryBuddy2"),
+            GameUIHelper.IsAddonVisible("InventoryBuddy") || GameUIHelper.IsAddonVisible("InventoryBuddy2"),
         "inventory" =>
-            IsAddonVisible("Inventory") || IsAddonVisible("InventoryLarge") || IsAddonVisible("InventoryExpansion"),
-        _ => IsAddonVisible(GetAddonName(category))
+            GameUIHelper.IsAddonVisible("Inventory") || GameUIHelper.IsAddonVisible("InventoryLarge") || GameUIHelper.IsAddonVisible("InventoryExpansion"),
+        _ => GameUIHelper.IsAddonVisible(GetAddonName(category))
     };
 
     private static string GetAddonName(string category) => category switch

@@ -29,13 +29,13 @@ public sealed unsafe partial class AutoQuestItem
     Func<bool>             isAbortInputDown
 ) : OmniModuleBase
 {
-    private const long ActionCooldownMs = 150;
-    private const long EventItemSuppressWindowMs = 1500;
-    private const int MaxEventItemRetries = 30;
-    private const uint HQItemOffset = 1_000_000;
-    private const uint KeyItemOffset = 2_000_000;
-    private const uint LogMessageCannotUseNow = 579;
-    private const uint QuestIDNormalizationMask = 0x10000;
+    private const long ACTION_COOLDOWN_MS = 150;
+    private const long EVENT_ITEM_SUPPRESS_WINDOW_MS = 1500;
+    private const int MAX_EVENT_ITEM_RETRIES = 30;
+    private const uint HQ_ITEM_OFFSET = 1_000_000;
+    private const uint KEY_ITEM_OFFSET = 2_000_000;
+    private const uint LOG_MESSAGE_CANNOT_USE_NOW = 579;
+    private const uint QUEST_ID_NORMALIZATION_MASK = 0x10000;
 
     private static readonly string[] InventoryEventAddons =
     [
@@ -162,7 +162,7 @@ public sealed unsafe partial class AutoQuestItem
             return;
         }
 
-        if (++eventItemRetryCount > MaxEventItemRetries)
+        if (++eventItemRetryCount > MAX_EVENT_ITEM_RETRIES)
         {
             pendingEventItemRetry = false;
             eventItemRetryCount = 0;
@@ -184,12 +184,12 @@ public sealed unsafe partial class AutoQuestItem
 
         if (SuppressedEventItemLogIDs.Contains(logMessageID) &&
             lastEventItemAttemptTick != 0 &&
-            Environment.TickCount64 - lastEventItemAttemptTick <= EventItemSuppressWindowMs)
+            Environment.TickCount64 - lastEventItemAttemptTick <= EVENT_ITEM_SUPPRESS_WINDOW_MS)
         {
             isPrevented = true;
         }
 
-        if (logMessageID == LogMessageCannotUseNow &&
+        if (logMessageID == LOG_MESSAGE_CANNOT_USE_NOW &&
             values.Parameters.Count > 0 &&
             values.Parameters[0].IntValue > 0 &&
             LuminaGetter.TryGetRow<EventItem>((uint)values.Parameters[0].IntValue, out _))
@@ -264,7 +264,7 @@ public sealed unsafe partial class AutoQuestItem
             return;
 
         var now = Environment.TickCount64;
-        if (now - lastRequestActionTick < ActionCooldownMs)
+        if (now - lastRequestActionTick < ACTION_COOLDOWN_MS)
             return;
 
         var addonPtr = (nint)addon;
@@ -302,10 +302,10 @@ public sealed unsafe partial class AutoQuestItem
                 req.WantMateriaFilledSlots != 0 || req.WantMateriaIds.ContainsAnyExcept((ushort)0))
                 return;
 
-            var baseItemID = req.ItemId is >= HQItemOffset and < KeyItemOffset
-                ? req.ItemId - HQItemOffset
+            var baseItemID = req.ItemId is >= HQ_ITEM_OFFSET and < KEY_ITEM_OFFSET
+                ? req.ItemId - HQ_ITEM_OFFSET
                 : req.ItemId;
-            var requireHQ = req.WantHQ || req.ItemId is >= HQItemOffset and < KeyItemOffset;
+            var requireHQ = req.WantHQ || req.ItemId is >= HQ_ITEM_OFFSET and < KEY_ITEM_OFFSET;
 
             var slotState = handIn->GetInventorySlot(i);
             if (QuestAddonHelpers.MatchesHandOverRequirement(slotState, baseItemID, req.RequiredQuantity, requireHQ))
@@ -560,7 +560,7 @@ public sealed unsafe partial class AutoQuestItem
     }
 
     private static uint NormalizeQuestID(uint id) =>
-        id is > 0 and < QuestIDNormalizationMask ? id | QuestIDNormalizationMask : id;
+        id is > 0 and < QUEST_ID_NORMALIZATION_MASK ? id | QUEST_ID_NORMALIZATION_MASK : id;
 
     public sealed class Settings
     {

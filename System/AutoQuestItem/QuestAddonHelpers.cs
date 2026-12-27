@@ -16,11 +16,25 @@ internal static unsafe class QuestAddonHelpers
         AtkComponentButton* button
     )
     {
-        if (addon == null || button == null || !button->IsEnabled || button->AtkComponentBase.OwnerNode == null)
+        if (addon == null || button == null || !button->IsEnabled ||
+            button->AtkComponentBase.OwnerNode == null || !button->AtkComponentBase.OwnerNode->AtkResNode.IsVisible())
             return false;
 
         var node = button->AtkComponentBase.OwnerNode;
-        var registered = node->AtkResNode.AtkEventManager.Event;
+        var listener = &addon->AtkEventListener;
+        AtkEvent* registered = null;
+        var count = 0;
+        for (var current = node->AtkResNode.AtkEventManager.Event;
+             current != null && count < 64;
+             current = current->NextEvent, count++)
+        {
+            if (current->Listener == listener && current->State.EventType == AtkEventType.ButtonClick)
+            {
+                registered = current;
+                break;
+            }
+        }
+
         if (registered == null)
             return false;
 

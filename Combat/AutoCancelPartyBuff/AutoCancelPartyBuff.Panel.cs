@@ -13,7 +13,7 @@ public sealed partial class AutoCancelPartyBuff
     private static class Panel
     {
         private static readonly ZoneProfilePanel<CancelProfile> SharedPanel = new(
-            FirstProfileID,
+            FIRST_PROFILE_ID,
             "##autoCancelPartyBuffProfile",
             "##autoCancelPartyBuffProfileRename",
             "##autoCancelPartyBuffZoneSearch",

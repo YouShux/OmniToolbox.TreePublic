@@ -393,7 +393,7 @@ public sealed partial class FrameOptimization
                 CheckResult(api.ForceLegacyScaleFactors(created, 1), "xessForceLegacyScaleFactors", isD3D12: false);
 
                 OldDriverWarning = api.IsOptimalDriver(created) == RESULT_WARNING_OLD_DRIVER;
-                if (OldDriverWarning)
+                if (OldDriverWarning && IsDebugLogEnabled)
                 {
                     DalamudServices.PluginLog.Information("[FrameOptimization] Intel XeSS reported an outdated graphics driver; updating Intel Arc Graphics driver is recommended.");
                 }
@@ -448,7 +448,7 @@ public sealed partial class FrameOptimization
             {
                 DalamudServices.PluginLog.Warning($"[FrameOptimization] XeSS: {text}");
             }
-            else
+            else if (IsDebugLogEnabled)
             {
                 DalamudServices.PluginLog.Debug($"[FrameOptimization] XeSS: {text}");
             }

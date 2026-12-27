@@ -16,7 +16,7 @@ namespace OmniToolbox.TreePublic;
 [ModuleApiVersion(1)]
 public sealed class AutoSwitchVnavmesh(AutoSwitchVnavmesh.Settings config) : OmniModuleBase
 {
-    private const string SetupConfirmPopupID = "##autoSwitchVnavmeshSetupConfirm";
+    private const string SETUP_CONFIRM_POPUP_ID = "##autoSwitchVnavmeshSetupConfirm";
 
     private readonly DalamudVnavmeshBridge bridge = new();
 
@@ -167,7 +167,7 @@ public sealed class AutoSwitchVnavmesh(AutoSwitchVnavmesh.Settings config) : Omn
         ImGui.TextUnformatted(activeStatus);
 
         if (openSetupConfirm)
-            ImGui.OpenPopup(SetupConfirmPopupID);
+            ImGui.OpenPopup(SETUP_CONFIRM_POPUP_ID);
         DrawSetupConfirmation();
 
         ImGui.Spacing();
@@ -232,7 +232,7 @@ public sealed class AutoSwitchVnavmesh(AutoSwitchVnavmesh.Settings config) : Omn
             MathF.Max(maxLineWidth, actionsSize.X) + ImGui.GetStyle().WindowPadding.X * 2f));
         OmniControls.SetNextAutoResizeWindowSizeConstraints(new Vector2(width, 1f), new Vector2(width, viewportSize.Y));
         using var background = ImRaii.PushColor(ImGuiCol.PopupBg, OmniTheme.Tokens.Surface);
-        using var popup = ImRaii.Popup(SetupConfirmPopupID, ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoSavedSettings);
+        using var popup = ImRaii.Popup(SETUP_CONFIRM_POPUP_ID, ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoSavedSettings);
         if (!popup)
             return;
 

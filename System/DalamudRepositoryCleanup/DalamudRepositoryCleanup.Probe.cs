@@ -19,7 +19,7 @@ internal sealed record RepositoryProbeResult(RepositoryProbeStatus Status, int H
 
 internal static class RepositoryCleanupProbe
 {
-    private const int Concurrency = 6;
+    private const int CONCURRENCY = 6;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(12);
 
     public static async Task<IReadOnlyDictionary<string, RepositoryProbeResult>> ProbeAsync(
@@ -39,10 +39,10 @@ internal static class RepositoryCleanupProbe
         handler.AutomaticDecompression = DecompressionMethods.All;
         handler.ConnectTimeout = TimeSpan.FromSeconds(10);
         handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5);
-        handler.MaxConnectionsPerServer = Concurrency;
+        handler.MaxConnectionsPerServer = CONCURRENCY;
         using var client = new HttpClient(handler);
         client.Timeout = Timeout.InfiniteTimeSpan;
-        using var gate = new SemaphoreSlim(Concurrency, Concurrency);
+        using var gate = new SemaphoreSlim(CONCURRENCY, CONCURRENCY);
         var results = new ConcurrentDictionary<string, RepositoryProbeResult>(StringComparer.OrdinalIgnoreCase);
         var tasks = targets.Select(async target =>
         {

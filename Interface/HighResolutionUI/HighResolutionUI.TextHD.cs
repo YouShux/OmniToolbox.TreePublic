@@ -22,8 +22,9 @@ public sealed unsafe partial class HighResolutionUI
 
     private readonly record struct UldTraversalWorkItem(nint Pointer, int Depth, bool IsULDManager);
 
-    private static readonly CompSig AtkTextNodeSetTextSignature   = new("E8 ?? ?? ?? ?? 33 F6 0F B7 D6");
-    private static readonly CompSig AtkTextNodeSetNumberSignature = new("E8 ?? ?? ?? ?? 8D 4E 5A");
+    private static readonly CompSig AtkTextNodeSetTextSignature        = new("E8 ?? ?? ?? ?? 33 F6 0F B7 D6");
+    private static readonly CompSig AtkTextNodeSetNumberSignature      = new("E8 ?? ?? ?? ?? 8D 4E 5A");
+    private static readonly CompSig AtkTextNodeBuildFontCacheSignature = new("48 85 C9 0F 84 ?? ?? ?? ?? 56 48 83 EC 20 48 89 5C 24 30 48 8B F1 0F B7 89 ?? ?? ?? ??");
     private delegate void AtkTextNodeSetTextDelegate(AtkTextNode* node, byte* text);
     private delegate void AtkTextNodeSetNumberDelegate
     (
@@ -34,8 +35,10 @@ public sealed unsafe partial class HighResolutionUI
         byte         digits,
         byte         addZeroPadding
     );
-    private Hook<AtkTextNodeSetTextDelegate>?   AtkTextNodeSetTextHook;
-    private Hook<AtkTextNodeSetNumberDelegate>? AtkTextNodeSetNumberHook;
+    private delegate void AtkTextNodeBuildFontCacheDelegate(AtkTextNode* node);
+    private Hook<AtkTextNodeSetTextDelegate>?        AtkTextNodeSetTextHook;
+    private Hook<AtkTextNodeSetNumberDelegate>?      AtkTextNodeSetNumberHook;
+    private Hook<AtkTextNodeBuildFontCacheDelegate>? AtkTextNodeBuildFontCacheHook;
 
     private readonly HashSet<nint>               modifiedTextNodes  = [];
     private readonly HashSet<nint>               visitedAddons      = [];
@@ -56,7 +59,7 @@ public sealed unsafe partial class HighResolutionUI
         }
     }
 
-    private void StopTextHD(bool restoreNodes)
+    private void StopTextHD(bool restoreNodes, bool keepBuildFontCacheGuard = false)
     {
         if (AtkTextNodeSetTextHook is not null)
         {
@@ -70,12 +73,26 @@ public sealed unsafe partial class HighResolutionUI
             AtkTextNodeSetNumberHook = null;
         }
 
+        if (!keepBuildFontCacheGuard)
+        {
+            DisposeBuildFontCacheHook();
+        }
+
         if (restoreNodes && modifiedTextNodes.Count > 0)
         {
             RestoreModifiedTextNodes();
         }
 
         modifiedTextNodes.Clear();
+    }
+
+    private void DisposeBuildFontCacheHook()
+    {
+        if (AtkTextNodeBuildFontCacheHook is not null)
+        {
+            AtkTextNodeBuildFontCacheHook.Dispose();
+            AtkTextNodeBuildFontCacheHook = null;
+        }
     }
 
     private void EnsureAtkTextNodeHooks()
@@ -113,6 +130,76 @@ public sealed unsafe partial class HighResolutionUI
                 AtkTextNodeSetNumberHook = hook;
             }
         }
+
+        if (AtkTextNodeBuildFontCacheHook is null)
+        {
+            var buildCacheAddr = AtkTextNode.Addresses.BuildFontCache.Value;
+            if (buildCacheAddr == 0)
+            {
+                buildCacheAddr = AtkTextNodeBuildFontCacheSignature.ScanText();
+            }
+
+            if (buildCacheAddr != 0)
+            {
+                var hook = DService.Instance().Hook.HookFromAddress<AtkTextNodeBuildFontCacheDelegate>(buildCacheAddr, AtkTextNodeBuildFontCacheDetour);
+                hook.Enable();
+                AtkTextNodeBuildFontCacheHook = hook;
+            }
+        }
+    }
+
+    private void AtkTextNodeBuildFontCacheDetour(AtkTextNode* node)
+    {
+        if (node == null)
+        {
+            return;
+        }
+
+        var stage = AtkStage.Instance();
+        var fontMgr = stage == null ? null : (byte*)stage->AtkFontManager;
+        // 字库异步重载期 FontSet+0x268 就绪位为 0 或字槽未就绪时，原生 0x655A50 提前退出且不清零 CacheBuilder+0x64 旧计数，
+        // 会写入全零槽位并在同帧 0x64B560 恢复就绪位后由 NamePlate 烘焙触发 +64FC2E 空指针崩溃。
+        if (ShouldSkipFontCacheBuild(
+                fontMgr,
+                node,
+                IsFontReloadPending || postStopRefreshSubscribed,
+                FontPackFiles.IsChineseFontArchitecture(),
+                fontRendererLayout.StateFlagsOff))
+        {
+            if (node->FontCacheHandle != 0)
+            {
+                node->FreeFontCache();
+            }
+
+            return;
+        }
+
+        AtkTextNodeBuildFontCacheHook!.Original(node);
+    }
+
+    internal static bool ShouldSkipFontCacheBuild
+    (
+        byte*        fontMgr,
+        AtkTextNode* node,
+        bool         reloadPending,
+        bool         isChineseArch,
+        int          stateFlagsOffset
+    )
+    {
+        if (reloadPending || node == null || !FontLoaderService.AreNativeFontsReadyCore(fontMgr, isChineseArch))
+        {
+            return true;
+        }
+
+        var fontSetsBase = *(byte**)fontMgr;
+        var fontType = (node->AlignmentFontType >> 4) & 0x0F;
+        if (fontSetsBase == null || fontType >= FONT_RENDERER_COUNT || !IsPlausibleFontRendererOffset(stateFlagsOffset))
+        {
+            return true;
+        }
+
+        var fontSet = fontSetsBase + fontType * FONT_RENDERER_STRIDE;
+        return (*(fontSet + stateFlagsOffset) & FONT_RENDERER_READY_MASK) == 0;
     }
 
     private void AtkTextNodeSetTextDetour(AtkTextNode* node, byte* text)

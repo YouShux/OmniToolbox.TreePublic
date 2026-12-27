@@ -497,8 +497,11 @@ public sealed partial class FrameOptimization
                 context = created;
                 var provider = QueryProviderName(created);
                 ActiveLabel = !string.IsNullOrEmpty(provider) ? $"FSR {provider}" : "FSR FG";
-                DalamudServices.PluginLog.Information(
-                    $"[FrameOptimization] AMD FidelityFX Frame Generation initialized ({ActiveLabel}, display={displayWidth}x{displayHeight}, maxRender={maxRenderWidth}x{maxRenderHeight}).");
+                if (IsDebugLogEnabled)
+                {
+                    DalamudServices.PluginLog.Information(
+                        $"[FrameOptimization] AMD FidelityFX Frame Generation initialized ({ActiveLabel}, display={displayWidth}x{displayHeight}, maxRender={maxRenderWidth}x{maxRenderHeight}).");
+                }
             }
             catch
             {
@@ -867,8 +870,11 @@ public sealed partial class FrameOptimization
                 var version = NvNgxD3D12Runtime.ResolveDLSSGVersion();
                 var sm86Tag = NvNgxD3D12Runtime.IsSm86ProxyLoaded() ? " · SM86" : string.Empty;
                 ActiveLabel = version.Length > 0 ? $"DLSS FG {version}{sm86Tag}" : $"DLSS FG{sm86Tag}";
-                DalamudServices.PluginLog.Information(
-                    $"[FrameOptimization] NVIDIA DLSS Frame Generation initialized ({ActiveLabel}, display={displayWidth}x{displayHeight}, maxRender={maxRenderWidth}x{maxRenderHeight}, maxMultiplier={1 + MaxGeneratedFrames}x).");
+                if (IsDebugLogEnabled)
+                {
+                    DalamudServices.PluginLog.Information(
+                        $"[FrameOptimization] NVIDIA DLSS Frame Generation initialized ({ActiveLabel}, display={displayWidth}x{displayHeight}, maxRender={maxRenderWidth}x{maxRenderHeight}, maxMultiplier={1 + MaxGeneratedFrames}x).");
+                }
             }
             catch
             {

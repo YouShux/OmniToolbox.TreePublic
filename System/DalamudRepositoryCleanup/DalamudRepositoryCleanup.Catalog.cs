@@ -1,7 +1,9 @@
 using System.Collections;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Dalamud.Plugin;
+using TreeTools.Dalamud;
 
 namespace OmniToolbox.TreePublic;
 
@@ -41,34 +43,23 @@ internal sealed record InstalledPluginSnapshot(string InternalName, string Sourc
 
 internal sealed class DalamudRepositoryCatalog
 {
-    private const BindingFlags InstanceFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    private const BindingFlags INSTANCE_FLAGS = DalamudPluginInternals.INSTANCE_FLAGS;
+
+    private static readonly Lock MetadataLock = new();
     private static readonly string[] ProtectedRepositoryURLs =
     [
         "https://dalamud.youshuomni.com/Pluginmaster.json"
     ];
 
-    private Type? configurationType;
-    private object? configuration;
-    private IList? repositoryList;
-    private Type? repositorySettingsType;
-    private PropertyInfo? repositoryURLProperty;
-    private PropertyInfo? repositoryEnabledProperty;
-    private MethodInfo? queueSave;
+    private static ConfigurationMetadata?      cachedConfigMetadata;
+    private static SettingsRepositoryMetadata? cachedSettingsMetadata;
+    private static FieldInfo?                  cachedWindowTabsField;
+    private static FieldInfo?                  cachedTabRepoListField;
 
-    private Type? managerType;
-    private object? manager;
-    private PropertyInfo? repositoriesProperty;
-    private PropertyInfo? repositoryMasterURLProperty;
-    private PropertyInfo? repositoryIsThirdPartyProperty;
-    private PropertyInfo? repositoryStateProperty;
-    private PropertyInfo? repositoryPluginMasterProperty;
-
-    private PropertyInfo? internalNameProperty;
-    private PropertyInfo? assemblyVersionProperty;
-    private PropertyInfo? installURLProperty;
-    private PropertyInfo? updateURLProperty;
-    private PropertyInfo? repositoryURLPropertyOnManifest;
-    private MethodInfo? setRepositoriesMethod;
+    private ConfigurationMetadata?  configMetadata;
+    private object?                 configuration;
+    private IList?                  repositoryList;
+    private DalamudPluginInternals? internals;
 
     public List<RepositoryState> ReadStates(out string? error)
     {
@@ -79,6 +70,7 @@ internal sealed class DalamudRepositoryCatalog
 
         try
         {
+            var metadata = configMetadata!;
             var protectedRepositoryURLs = GetProtectedRepositoryURLs();
             for (var index = 0; index < repositoryList!.Count; index++)
             {
@@ -86,14 +78,14 @@ internal sealed class DalamudRepositoryCatalog
                 if (entry is null)
                     continue;
 
-                var url = repositoryURLProperty?.GetValue(entry) as string;
+                var url = metadata.RepositoryURLProperty?.GetValue(entry) as string;
                 if (string.IsNullOrWhiteSpace(url))
                     continue;
 
                 result.Add(new()
                 {
                     URL = url,
-                    IsEnabled = repositoryEnabledProperty?.GetValue(entry) as bool? == true,
+                    IsEnabled = metadata.RepositoryEnabledProperty?.GetValue(entry) as bool? == true,
                     Index = index,
                     IsProtected = protectedRepositoryURLs.Contains(NormalizeURL(url))
                 });
@@ -117,7 +109,7 @@ internal sealed class DalamudRepositoryCatalog
         try
         {
             var protectedRepositoryURLs = GetProtectedRepositoryURLs();
-            if (repositoriesProperty?.GetValue(manager) is not IEnumerable repositories)
+            if (internals!.ReposProperty?.GetValue(internals.PluginManager) is not IEnumerable repositories)
             {
                 error = "Dalamud returned no repository collection.";
                 return result;
@@ -125,40 +117,40 @@ internal sealed class DalamudRepositoryCatalog
 
             foreach (var repository in repositories)
             {
-                if (repository is null || repositoryStateProperty!.GetValue(repository)?.ToString() != "Success")
+                if (repository is null || internals.RepoStateProperty!.GetValue(repository)?.ToString() != "Success")
                     continue;
 
-                var url = repositoryMasterURLProperty?.GetValue(repository) as string;
+                var url = internals.RepoMasterURLProperty?.GetValue(repository) as string;
                 if (string.IsNullOrWhiteSpace(url))
                     continue;
 
                 var plugins = new List<RepositoryPluginSnapshot>();
-                if (repositoryPluginMasterProperty?.GetValue(repository) is IEnumerable manifests)
+                if (internals.RepoPluginMasterProperty?.GetValue(repository) is IEnumerable manifests)
                 {
                     foreach (var manifest in manifests)
                     {
                         if (manifest is null)
                             continue;
 
-                        var internalName = internalNameProperty?.GetValue(manifest) as string;
+                        var internalName = internals.RemoteInternalNameProperty?.GetValue(manifest) as string;
                         if (string.IsNullOrWhiteSpace(internalName))
                             continue;
 
-                        var version = assemblyVersionProperty?.GetValue(manifest) as Version;
+                        var version = internals.RemoteAssemblyVersionProperty?.GetValue(manifest) as Version;
                         plugins.Add(new(
                             internalName,
                             version,
                             version?.ToString() ?? string.Empty,
-                            installURLProperty?.GetValue(manifest) as string ?? string.Empty,
-                            updateURLProperty?.GetValue(manifest) as string ?? string.Empty,
-                            repositoryURLPropertyOnManifest?.GetValue(manifest) as string ?? string.Empty));
+                            internals.RemoteDownloadLinkInstallProperty?.GetValue(manifest) as string ?? string.Empty,
+                            internals.RemoteDownloadLinkUpdateProperty?.GetValue(manifest) as string ?? string.Empty,
+                            internals.RemoteRepoURLProperty?.GetValue(manifest) as string ?? string.Empty));
                     }
                 }
 
                 result.Add(new(
                     url,
-                    (repositoryIsThirdPartyProperty is null ||
-                     repositoryIsThirdPartyProperty.GetValue(repository) as bool? == true) &&
+                    (internals.RepoIsThirdPartyProperty is null ||
+                     internals.RepoIsThirdPartyProperty.GetValue(repository) as bool? == true) &&
                     !protectedRepositoryURLs.Contains(NormalizeURL(url)),
                     plugins));
             }
@@ -182,13 +174,10 @@ internal sealed class DalamudRepositoryCatalog
                 if (plugin is null)
                     continue;
 
-                var manifest = plugin.GetType().GetProperty("Manifest", InstanceFlags)?.GetValue(plugin)
-                    ?? throw new InvalidOperationException($"Installed manifest is unavailable: {plugin.InternalName}");
-                var sourceProperty = manifest.GetType().GetProperty("InstalledFromUrl", InstanceFlags)
-                    ?? throw new InvalidOperationException("InstalledFromUrl is unavailable.");
+                var sourceURL = DalamudPluginInternals.GetInstalledFromURL(plugin);
                 if (string.IsNullOrWhiteSpace(plugin.InternalName))
                     throw new InvalidOperationException("An installed plugin has no InternalName.");
-                result.Add(new(plugin.InternalName, NormalizeURL(sourceProperty.GetValue(manifest) as string)));
+                result.Add(new(plugin.InternalName, NormalizeURL(sourceURL)));
             }
         }
         catch (Exception exception)
@@ -208,11 +197,12 @@ internal sealed class DalamudRepositoryCatalog
 
         try
         {
+            var urlProperty = configMetadata!.RepositoryURLProperty;
             var changed = 0;
             for (var index = repositoryList!.Count - 1; index >= 0; index--)
             {
                 var entry = repositoryList[index];
-                if (entry is null || repositoryURLProperty?.GetValue(entry) is not string url ||
+                if (entry is null || urlProperty?.GetValue(entry) is not string url ||
                     !targets.Contains(NormalizeURL(url)))
                     continue;
 
@@ -237,6 +227,9 @@ internal sealed class DalamudRepositoryCatalog
 
         try
         {
+            var metadata = configMetadata!;
+            var urlProperty = metadata.RepositoryURLProperty;
+            var enabledProperty = metadata.RepositoryEnabledProperty;
             var snapshot = states.ToArray();
             var lookup = snapshot
                 .GroupBy(static state => NormalizeURL(state.URL), StringComparer.OrdinalIgnoreCase)
@@ -246,7 +239,7 @@ internal sealed class DalamudRepositoryCatalog
             var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in repositoryList!)
             {
-                if (entry is null || repositoryURLProperty?.GetValue(entry) is not string url)
+                if (entry is null || urlProperty?.GetValue(entry) is not string url)
                     continue;
 
                 var key = NormalizeURL(url);
@@ -254,14 +247,14 @@ internal sealed class DalamudRepositoryCatalog
                     existing.Add(key);
                 if (!lookup.TryGetValue(key, out var state))
                     continue;
-                if ((repositoryEnabledProperty?.GetValue(entry) as bool? == true) == state.IsEnabled)
+                if ((enabledProperty?.GetValue(entry) as bool? == true) == state.IsEnabled)
                     continue;
 
-                repositoryEnabledProperty?.SetValue(entry, state.IsEnabled);
+                enabledProperty?.SetValue(entry, state.IsEnabled);
                 changed++;
             }
 
-            if (repositorySettingsType is null || repositoryURLProperty is null || repositoryEnabledProperty is null)
+            if (urlProperty is null || enabledProperty is null)
                 throw new InvalidOperationException("ThirdPartyRepoSettings members are unavailable.");
 
             foreach (var state in snapshot.OrderBy(static state => state.Index))
@@ -270,10 +263,10 @@ internal sealed class DalamudRepositoryCatalog
                 if (key.Length == 0 || !existing.Add(key))
                     continue;
 
-                var entry = Activator.CreateInstance(repositorySettingsType)
+                var entry = Activator.CreateInstance(metadata.RepositorySettingsType)
                             ?? throw new InvalidOperationException("Could not create ThirdPartyRepoSettings.");
-                repositoryURLProperty.SetValue(entry, state.URL);
-                repositoryEnabledProperty.SetValue(entry, state.IsEnabled);
+                urlProperty.SetValue(entry, state.URL);
+                enabledProperty.SetValue(entry, state.IsEnabled);
                 repositoryList.Insert(Math.Clamp(state.Index, 0, repositoryList.Count), entry);
                 changed++;
             }
@@ -295,7 +288,8 @@ internal sealed class DalamudRepositoryCatalog
 
         try
         {
-            if (queueSave is null)
+            var metadata = configMetadata!;
+            if (metadata.QueueSaveMethod is null)
             {
                 error = "DalamudConfiguration.QueueSave is unavailable.";
                 return false;
@@ -321,7 +315,7 @@ internal sealed class DalamudRepositoryCatalog
 
                 // 仅同步本次变更，保留设置页内其他尚未保存的库链编辑。
                 foreach (var entry in currentSettingsList)
-                    if (entry is not null && repositoryURLProperty!.GetValue(entry) is string url &&
+                    if (entry is not null && metadata.RepositoryURLProperty!.GetValue(entry) is string url &&
                         !changedURLs.Contains(NormalizeURL(url)))
                         settingsList.Add(entry);
 
@@ -330,15 +324,15 @@ internal sealed class DalamudRepositoryCatalog
                     if (!changedURLs.Contains(NormalizeURL(state.URL)))
                         continue;
 
-                    var entry = Activator.CreateInstance(repositorySettingsType!)
+                    var entry = Activator.CreateInstance(metadata.RepositorySettingsType)
                         ?? throw new InvalidOperationException("Could not create ThirdPartyRepoSettings.");
-                    repositoryURLProperty!.SetValue(entry, state.URL);
-                    repositoryEnabledProperty!.SetValue(entry, state.IsEnabled);
+                    metadata.RepositoryURLProperty!.SetValue(entry, state.URL);
+                    metadata.RepositoryEnabledProperty!.SetValue(entry, state.IsEnabled);
                     settingsList.Insert(Math.Clamp(state.Index, 0, settingsList.Count), entry);
                 }
             }
 
-            queueSave.Invoke(configuration, null);
+            metadata.QueueSaveMethod.Invoke(configuration, null);
             if (settingsList is not null)
                 settingsListField!.SetValue(settingsTab, settingsList);
             return true;
@@ -358,7 +352,7 @@ internal sealed class DalamudRepositoryCatalog
 
         try
         {
-            var result = setRepositoriesMethod?.Invoke(manager, [true]) as Task;
+            var result = internals!.SetPluginReposMethod?.Invoke(internals.PluginManager, [true]) as Task;
             if (result is null)
                 error = "Dalamud did not return a repository reload task.";
             return result;
@@ -410,18 +404,38 @@ internal sealed class DalamudRepositoryCatalog
 
     private static (object Tab, FieldInfo ListField, IList Repositories) GetSettingsRepositories()
     {
-        var interfaceType = typeof(IDalamudPluginInterface).Assembly.GetType("Dalamud.Interface.Internal.DalamudInterface", true)!;
-        var dalamudInterface = DalamudServices.PluginInterface.GetService(interfaceType)
+        var metadata = GetOrCreateSettingsMetadata();
+        var dalamudInterface = DalamudPluginInternals.GetInternalService("Dalamud.Interface.Internal.DalamudInterface")
+            ?? DalamudServices.PluginInterface.GetService(metadata.InterfaceType)
             ?? throw new InvalidOperationException("DalamudInterface is unavailable.");
-        var window = interfaceType.GetField("settingsWindow", InstanceFlags)?.GetValue(dalamudInterface)
+        var window = metadata.SettingsWindowField?.GetValue(dalamudInterface)
             ?? throw new InvalidOperationException("Dalamud settings window is unavailable.");
-        var tabs = window.GetType().GetField("tabs", InstanceFlags)?.GetValue(window) as IEnumerable
+        var tabsField = metadata.WindowTabsField
+            ?? (cachedWindowTabsField ??= window.GetType().GetField("tabs", INSTANCE_FLAGS));
+        var tabs = tabsField?.GetValue(window) as IEnumerable
             ?? throw new InvalidOperationException("Dalamud settings tabs are unavailable.");
-        var tab = tabs.Cast<object>().FirstOrDefault(static tab =>
-            tab.GetType().FullName == "Dalamud.Interface.Internal.Windows.Settings.Tabs.SettingsTabPlugin")
+
+        object? matchedTab = null;
+        foreach (var candidate in tabs)
+        {
+            if (candidate is null)
+                continue;
+
+            var isPluginTab = metadata.SettingsTabPluginType is not null
+                ? metadata.SettingsTabPluginType.IsInstanceOfType(candidate)
+                : candidate.GetType().FullName == "Dalamud.Interface.Internal.Windows.Settings.Tabs.SettingsTabPlugin";
+            if (isPluginTab)
+            {
+                matchedTab = candidate;
+                break;
+            }
+        }
+
+        var tab = matchedTab
             ?? throw new InvalidOperationException("Dalamud plugin settings tab is unavailable.");
-        var listField = tab.GetType().GetField("repoList", InstanceFlags)
-            ?? tab.GetType().GetField("thirdRepoList", InstanceFlags)
+        var listField = metadata.TabRepositoryListField
+            ?? (cachedTabRepoListField ??= tab.GetType().GetField("repoList", INSTANCE_FLAGS)
+                ?? tab.GetType().GetField("thirdRepoList", INSTANCE_FLAGS))
             ?? throw new InvalidOperationException("Dalamud settings repository list is unavailable.");
         var repositories = listField.GetValue(tab) as IList
             ?? throw new InvalidOperationException("Dalamud settings repository list is unavailable.");
@@ -433,22 +447,13 @@ internal sealed class DalamudRepositoryCatalog
         error = null;
         try
         {
-            var dal = typeof(IDalamudPluginInterface).Assembly;
-            configurationType ??= dal.GetType("Dalamud.Configuration.Internal.DalamudConfiguration", true);
-            var serviceType = dal.GetType("Dalamud.Service`1", true)!.MakeGenericType(configurationType!);
-            configuration = serviceType.GetMethod("Get", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null)
-                ?.Invoke(null, null) ?? throw new InvalidOperationException("DalamudConfiguration is unavailable.");
-            repositoryList = (configurationType!.GetProperty("RepoList", InstanceFlags)
-                              ?? configurationType.GetProperty("ThirdRepoList", InstanceFlags))?.GetValue(configuration) as IList
+            var metadata = GetOrCreateConfigurationMetadata();
+            configuration = DalamudPluginInternals.GetInternalService("Dalamud.Configuration.Internal.DalamudConfiguration")
+                ?? throw new InvalidOperationException("DalamudConfiguration is unavailable.");
+            repositoryList = metadata.RepositoryListProperty?.GetValue(configuration) as IList
                 ?? throw new InvalidOperationException("RepoList is unavailable.");
-            queueSave = configurationType.GetMethod("QueueSave", InstanceFlags);
-
-            repositorySettingsType = dal.GetType("Dalamud.Configuration.Internal.PluginRepoSettings", false)
-                                     ?? dal.GetType("Dalamud.Configuration.ThirdPartyRepoSettings", false)
-                                     ?? dal.GetType("Dalamud.Configuration.Internal.ThirdPartyRepoSettings", true);
-            repositoryURLProperty = repositorySettingsType!.GetProperty("Url", InstanceFlags);
-            repositoryEnabledProperty = repositorySettingsType.GetProperty("IsEnabled", InstanceFlags);
-            return repositoryURLProperty is not null && repositoryEnabledProperty is not null;
+            configMetadata = metadata;
+            return metadata.RepositoryURLProperty is not null && metadata.RepositoryEnabledProperty is not null;
         }
         catch (Exception exception)
         {
@@ -459,82 +464,154 @@ internal sealed class DalamudRepositoryCatalog
 
     private HashSet<string> GetProtectedRepositoryURLs()
     {
-        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var url in ProtectedRepositoryURLs)
-            Add(url);
-
-        if (configuration is not null && configurationType is not null)
+        var metadata = configMetadata ?? GetOrCreateConfigurationMetadata();
+        var keys = new HashSet<string>(metadata.StaticProtectedRepositoryURLs, StringComparer.OrdinalIgnoreCase);
+        if (configuration is not null)
         {
-            foreach (var name in (string[])["MigratedFromMainRepoUrl", "LegacyMainRepoUrl", "MainRepoUrl"])
+            foreach (var property in metadata.MainRepoURLProperties)
             {
-                if (configurationType.GetProperty(name, InstanceFlags)?.GetValue(configuration) is string url)
-                    Add(url);
-            }
-        }
-
-        var repositoryType = typeof(IDalamudPluginInterface).Assembly.GetType(
-            "Dalamud.Plugin.Internal.Types.PluginRepository", false);
-        if (repositoryType is not null)
-        {
-            foreach (var name in (string[])["DEFAULT_SOIL_REPO_URL", "MainRepoUrl"])
-            {
-                var field = repositoryType.GetField(name,
-                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                if (field is { IsLiteral: true } && field.GetRawConstantValue() is string url)
-                    Add(url);
+                if (property.GetValue(configuration) is string url)
+                {
+                    var key = NormalizeURL(url);
+                    if (key.Length > 0)
+                        keys.Add(key);
+                }
             }
         }
 
         return keys;
-
-        void Add(string url)
-        {
-            var key = NormalizeURL(url);
-            if (key.Length > 0)
-                keys.Add(key);
-        }
     }
 
     private bool EnsureManager(out string? error)
     {
-        error = null;
-        if (manager is not null && repositoriesProperty is not null)
+        if (internals is not null)
+        {
+            error = null;
             return true;
-
-        try
-        {
-            var dal = typeof(IDalamudPluginInterface).Assembly;
-            managerType ??= dal.GetType("Dalamud.Plugin.Internal.PluginManager", true);
-            var serviceType = dal.GetType("Dalamud.Service`1", true)!.MakeGenericType(managerType!);
-            manager = serviceType.GetMethod("Get", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null)
-                ?.Invoke(null, null) ?? throw new InvalidOperationException("PluginManager is unavailable.");
-            repositoriesProperty = managerType!.GetProperty("Repos", InstanceFlags);
-            setRepositoriesMethod = managerType.GetMethod(
-                "SetPluginReposFromConfigAsync",
-                InstanceFlags,
-                null,
-                [typeof(bool)],
-                null);
-
-            var repositoryType = dal.GetType("Dalamud.Plugin.Internal.Types.PluginRepository", true);
-            repositoryMasterURLProperty = repositoryType!.GetProperty("PluginMasterUrl", InstanceFlags);
-            repositoryIsThirdPartyProperty = repositoryType.GetProperty("IsThirdParty", InstanceFlags);
-            repositoryStateProperty = repositoryType.GetProperty("State", InstanceFlags)
-                ?? throw new InvalidOperationException("PluginRepository.State is unavailable.");
-            repositoryPluginMasterProperty = repositoryType.GetProperty("PluginMaster", InstanceFlags);
-
-            var manifestType = dal.GetType("Dalamud.Plugin.Internal.Types.Manifest.RemotePluginManifest", true);
-            internalNameProperty = manifestType!.GetProperty("InternalName", InstanceFlags);
-            assemblyVersionProperty = manifestType.GetProperty("AssemblyVersion", InstanceFlags);
-            installURLProperty = manifestType.GetProperty("DownloadLinkInstall", InstanceFlags);
-            updateURLProperty = manifestType.GetProperty("DownloadLinkUpdate", InstanceFlags);
-            repositoryURLPropertyOnManifest = manifestType.GetProperty("RepoUrl", InstanceFlags);
-            return repositoriesProperty is not null && setRepositoriesMethod is not null;
         }
-        catch (Exception exception)
+
+        if (!DalamudPluginInternals.TryGet(out var resolved, out error))
+            return false;
+
+        if (resolved.RepoStateProperty is null)
         {
-            error = exception.GetBaseException().Message;
+            error = "PluginRepository.State is unavailable.";
             return false;
         }
+
+        if (resolved.ReposProperty is null || resolved.SetPluginReposMethod is null)
+            return false;
+
+        internals = resolved;
+        return true;
     }
+
+    private static ConfigurationMetadata GetOrCreateConfigurationMetadata()
+    {
+        if (cachedConfigMetadata is { } existing)
+            return existing;
+
+        lock (MetadataLock)
+        {
+            if (cachedConfigMetadata is { } initialized)
+                return initialized;
+
+            var dal = typeof(IDalamudPluginInterface).Assembly;
+            var configurationType = dal.GetType("Dalamud.Configuration.Internal.DalamudConfiguration", true)!;
+            var repositoryListProperty = configurationType.GetProperty("RepoList", INSTANCE_FLAGS)
+                ?? configurationType.GetProperty("ThirdRepoList", INSTANCE_FLAGS);
+            var queueSaveMethod = configurationType.GetMethod("QueueSave", INSTANCE_FLAGS);
+            var mainRepoURLProperties = ((string[])["MigratedFromMainRepoUrl", "LegacyMainRepoUrl", "MainRepoUrl"])
+                .Select(name => configurationType.GetProperty(name, INSTANCE_FLAGS))
+                .OfType<PropertyInfo>()
+                .ToArray();
+
+            var repositorySettingsType = dal.GetType("Dalamud.Configuration.Internal.PluginRepoSettings", false)
+                ?? dal.GetType("Dalamud.Configuration.ThirdPartyRepoSettings", false)
+                ?? dal.GetType("Dalamud.Configuration.Internal.ThirdPartyRepoSettings", true)!;
+            var repositoryURLProperty = repositorySettingsType.GetProperty("Url", INSTANCE_FLAGS);
+            var repositoryEnabledProperty = repositorySettingsType.GetProperty("IsEnabled", INSTANCE_FLAGS);
+
+            var staticProtected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var url in ProtectedRepositoryURLs)
+            {
+                var key = NormalizeURL(url);
+                if (key.Length > 0)
+                    staticProtected.Add(key);
+            }
+
+            var repositoryType = dal.GetType("Dalamud.Plugin.Internal.Types.PluginRepository", false);
+            if (repositoryType is not null)
+            {
+                foreach (var name in (string[])["DEFAULT_SOIL_REPO_URL", "MainRepoUrl"])
+                {
+                    var field = repositoryType.GetField(name, DalamudPluginInternals.STATIC_FLAGS);
+                    if (field is { IsLiteral: true } && field.GetRawConstantValue() is string url)
+                    {
+                        var key = NormalizeURL(url);
+                        if (key.Length > 0)
+                            staticProtected.Add(key);
+                    }
+                }
+            }
+
+            cachedConfigMetadata = new(
+                repositoryListProperty,
+                queueSaveMethod,
+                mainRepoURLProperties,
+                repositorySettingsType,
+                repositoryURLProperty,
+                repositoryEnabledProperty,
+                [.. staticProtected]);
+            return cachedConfigMetadata;
+        }
+    }
+
+    private static SettingsRepositoryMetadata GetOrCreateSettingsMetadata()
+    {
+        if (cachedSettingsMetadata is { } existing)
+            return existing;
+
+        lock (MetadataLock)
+        {
+            if (cachedSettingsMetadata is { } initialized)
+                return initialized;
+
+            var dal = typeof(IDalamudPluginInterface).Assembly;
+            var interfaceType = dal.GetType("Dalamud.Interface.Internal.DalamudInterface", true)!;
+            var settingsWindowField = interfaceType.GetField("settingsWindow", INSTANCE_FLAGS);
+            var windowTabsField = settingsWindowField?.FieldType.GetField("tabs", INSTANCE_FLAGS);
+            var settingsTabPluginType = dal.GetType("Dalamud.Interface.Internal.Windows.Settings.Tabs.SettingsTabPlugin", false);
+            var tabRepoListField = settingsTabPluginType?.GetField("repoList", INSTANCE_FLAGS)
+                ?? settingsTabPluginType?.GetField("thirdRepoList", INSTANCE_FLAGS);
+
+            cachedSettingsMetadata = new(
+                interfaceType,
+                settingsWindowField,
+                windowTabsField,
+                settingsTabPluginType,
+                tabRepoListField);
+            return cachedSettingsMetadata;
+        }
+    }
+
+    private sealed record ConfigurationMetadata
+    (
+        PropertyInfo?  RepositoryListProperty,
+        MethodInfo?    QueueSaveMethod,
+        PropertyInfo[] MainRepoURLProperties,
+        Type           RepositorySettingsType,
+        PropertyInfo?  RepositoryURLProperty,
+        PropertyInfo?  RepositoryEnabledProperty,
+        string[]       StaticProtectedRepositoryURLs
+    );
+
+    private sealed record SettingsRepositoryMetadata
+    (
+        Type       InterfaceType,
+        FieldInfo? SettingsWindowField,
+        FieldInfo? WindowTabsField,
+        Type?      SettingsTabPluginType,
+        FieldInfo? TabRepositoryListField
+    );
 }

@@ -452,7 +452,6 @@ public sealed partial class AntiCensorship
             }
         }
 
-        [System.Reflection.Obfuscation(Feature = "renaming", Exclude = false)]
         private static List<Rune> GetRunes(string text)
         {
             var runes = new List<Rune>(text.Length);

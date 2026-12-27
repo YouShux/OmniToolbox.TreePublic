@@ -60,7 +60,7 @@ public sealed partial class DesynthesisEnhancement
             if (WindowNode is not null)
                 WindowNode.ShowCloseButton = false;
 
-            const float checkboxGap = 12f;
+            const float CHECKBOX_GAP = 12f;
             var skipHQ = CreateCheckbox("Feature.DesynthesisEnhancement.SkipHQ", config.SkipHQ, value =>
             {
                 config.SkipHQ = value;
@@ -81,12 +81,12 @@ public sealed partial class DesynthesisEnhancement
             var normalQuality = CreateCheckbox("Feature.DesynthesisEnhancement.GuaranteeNQ", config.GuaranteeNQ,
                 value => config.GuaranteeNQ = value);
 
-            var firstRowWidth = skipHQ.Width + checkboxGap + confirm.Width + checkboxGap + excludeProtected.Width;
+            var firstRowWidth = skipHQ.Width + CHECKBOX_GAP + confirm.Width + CHECKBOX_GAP + excludeProtected.Width;
             var width = MathF.Ceiling(MathF.Max(firstRowWidth, normalQuality.Width));
             var position = ContentStartPosition;
             skipHQ.Position           = position;
-            confirm.Position          = position + new Vector2(skipHQ.Width + checkboxGap, 0f);
-            excludeProtected.Position = position + new Vector2(skipHQ.Width + checkboxGap + confirm.Width + checkboxGap, 0f);
+            confirm.Position          = position + new Vector2(skipHQ.Width + CHECKBOX_GAP, 0f);
+            excludeProtected.Position = position + new Vector2(skipHQ.Width + CHECKBOX_GAP + confirm.Width + CHECKBOX_GAP, 0f);
             normalQuality.Position    = position + new Vector2(0f, 32f);
             displayedRunning          = isRunning();
             startButton               = new()

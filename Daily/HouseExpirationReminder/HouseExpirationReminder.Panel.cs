@@ -76,7 +76,7 @@ public sealed partial class HouseExpirationReminder
                 config.WarnDays = Math.Clamp(
                     warnDays,
                     1,
-                    HouseExpirationReminder.AutoDemolitionDays);
+                    HouseExpirationReminder.AUTO_DEMOLITION_DAYS);
             }
 
             changed |= ImGui.IsItemDeactivatedAfterEdit();

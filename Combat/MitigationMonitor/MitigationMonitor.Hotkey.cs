@@ -26,6 +26,8 @@ public sealed partial class MitigationMonitor
 
         private bool capturing;
         private bool hotkeyHeld;
+        private bool updateRegistered;
+        private bool active;
 
         public Vector2 ModifierSettingSize => OmniControls.MeasureGroup([
             OmniTextMeasurements.Measure(OmniLoc.Get("Feature.MitigationMonitor.Hotkey.Modifier")),
@@ -41,12 +43,39 @@ public sealed partial class MitigationMonitor
 
         public void Register(FeatureLifetime lifetime)
         {
-            if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate))
+            active = true;
+            lifetime.Add(() =>
             {
-                throw new InvalidOperationException("Mitigation monitor hotkey registration failed.");
-            }
+                active = false;
+                UnregisterUpdate();
+            });
+            SyncRegistration();
+        }
 
-            lifetime.Add(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
+        private void SyncRegistration()
+        {
+            var shouldRegister = active && (config.HideHotkey != 0 || capturing);
+            if (shouldRegister == updateRegistered)
+                return;
+
+            if (shouldRegister)
+            {
+                if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate))
+                    throw new InvalidOperationException("Mitigation monitor hotkey registration failed.");
+                updateRegistered = true;
+            }
+            else
+            {
+                UnregisterUpdate();
+            }
+        }
+
+        private void UnregisterUpdate()
+        {
+            if (!updateRegistered)
+                return;
+            updateRegistered = false;
+            FrameworkManager.Instance().Unreg(OnFrameworkUpdate);
         }
 
         public bool DrawModifierSetting()
@@ -88,6 +117,7 @@ public sealed partial class MitigationMonitor
                     new(OmniTheme.Scale(128f), OmniTheme.SmallButtonSize().Y)))
             {
                 capturing = true;
+                SyncRegistration();
             }
 
             OmniControls.SameLineOrWrap(OmniControls.CompactButtonSize(OmniLoc.Get("Feature.MitigationMonitor.Hotkey.Clear")).X);
@@ -97,11 +127,13 @@ public sealed partial class MitigationMonitor
                 hotkeyHeld        = false;
                 config.HideHotkey = 0;
                 changed           = true;
+                SyncRegistration();
             }
 
             if (capturing)
             {
                 changed |= Capture();
+                SyncRegistration();
             }
 
             return changed;
@@ -111,6 +143,7 @@ public sealed partial class MitigationMonitor
         {
             capturing  = false;
             hotkeyHeld = false;
+            SyncRegistration();
         }
 
         public void ToggleVisibility()

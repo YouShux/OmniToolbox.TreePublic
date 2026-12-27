@@ -9,7 +9,7 @@ public sealed partial class AutoMemoryCleanup
     public override bool DrawSettings()
     {
         CollectCompletedCleanup();
-        RefreshSnapshot(force: false);
+        RequestSnapshotRefresh(force: false);
 
         var changed = false;
         var spacing = OmniTheme.Scale(12f);
@@ -17,11 +17,11 @@ public sealed partial class AutoMemoryCleanup
         var helpSize = OmniControls.HelpIconSize();
 
         DrawStatusSummary();
-        DrawSectionDivider();
+        OmniControls.SectionDivider();
         changed |= DrawPresetBar(spacing, helpSpacing, helpSize);
 
         var policy = config.ResolvePolicy();
-        if (!isElevated && (policy.Regions & SYSTEM_ALL_REGIONS) != 0)
+        if (!IsElevated && (policy.Regions & SYSTEM_ALL_REGIONS) != 0)
         {
             ImGui.Spacing();
             OmniControls.TextWrapped(OmniTheme.Tokens.Warning, Text("StatusAdminNotice"));
@@ -29,7 +29,7 @@ public sealed partial class AutoMemoryCleanup
 
         if (config.Preset == CleanupPreset.Custom)
         {
-            DrawSectionDivider();
+            OmniControls.SectionDivider();
             changed |= DrawCustomSettings(helpSpacing, helpSize);
         }
 
@@ -38,12 +38,12 @@ public sealed partial class AutoMemoryCleanup
 
     private void DrawStatusSummary()
     {
-        var snapshot = latestSnapshot;
+        var snapshot = LatestSnapshot;
         var processText = string.Format(
             Text("StatusProcess"),
             FormatBytes(snapshot.ProcessWorkingSetBytes),
             FormatBytes(snapshot.ManagedHeapBytes));
-        var adminText = isElevated ? Text("StatusAdminAvailable") : Text("StatusAdminUnavailable");
+        var adminText = IsElevated ? Text("StatusAdminAvailable") : Text("StatusAdminUnavailable");
         var systemText = string.Format(
             Text("StatusSystem"),
             snapshot.SystemLoadPercent,
@@ -209,13 +209,13 @@ public sealed partial class AutoMemoryCleanup
         ImGui.Spacing();
         changed |= DrawTriggerGrid(helpSpacing, helpSize);
 
-        DrawSectionDivider();
+        OmniControls.SectionDivider();
 
         OmniControls.SectionLabel(Text("GuardSection"));
         ImGui.Spacing();
         changed |= DrawGuardGrid(helpSpacing, helpSize);
 
-        DrawSectionDivider();
+        OmniControls.SectionDivider();
 
         OmniControls.SectionLabel(Text("RegionSection"));
         ImGui.Spacing();
@@ -434,7 +434,7 @@ public sealed partial class AutoMemoryCleanup
         OmniControls.SectionLabel(Text("RegionSystemSection"));
         ImGui.Spacing();
 
-        using (ImRaii.Disabled(!isElevated))
+        using (ImRaii.Disabled(!IsElevated))
         using (var systemTable = ImRaii.Table(
             "##autoMemSystemRegionTable",
             columns,
@@ -525,12 +525,5 @@ public sealed partial class AutoMemoryCleanup
         }
 
         return changed;
-    }
-
-    private static void DrawSectionDivider()
-    {
-        ImGui.Dummy(new Vector2(0f, OmniTheme.Scale(6f)));
-        ImGui.Separator();
-        ImGui.Dummy(new Vector2(0f, OmniTheme.Scale(6f)));
     }
 }

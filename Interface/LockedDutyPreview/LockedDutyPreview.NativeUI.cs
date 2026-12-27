@@ -62,9 +62,6 @@ public sealed partial class LockedDutyPreview
             if (WindowNode is not null)
                 WindowNode.ShowCloseButton = false;
 
-            var source = AddonHelper.GetByName("ContentsFinder");
-            if (source != null && source->WindowNode != null)
-                addon->SetScale(source->WindowNode->GetScale().X / AtkUnitBase.GetGlobalUIScale(), true);
             LockedDutyPreviewListItemNode.SetCallbacks(onExclude, onRestore, onWiki);
             summaryNode = new()
             {
@@ -109,6 +106,9 @@ public sealed partial class LockedDutyPreview
 
             ResizeContent();
             ApplyData();
+            var source = AddonHelper.GetByName("ContentsFinder");
+            if (source != null && source->IsVisible)
+                OmniNativeWindowAttachment.SyncBeside(this, addon, source, 2f, 0f);
         }
 
         protected override unsafe void OnUpdate(AtkUnitBase* addon)

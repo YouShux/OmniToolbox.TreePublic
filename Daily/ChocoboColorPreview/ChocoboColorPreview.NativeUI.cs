@@ -70,9 +70,6 @@ public sealed partial class ChocoboColorPreview
             if (WindowNode is not null)
                 WindowNode.ShowCloseButton = false;
 
-            var source = AddonHelper.GetByName("Buddy");
-            if (source != null && source->WindowNode != null)
-                addon->SetScale(source->WindowNode->GetScale().X / AtkUnitBase.GetGlobalUIScale(), true);
             currentLabelNode = new()
             {
                 String = OmniLoc.Get("Feature.ChocoboColorPreview.CurrentColor"),
@@ -166,6 +163,9 @@ public sealed partial class ChocoboColorPreview
 
             ResizeContent();
             ApplyData();
+            var source = AddonHelper.GetByName("Buddy");
+            if (source != null && source->IsVisible)
+                OmniNativeWindowAttachment.SyncBeside(this, addon, source, 4f, 0f, preferRight: true);
         }
 
         protected override unsafe void OnUpdate(AtkUnitBase* addon) {

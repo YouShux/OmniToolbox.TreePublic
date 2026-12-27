@@ -1463,9 +1463,9 @@ public sealed partial class FrameOptimization
             try
             {
                 var process = GetCurrentProcess();
-                const int initialCapacity = 1024;
-                const int maxModules = 4096;
-                var modules = new nint[initialCapacity];
+                const int INITIAL_CAPACITY = 1024;
+                const int MAX_MODULES = 4096;
+                var modules = new nint[INITIAL_CAPACITY];
                 uint bytesNeeded = 0U;
                 bool ok;
                 fixed (nint* ptr = modules)
@@ -1478,7 +1478,7 @@ public sealed partial class FrameOptimization
                     return string.Empty;
                 }
 
-                var count = (int)Math.Min(bytesNeeded / (uint)sizeof(nint), maxModules);
+                var count = (int)Math.Min(bytesNeeded / (uint)sizeof(nint), MAX_MODULES);
                 if (count > modules.Length)
                 {
                     modules = new nint[count];
@@ -2052,8 +2052,11 @@ public sealed partial class FrameOptimization
 
             nrFeature  = createdHandle;
             StatusNote = string.Empty;
-            DalamudServices.PluginLog.Information(
-                $"[FrameOptimization] {ActiveLabel} initialized ({desired.Width}x{desired.Height}, style={(uint)profile.DLSS5Style}, intensity={profile.DLSS5Intensity:0.00}, structure={profile.DLSS5LocalStructure:0.00}, tone={profile.DLSS5LocalTone:0.00}).");
+            if (IsDebugLogEnabled)
+            {
+                DalamudServices.PluginLog.Information(
+                    $"[FrameOptimization] {ActiveLabel} initialized ({desired.Width}x{desired.Height}, style={(uint)profile.DLSS5Style}, intensity={profile.DLSS5Intensity:0.00}, structure={profile.DLSS5LocalStructure:0.00}, tone={profile.DLSS5LocalTone:0.00}).");
+            }
         }
 
         public bool Record
@@ -2147,7 +2150,7 @@ public sealed partial class FrameOptimization
                 return false;
             }
 
-            if (!loggedFormats)
+            if (!loggedFormats && IsDebugLogEnabled)
             {
                 loggedFormats = true;
                 DalamudServices.PluginLog.Information(
@@ -2483,8 +2486,11 @@ public sealed partial class FrameOptimization
                 NvNgxParameterProxy.SetFloat(evalParams, "Sharpness\0"u8, 0f);
                 NvNgxParameterProxy.SetFloat(evalParams, "DLSS.Exposure.Scale\0"u8, 1f);
                 ActiveLabel   = dlssFileVersion.Length > 0 ? $"DLSS {dlssFileVersion}" : "DLSS";
-                DalamudServices.PluginLog.Information(
-                    $"[FrameOptimization] NVIDIA {ActiveLabel} (DX11 supersample) initialized ({maxRenderWidth}x{maxRenderHeight} -> {upscaleWidth}x{upscaleHeight}, preset={profile.ModelPreset}).");
+                if (IsDebugLogEnabled)
+                {
+                    DalamudServices.PluginLog.Information(
+                        $"[FrameOptimization] NVIDIA {ActiveLabel} (DX11 supersample) initialized ({maxRenderWidth}x{maxRenderHeight} -> {upscaleWidth}x{upscaleHeight}, preset={profile.ModelPreset}).");
+                }
             }
             catch
             {

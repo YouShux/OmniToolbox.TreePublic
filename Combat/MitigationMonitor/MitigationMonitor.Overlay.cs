@@ -26,7 +26,7 @@ public sealed partial class MitigationMonitor
             historyMenu     = new(combatLog, replayStore);
             recordTable     = new(config, combatLog, saveConfig);
             frame = new(config, "###OmniMitigationMonitor", "###OmniMitigationMonitorCollapsed",
-                new Vector2(MinimumWidth, 160f), saveConfig);
+                new Vector2(MINIMUM_WIDTH, 160f), saveConfig);
         }
 
         public void SetOpenSettingsAction(Action action) => openSettingsAction = action;
@@ -74,7 +74,7 @@ public sealed partial class MitigationMonitor
 
         #region 常量
 
-        internal const float MinimumWidth = 420f;
+        internal const float MINIMUM_WIDTH = 420f;
 
         #endregion
     }

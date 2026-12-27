@@ -99,7 +99,10 @@ public sealed partial class LightingAdjustment
                 var holdSize = OmniControls.CompactButtonSize(holdLabel);
                 OmniControls.SameLineOrWrap(holdSize.X + helpGap + helpSize.X, buttonGap);
                 OmniControls.SmallButton($"{holdLabel}##laHoldOriginal", compareReplacer.Bypass, holdSize);
-                compareReplacer.Bypass = ImGui.IsItemActive() && ImGui.IsMouseDown(ImGuiMouseButton.Left);
+                var holdBypass = ImGui.IsItemActive() && ImGui.IsMouseDown(ImGuiMouseButton.Left);
+                compareReplacer.Bypass = holdBypass;
+                if (holdBypass)
+                    module.EnsureUpdateSubscribed();
                 ImGui.SameLine(0f, helpGap);
                 OmniControls.HelpIcon(Text(module, "HoldOriginal.Help"), referenceText: holdLabel);
             }

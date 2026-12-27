@@ -15,7 +15,7 @@ namespace OmniToolbox.TreePublic;
 public sealed unsafe class AutoQTE : OmniModuleBase
 {
     // 动态演练结束后的短暂窗口内屏蔽副本按键输入，防止空格连带触发跳跃或确认。
-    private const long InputCooldownMilliseconds = 1_000;
+    private const long INPUT_COOLDOWN_MILLISECONDS = 1_000;
 
     private long blockInputUntil;
 
@@ -66,7 +66,7 @@ public sealed unsafe class AutoQTE : OmniModuleBase
         if (atkModule == null || !atkModule->QTEActive)
             return;
 
-        blockInputUntil = Environment.TickCount64 + InputCooldownMilliseconds;
+        blockInputUntil = Environment.TickCount64 + INPUT_COOLDOWN_MILLISECONDS;
         KeyEmulationHelper.SendKeypress((int)VirtualKey.SPACE);
 
         var stage = AtkStage.Instance();

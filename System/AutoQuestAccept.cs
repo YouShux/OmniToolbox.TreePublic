@@ -11,9 +11,6 @@ namespace OmniToolbox.TreePublic;
 [ModuleApiVersion(1)]
 public sealed unsafe class AutoQuestAccept(Func<bool> isAbortInputDown) : OmniModuleBase
 {
-    private nint lastAcceptAddon;
-    private ushort lastAcceptAddonID;
-
     public override ModuleInfo Info { get; } = new()
     {
         Category = ModuleCategory.System,
@@ -27,6 +24,10 @@ public sealed unsafe class AutoQuestAccept(Func<bool> isAbortInputDown) : OmniMo
             ["Description"] = "AutoQuestAcceptDescription"
         });
 
+    private nint lastAcceptAddon;
+    private ushort lastAcceptAddonID;
+    private uint lastAcceptQuestID;
+
     protected override void OnStart(FeatureLifetime activation)
     {
         ResetState();
@@ -35,7 +36,10 @@ public sealed unsafe class AutoQuestAccept(Func<bool> isAbortInputDown) : OmniMo
         activation.OnStopping(events.Dispose);
         events.Register(AddonEvent.PostSetup, "JournalAccept", OnAddonJournalAccept);
         events.Register(AddonEvent.PostRefresh, "JournalAccept", OnAddonJournalAccept);
+        events.Register(AddonEvent.PostDraw, "JournalAccept", OnAddonJournalAccept);
         events.Register(AddonEvent.PreFinalize, "JournalAccept", OnAddonJournalAccept);
+
+        TryAccept((AddonJournalAccept*)DalamudServices.GameGUI.GetAddonByName("JournalAccept").Address);
     }
 
     protected override void OnStop() => ResetState();
@@ -52,17 +56,17 @@ public sealed unsafe class AutoQuestAccept(Func<bool> isAbortInputDown) : OmniMo
             return;
         }
 
-        if (!IsEnabled || Activation.IsStopping || isAbortInputDown())
+        TryAccept((AddonJournalAccept*)args.Addon.Address);
+    }
+
+    private void TryAccept(AddonJournalAccept* addon)
+    {
+        if (Activation.IsStopping || isAbortInputDown())
             return;
 
-        var addon = (AddonJournalAccept*)args.Addon.Address;
         var native = (AtkUnitBase*)addon;
         if (addon == null || !native->IsVisible || !native->IsReady ||
             native->AtkValues == null || native->AtkValuesCount <= 261)
-            return;
-
-        var ptr = (nint)addon;
-        if (ptr == lastAcceptAddon && native->Id == lastAcceptAddonID)
             return;
 
         var isAcceptable = native->AtkValues[4].UInt;
@@ -70,10 +74,15 @@ public sealed unsafe class AutoQuestAccept(Func<bool> isAbortInputDown) : OmniMo
         if (isAcceptable == 0 || questID == 0)
             return;
 
+        var ptr = (nint)addon;
+        if (ptr == lastAcceptAddon && native->Id == lastAcceptAddonID && questID == lastAcceptQuestID)
+            return;
+
         if (QuestAddonHelpers.ClickQuestButton(native, addon->AcceptButton))
         {
             lastAcceptAddon = ptr;
             lastAcceptAddonID = native->Id;
+            lastAcceptQuestID = questID;
         }
     }
 
@@ -81,5 +90,6 @@ public sealed unsafe class AutoQuestAccept(Func<bool> isAbortInputDown) : OmniMo
     {
         lastAcceptAddon = 0;
         lastAcceptAddonID = 0;
+        lastAcceptQuestID = 0;
     }
 }

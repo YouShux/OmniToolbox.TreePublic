@@ -59,14 +59,14 @@ public sealed partial class BetterGlamourManagement
         {
             if (WindowNode is not null)
                 WindowNode.ShowCloseButton = false;
-            if (AddonHelper.TryGetByName("CharacterInspect", out var inspectAddon) && inspectAddon->WindowNode != null)
-                addon->SetScale(inspectAddon->WindowNode->GetScale().X / AtkUnitBase.GetGlobalUIScale(), true);
             tryOnAllButton = CreateButton("Feature.BetterGlamourManagement.TryOnAll", onTryOnAll);
             saveButton     = CreateButton("Feature.BetterGlamourManagement.Save", onSave);
             exportButton   = CreateButton("Feature.BetterGlamourManagement.Export", onExport);
             managerButton  = CreateButton("Feature.BetterGlamourManagement.OpenSaved", onManager);
             clearButton    = CreateButton("Feature.BetterGlamourManagement.Clear", onClear);
             ResizeContent();
+            if (AddonHelper.TryGetByName("CharacterInspect", out var inspectAddon) && inspectAddon->IsVisible)
+                OmniNativeWindowAttachment.SyncBeside(this, addon, inspectAddon, 2f, 0f, preferRight: true);
         }
 
         protected override unsafe void OnUpdate(AtkUnitBase* addon) {

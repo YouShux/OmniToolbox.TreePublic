@@ -223,7 +223,7 @@ public sealed partial class MitigationMonitor : OmniModuleBase
     private void NormalizeConfig()
     {
         config.Size = new(
-            MathF.Max(config.Size.X <= 0f ? 540f : config.Size.X, MitigationMonitorOverlay.MinimumWidth),
+            MathF.Max(config.Size.X <= 0f ? 540f : config.Size.X, MitigationMonitorOverlay.MINIMUM_WIDTH),
             MathF.Max(config.Size.Y <= 0f ? 270f : config.Size.Y, 160f));
         if (config.CollapsedPosition == Vector2.Zero)
         {

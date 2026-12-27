@@ -555,8 +555,11 @@ public sealed partial class FrameOptimization
                     return false;
                 }
 
-                DalamudServices.PluginLog.Information(
-                    $"[FrameOptimization] Independent Flip presenter initialized ({width}x{height}, tearing={allowTearing}).");
+                if (IsDebugLogEnabled)
+                {
+                    DalamudServices.PluginLog.Information(
+                        $"[FrameOptimization] Independent Flip presenter initialized ({width}x{height}, tearing={allowTearing}).");
+                }
                 return true;
             }
             finally
@@ -1055,11 +1058,11 @@ public sealed partial class FrameOptimization
                 ViewDimension = D3D12_UAV_DIMENSION.D3D12_UAV_DIMENSION_TEXTURE2D
             };
 
-            const int uavBase = 3 + FrameGenController.MAX_GENERATED_FRAMES;
+            const int UAV_BASE = 3 + FrameGenController.MAX_GENERATED_FRAMES;
             for (var i = 0; i < outputCount; i++)
             {
                 var genSrvHandle = new D3D12_CPU_DESCRIPTOR_HANDLE { ptr = cpuStart.ptr + cbvSrvUavDescriptorSize * (uint)(3 + i) };
-                var outUavHandle = new D3D12_CPU_DESCRIPTOR_HANDLE { ptr = cpuStart.ptr + cbvSrvUavDescriptorSize * (uint)(uavBase + i) };
+                var outUavHandle = new D3D12_CPU_DESCRIPTOR_HANDLE { ptr = cpuStart.ptr + cbvSrvUavDescriptorSize * (uint)(UAV_BASE + i) };
                 dev->CreateShaderResourceView(generatedScratch[i].Resource, &genSrvDesc, genSrvHandle);
                 dev->CreateUnorderedAccessView(compositedScratch[i].Resource, null, &uavDesc, outUavHandle);
             }
@@ -1095,7 +1098,7 @@ public sealed partial class FrameOptimization
             for (var i = 0; i < outputCount; i++)
             {
                 var genSrvGpu = new D3D12_GPU_DESCRIPTOR_HANDLE { ptr = gpuStart.ptr + cbvSrvUavDescriptorSize * (uint)(3 + i) };
-                var outUavGpu = new D3D12_GPU_DESCRIPTOR_HANDLE { ptr = gpuStart.ptr + cbvSrvUavDescriptorSize * (uint)(uavBase + i) };
+                var outUavGpu = new D3D12_GPU_DESCRIPTOR_HANDLE { ptr = gpuStart.ptr + cbvSrvUavDescriptorSize * (uint)(UAV_BASE + i) };
                 list->SetComputeRootDescriptorTable(1U, genSrvGpu);
                 list->SetComputeRootDescriptorTable(2U, outUavGpu);
                 list->Dispatch(groupsX, groupsY, 1U);

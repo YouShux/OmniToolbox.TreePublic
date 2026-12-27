@@ -28,6 +28,8 @@ public sealed partial class LightingAdjustment(LightingAdjustment.Settings confi
 
     private readonly Settings config = Prepare(config);
     private LightingShaderReplacer? replacer;
+    private bool updateSubscribed;
+    private long nextHookRetryTick;
 
     public override ModuleInfo Info { get; } = new()
     {
@@ -76,12 +78,13 @@ public sealed partial class LightingAdjustment(LightingAdjustment.Settings confi
     protected override void OnStart(FeatureLifetime activation)
     {
         var instance = new LightingShaderReplacer(
-            ReadGameFile(Shaders.ToneMappingPath),
-            ReadGameFile(Shaders.BrightPassUpdatePath),
-            ReadGameFile(Shaders.BrightPassLegacyPath),
+            ReadGameFile(Shaders.TONE_MAPPING_PATH),
+            ReadGameFile(Shaders.BRIGHT_PASS_UPDATE_PATH),
+            ReadGameFile(Shaders.BRIGHT_PASS_LEGACY_PATH),
             ShaderParams.From(config));
 
-        replacer = instance;
+        replacer          = instance;
+        nextHookRetryTick = 0;
         activation.Add(() =>
         {
             instance.Dispose();
@@ -89,24 +92,58 @@ public sealed partial class LightingAdjustment(LightingAdjustment.Settings confi
                 replacer = null;
         });
 
-        DalamudServices.Framework.Update += OnFrameworkUpdate;
-        activation.OnStopping(() => DalamudServices.Framework.Update -= OnFrameworkUpdate);
+        activation.OnStopping(UnsubscribeUpdate);
+        if (instance.HookState == ReplacerHookState.Retrying || instance.Bypass)
+            EnsureUpdateSubscribed();
     }
 
     protected override void OnStop()
     {
+        UnsubscribeUpdate();
         replacer = null;
+    }
+
+    internal void EnsureUpdateSubscribed()
+    {
+        if (updateSubscribed || !IsEnabled || Activation.IsStopping)
+            return;
+
+        DalamudServices.Framework.Update += OnFrameworkUpdate;
+        updateSubscribed                  = true;
+    }
+
+    private void UnsubscribeUpdate()
+    {
+        if (!updateSubscribed)
+            return;
+
+        DalamudServices.Framework.Update -= OnFrameworkUpdate;
+        updateSubscribed                  = false;
     }
 
     private void OnFrameworkUpdate(IFramework framework)
     {
-        if (replacer is { } active)
+        if (replacer is not { } active)
         {
-            if (active.Bypass && !ImGui.IsMouseDown(ImGuiMouseButton.Left))
-                active.Bypass = false;
-
-            active.RetryHook();
+            UnsubscribeUpdate();
+            return;
         }
+
+        if (active.Bypass && !ImGui.IsMouseDown(ImGuiMouseButton.Left))
+            active.Bypass = false;
+
+        if (active.HookState == ReplacerHookState.Retrying)
+        {
+            var now = Environment.TickCount64;
+            if (now >= nextHookRetryTick)
+            {
+                nextHookRetryTick = now + 500;
+                active.RetryHook();
+            }
+        }
+
+        if (active.HookState != ReplacerHookState.Retrying && !active.Bypass)
+            UnsubscribeUpdate();
     }
 
     private void PushParams()

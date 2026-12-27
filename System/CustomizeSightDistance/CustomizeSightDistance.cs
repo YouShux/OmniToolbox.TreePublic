@@ -13,19 +13,19 @@ namespace OmniToolbox.TreePublic;
 [ModuleApiVersion(1)]
 public sealed unsafe partial class CustomizeSightDistance(CustomizeSightDistance.Settings config) : OmniModuleBase
 {
-    internal const float DefaultMaxDistance = 20f;
-    internal const float DefaultMinDistance = 1.5f;
-    internal const float DefaultMaxRotation = 0.785398f;
-    internal const float DefaultMinRotation = -1.483530f;
-    internal const float DefaultMaxFoV = 0.78f;
-    internal const float DefaultMinFoV = 0.69f;
-    internal const float DefaultFoV = 0.78f;
-    internal const float MinAllowedDistance = 0f;
-    internal const float MaxAllowedDistance = 80f;
-    internal const float MinAllowedRotation = -1.569f;
-    internal const float MaxAllowedRotation = 1.569f;
-    internal const float MinAllowedFoV = 0.01f;
-    internal const float MaxAllowedFoV = 3f;
+    internal const float DEFAULT_MAX_DISTANCE = 20f;
+    internal const float DEFAULT_MIN_DISTANCE = 1.5f;
+    internal const float DEFAULT_MAX_ROTATION = 0.785398f;
+    internal const float DEFAULT_MIN_ROTATION = -1.483530f;
+    internal const float DEFAULT_MAX_FOV = 0.78f;
+    internal const float DEFAULT_MIN_FOV = 0.69f;
+    internal const float DEFAULT_FOV = 0.78f;
+    internal const float MIN_ALLOWED_DISTANCE = 0f;
+    internal const float MAX_ALLOWED_DISTANCE = 80f;
+    internal const float MIN_ALLOWED_ROTATION = -1.569f;
+    internal const float MAX_ALLOWED_ROTATION = 1.569f;
+    internal const float MIN_ALLOWED_FOV = 0.01f;
+    internal const float MAX_ALLOWED_FOV = 3f;
 
     // 签名尚未在运行中客户端实测校验。
     private static readonly CompSig SetActiveCameraSig = new("40 57 41 54 41 57 48 83 EC ?? 4C 63 FA");
@@ -239,9 +239,9 @@ public sealed unsafe partial class CustomizeSightDistance(CustomizeSightDistance
             return cameraCurrentSightDistanceHook.Original(
                 a1, minValue, maxValue, upperBound, lowerBound, mode, currentValue, targetValue);
 
-        const float Epsilon = 0.001f;
-        var adjustedUpperBound = Math.Min(upperBound - Epsilon, maxValue);
-        var adjustedLowerBound = Math.Min(lowerBound - Epsilon, maxValue);
+        const float EPSILON = 0.001f;
+        var adjustedUpperBound = Math.Min(upperBound - EPSILON, maxValue);
+        var adjustedLowerBound = Math.Min(lowerBound - EPSILON, maxValue);
 
         var newValue = mode switch
         {
@@ -256,7 +256,7 @@ public sealed unsafe partial class CustomizeSightDistance(CustomizeSightDistance
 
         float Interpolate(float target, float multiplier)
         {
-            if (Math.Abs(target - currentValue) < Epsilon)
+            if (Math.Abs(target - currentValue) < EPSILON)
                 return target;
 
             var delta = Math.Min(framework->FrameDeltaTime * 60.0f * multiplier, 1.0f);
@@ -339,22 +339,22 @@ public sealed unsafe partial class CustomizeSightDistance(CustomizeSightDistance
     )
     {
         public static CameraValues GameDefault { get; } = new(
-            DefaultMaxDistance,
-            DefaultMinDistance,
-            DefaultMaxRotation,
-            DefaultMinRotation,
-            DefaultMaxFoV,
-            DefaultMinFoV,
-            DefaultFoV);
+            DEFAULT_MAX_DISTANCE,
+            DEFAULT_MIN_DISTANCE,
+            DEFAULT_MAX_ROTATION,
+            DEFAULT_MIN_ROTATION,
+            DEFAULT_MAX_FOV,
+            DEFAULT_MIN_FOV,
+            DEFAULT_FOV);
 
         public static CameraValues FromCamera(Camera* camera) => new(
-            Sanitize(camera->MaxDistance, MinAllowedDistance, MaxAllowedDistance, DefaultMaxDistance),
-            Sanitize(camera->MinDistance, MinAllowedDistance, MaxAllowedDistance, DefaultMinDistance),
-            Sanitize(camera->DirVMax, MinAllowedRotation, MaxAllowedRotation, DefaultMaxRotation),
-            Sanitize(camera->DirVMin, MinAllowedRotation, MaxAllowedRotation, DefaultMinRotation),
-            Sanitize(camera->MaxFoV, MinAllowedFoV, MaxAllowedFoV, DefaultMaxFoV),
-            Sanitize(camera->MinFoV, MinAllowedFoV, MaxAllowedFoV, DefaultMinFoV),
-            Sanitize(camera->FoV, MinAllowedFoV, MaxAllowedFoV, DefaultFoV));
+            Sanitize(camera->MaxDistance, MIN_ALLOWED_DISTANCE, MAX_ALLOWED_DISTANCE, DEFAULT_MAX_DISTANCE),
+            Sanitize(camera->MinDistance, MIN_ALLOWED_DISTANCE, MAX_ALLOWED_DISTANCE, DEFAULT_MIN_DISTANCE),
+            Sanitize(camera->DirVMax, MIN_ALLOWED_ROTATION, MAX_ALLOWED_ROTATION, DEFAULT_MAX_ROTATION),
+            Sanitize(camera->DirVMin, MIN_ALLOWED_ROTATION, MAX_ALLOWED_ROTATION, DEFAULT_MIN_ROTATION),
+            Sanitize(camera->MaxFoV, MIN_ALLOWED_FOV, MAX_ALLOWED_FOV, DEFAULT_MAX_FOV),
+            Sanitize(camera->MinFoV, MIN_ALLOWED_FOV, MAX_ALLOWED_FOV, DEFAULT_MIN_FOV),
+            Sanitize(camera->FoV, MIN_ALLOWED_FOV, MAX_ALLOWED_FOV, DEFAULT_FOV));
     }
 
     private static float Sanitize
@@ -369,43 +369,43 @@ public sealed unsafe partial class CustomizeSightDistance(CustomizeSightDistance
     {
         public float MaxDistance = 30f;
         public float MinDistance = 0.1f;
-        public float MaxRotation = DefaultMaxRotation;
-        public float MinRotation = DefaultMinRotation;
-        public float MaxFoV = DefaultMaxFoV;
-        public float MinFoV = DefaultMinFoV;
+        public float MaxRotation = DEFAULT_MAX_ROTATION;
+        public float MinRotation = DEFAULT_MIN_ROTATION;
+        public float MaxFoV = DEFAULT_MAX_FOV;
+        public float MinFoV = DEFAULT_MIN_FOV;
         public bool IgnoreCollision;
 
         internal bool IsDefault =>
             MathF.Abs(MaxDistance - 30f) < 0.001f &&
             MathF.Abs(MinDistance - 0.1f) < 0.001f &&
-            MathF.Abs(MaxRotation - DefaultMaxRotation) < 0.001f &&
-            MathF.Abs(MinRotation - DefaultMinRotation) < 0.001f &&
-            MathF.Abs(MaxFoV - DefaultMaxFoV) < 0.001f &&
-            MathF.Abs(MinFoV - DefaultMinFoV) < 0.001f &&
+            MathF.Abs(MaxRotation - DEFAULT_MAX_ROTATION) < 0.001f &&
+            MathF.Abs(MinRotation - DEFAULT_MIN_ROTATION) < 0.001f &&
+            MathF.Abs(MaxFoV - DEFAULT_MAX_FOV) < 0.001f &&
+            MathF.Abs(MinFoV - DEFAULT_MIN_FOV) < 0.001f &&
             !IgnoreCollision;
 
         internal void Normalize()
         {
-            MinDistance = Sanitize(MinDistance, MinAllowedDistance, MaxAllowedDistance, 0.1f);
-            MaxDistance = Sanitize(MaxDistance, MathF.Max(1f, MinDistance), MaxAllowedDistance, 30f);
+            MinDistance = Sanitize(MinDistance, MIN_ALLOWED_DISTANCE, MAX_ALLOWED_DISTANCE, 0.1f);
+            MaxDistance = Sanitize(MaxDistance, MathF.Max(1f, MinDistance), MAX_ALLOWED_DISTANCE, 30f);
             if (MinDistance > MaxDistance)
                 MinDistance = MaxDistance;
 
-            MinRotation = Sanitize(MinRotation, MinAllowedRotation, MaxAllowedRotation, DefaultMinRotation);
-            MaxRotation = Sanitize(MaxRotation, MinRotation, MaxAllowedRotation, DefaultMaxRotation);
+            MinRotation = Sanitize(MinRotation, MIN_ALLOWED_ROTATION, MAX_ALLOWED_ROTATION, DEFAULT_MIN_ROTATION);
+            MaxRotation = Sanitize(MaxRotation, MinRotation, MAX_ALLOWED_ROTATION, DEFAULT_MAX_ROTATION);
 
-            MinFoV = Sanitize(MinFoV, MinAllowedFoV, MaxAllowedFoV, DefaultMinFoV);
-            MaxFoV = Sanitize(MaxFoV, MinFoV, MaxAllowedFoV, DefaultMaxFoV);
+            MinFoV = Sanitize(MinFoV, MIN_ALLOWED_FOV, MAX_ALLOWED_FOV, DEFAULT_MIN_FOV);
+            MaxFoV = Sanitize(MaxFoV, MinFoV, MAX_ALLOWED_FOV, DEFAULT_MAX_FOV);
         }
 
         internal void ApplyGameDefaults()
         {
-            MaxDistance = DefaultMaxDistance;
-            MinDistance = DefaultMinDistance;
-            MaxRotation = DefaultMaxRotation;
-            MinRotation = DefaultMinRotation;
-            MaxFoV = DefaultMaxFoV;
-            MinFoV = DefaultMinFoV;
+            MaxDistance = DEFAULT_MAX_DISTANCE;
+            MinDistance = DEFAULT_MIN_DISTANCE;
+            MaxRotation = DEFAULT_MAX_ROTATION;
+            MinRotation = DEFAULT_MIN_ROTATION;
+            MaxFoV = DEFAULT_MAX_FOV;
+            MinFoV = DEFAULT_MIN_FOV;
             IgnoreCollision = false;
         }
 
@@ -413,10 +413,10 @@ public sealed unsafe partial class CustomizeSightDistance(CustomizeSightDistance
         {
             MaxDistance = 30f;
             MinDistance = 0.1f;
-            MaxRotation = DefaultMaxRotation;
-            MinRotation = DefaultMinRotation;
-            MaxFoV = DefaultMaxFoV;
-            MinFoV = DefaultMinFoV;
+            MaxRotation = DEFAULT_MAX_ROTATION;
+            MinRotation = DEFAULT_MIN_ROTATION;
+            MaxFoV = DEFAULT_MAX_FOV;
+            MinFoV = DEFAULT_MIN_FOV;
             IgnoreCollision = false;
         }
 

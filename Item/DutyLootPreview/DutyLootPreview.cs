@@ -120,22 +120,44 @@ public sealed unsafe partial class DutyLootPreview : OmniModuleBase
 
         InitializeFinderButtons(lifetime);
 
-        if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate))
+        lifetime.OnStopping(() => DalamudServices.ClientState.TerritoryChanged -= OnTerritoryChanged);
+        DalamudServices.ClientState.TerritoryChanged += OnTerritoryChanged;
+        lifetime.OnStopping(() => FrameworkManager.Instance().Unreg(OnDropsLoadUpdate));
+        lifetime.OnStopping(() => FrameworkManager.Instance().Unreg(OnDutyPollUpdate));
+        if (dropsLoadStep >= 0)
+        {
+            if (!FrameworkManager.Instance().Reg(OnDropsLoadUpdate))
+                throw new InvalidOperationException("Duty loot preview drops load registration failed.");
+        }
+        if (!FrameworkManager.Instance().Reg(OnDutyPollUpdate, 250))
         {
             throw new InvalidOperationException("Duty loot preview update registration failed.");
         }
 
-        lifetime.OnStopping(() => FrameworkManager.Instance().Unreg(OnFrameworkUpdate));
         RefreshDuty();
     }
 
-    private void OnFrameworkUpdate(IFramework _)
+    private void OnTerritoryChanged(uint _) => RefreshDuty();
+
+    private void OnDropsLoadUpdate(IFramework _)
     {
-        if (dropsLoadStep >= 0 && StepLoadDrops())
+        if (dropsLoadStep < 0)
         {
-            activeDutyID = 0;
+            FrameworkManager.Instance().Unreg(OnDropsLoadUpdate);
+            return;
         }
 
+        if (StepLoadDrops())
+        {
+            activeDutyID = 0;
+            if (dropsLoadStep < 0)
+                FrameworkManager.Instance().Unreg(OnDropsLoadUpdate);
+            RefreshDuty();
+        }
+    }
+
+    private void OnDutyPollUpdate(IFramework _)
+    {
         if (DalamudServices.Condition.IsBetweenAreas || !UIModule.IsScreenReady())
         {
             activeDutyID = 0;

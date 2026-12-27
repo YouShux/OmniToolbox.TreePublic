@@ -1,3 +1,4 @@
+using System.Threading;
 using System.Threading.Tasks;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Interface.ImGuiNotification;
@@ -83,11 +84,13 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
     private const int AUTO_COOLDOWN_SECONDS           = 60;
     private const int DISRUPTIVE_TRIM_COOLDOWN_SECONDS = 300;
 
+    private sealed record SnapshotBox(MemorySnapshot Snapshot, DateTime SampledAtUTC);
+
     private readonly Settings            config;
-    private readonly bool                isElevated;
+    private bool?                        isElevatedCache;
     private Task<CleanupExecutionResult>? activeTask;
-    private MemorySnapshot               latestSnapshot;
-    private DateTime                     lastSnapshotUTC;
+    private SnapshotBox?                 latestSnapshotBox;
+    private int                          snapshotRefreshInFlight;
     private DateTime                     lastCleanupUTC;
     private DateTime                     lastDisruptiveTrimUTC;
     private DateTime                     startedUTC;
@@ -98,17 +101,18 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
 
     public AutoMemoryCleanup(Settings config)
     {
-        this.config    = config;
-        isElevated     = NativeMemoryCleaner.IsProcessElevated();
-        latestSnapshot = NativeMemoryCleaner.QueryMemorySnapshot();
-        lastSnapshotUTC = DateTime.UtcNow;
+        this.config = config;
     }
+
+    private bool IsElevated => isElevatedCache ??= NativeMemoryCleaner.IsProcessElevated();
+
+    private MemorySnapshot LatestSnapshot => Volatile.Read(ref latestSnapshotBox)?.Snapshot ?? default;
 
     protected override void OnStart(FeatureLifetime activation)
     {
         startedUTC              = DateTime.UtcNow;
         pendingTerritoryCleanup = false;
-        RefreshSnapshot(force: true);
+        RequestSnapshotRefresh(force: true);
 
         activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnUpdate));
         activation.OnStopping(() => DalamudServices.ClientState.TerritoryChanged -= OnTerritoryChanged);
@@ -161,9 +165,14 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
         }
 
         var nowUTC = DateTime.UtcNow;
-        RefreshSnapshot(force: false, nowUTC);
+        RequestSnapshotRefresh(force: false, nowUTC);
 
         if (IsBusy)
+        {
+            return;
+        }
+
+        if (Volatile.Read(ref latestSnapshotBox) is not { } snapshotBox)
         {
             return;
         }
@@ -193,7 +202,7 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
         var referenceUTC = lastCleanupUTC == default ? startedUTC : lastCleanupUTC;
         var trigger = EvaluateAutoTrigger(
             policy,
-            latestSnapshot,
+            snapshotBox.Snapshot,
             nowUTC,
             lastCleanupUTC,
             referenceUTC,
@@ -337,7 +346,7 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
         }
 
         lastError = null;
-        var elevated = isElevated;
+        var elevated = IsElevated;
         var lifetime = IsEnabled ? Activation : InstanceLifetime;
         var cancellationToken = lifetime.CancellationToken;
         var task = Task.Run(
@@ -375,7 +384,7 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
                 lastDisruptiveTrimUTC = result.CompletedAtUTC;
             }
             lastError = null;
-            RefreshSnapshot(force: true, result.CompletedAtUTC);
+            Volatile.Write(ref latestSnapshotBox, new(result.AfterSnapshot, result.CompletedAtUTC));
 
             if (result.Trigger == CleanupTrigger.Manual || config.NotifyOnCleanup)
             {
@@ -418,20 +427,42 @@ public sealed partial class AutoMemoryCleanup : OmniModuleBase
         }
     }
 
-    private void RefreshSnapshot
+    private void RequestSnapshotRefresh
     (
         bool      force,
         DateTime? nowOverride = null
     )
     {
         var nowUTC = nowOverride ?? DateTime.UtcNow;
-        if (!force && (nowUTC - lastSnapshotUTC).TotalSeconds < SNAPSHOT_INTERVAL_SECONDS)
+        var current = Volatile.Read(ref latestSnapshotBox);
+        if (!force && current is not null && (nowUTC - current.SampledAtUTC).TotalSeconds < SNAPSHOT_INTERVAL_SECONDS)
         {
             return;
         }
 
-        latestSnapshot  = NativeMemoryCleaner.QueryMemorySnapshot();
-        lastSnapshotUTC = nowUTC;
+        var lifetime = IsEnabled ? Activation : InstanceLifetime;
+        var cancellationToken = lifetime.CancellationToken;
+        if (cancellationToken.IsCancellationRequested ||
+            Interlocked.CompareExchange(ref snapshotRefreshInFlight, 1, 0) != 0)
+        {
+            return;
+        }
+
+        var task = Task.Run(
+            () =>
+            {
+                try
+                {
+                    var snapshot = NativeMemoryCleaner.QueryMemorySnapshot();
+                    Volatile.Write(ref latestSnapshotBox, new(snapshot, DateTime.UtcNow));
+                }
+                finally
+                {
+                    Volatile.Write(ref snapshotRefreshInFlight, 0);
+                }
+            },
+            cancellationToken);
+        lifetime.Track(task);
     }
 
     private string Text(string suffix) => OmniLoc.Get(this, $"Feature.AutoMemoryCleanup.{suffix}");

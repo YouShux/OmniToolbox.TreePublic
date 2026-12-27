@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Text.Json;
+using System.Threading;
 using FFXIVClientStructs.FFXIV.Client.System.Framework;
 using Lumina.Excel.Sheets;
 using OmenTools.Interop.Game.Lumina;
@@ -11,7 +12,7 @@ namespace OmniToolbox.TreePublic;
 public sealed partial class AutoGather
 {
     private const uint   ALL_EORZEA_HOURS_MASK        = 0x00FFFFFFu;
-    private const double REAL_SECONDS_PER_EORZEA_HOUR = 175.0; // 70 real minutes per 24 ET hours
+    private const double REAL_SECONDS_PER_EORZEA_HOUR = 175.0; // 24 艾欧泽亚小时对应现实 70 分钟
     private const float  LARGE_EXPORTED_RADIUS        = 45f;
     private const string WORLD_LOCATIONS_RESOURCE     = "OmniToolbox.AutoGather.GatherWorldLocations.json.gz";
 
@@ -36,6 +37,219 @@ public sealed partial class AutoGather
 
     private static readonly object                       worldLocationsLock = new();
     private static Dictionary<uint, Vector3[]>?          worldLocationsByPointID;
+    private static readonly object                       gatherIndexLock = new();
+    private static CachedGatherIndex?                    cachedGatherIndex;
+    private static long                                  cachedGatherIndexRevision = -1;
+
+    private sealed class CachedGatherIndex
+    {
+        public required Dictionary<uint, GatherItemMeta>          MetaByItemID      { get; init; }
+        public required Dictionary<uint, List<PointCandidateRaw>> PointsByItemID    { get; init; }
+    }
+
+    private readonly record struct GatherItemMeta(uint ClassJobID, byte Level, byte Stars, uint ReqQuest);
+
+    private readonly record struct PointCandidateRaw
+    (
+        uint   PointID,
+        uint   BaseID,
+        uint   TerritoryID,
+        string PlaceName,
+        uint   BookItemID,
+        string BookName,
+        uint   BookQuestID,
+        uint   HourMask,
+        string WindowText,
+        bool   HasExact,
+        bool   HasExported
+    );
+
+    private static CachedGatherIndex GetGatherIndex()
+    {
+        var revision = OmniLoc.Revision;
+        var current = Volatile.Read(ref cachedGatherIndex);
+        if (current is not null && Volatile.Read(ref cachedGatherIndexRevision) == revision)
+            return current;
+
+        lock (gatherIndexLock)
+        {
+            if (cachedGatherIndex is not null && cachedGatherIndexRevision == revision)
+                return cachedGatherIndex;
+
+            var worldLocations = GetWorldLocations();
+            var gatheringItemToItem = new Dictionary<uint, uint>(4096);
+            var metaByItem = new Dictionary<uint, GatherItemMeta>(4096);
+            var itemIDsByBaseID = new Dictionary<uint, List<uint>>(2048);
+            var itemIDsByPointID = new Dictionary<uint, List<uint>>(2048);
+            var pointBaseMeta = new Dictionary<uint, (uint ClassJobID, byte Level)>(2048);
+
+            foreach (var gItem in LuminaGetter.Get<GatheringItem>())
+            {
+                if (gItem.RowId == 0 || gItem.Item.RowId == 0)
+                    continue;
+
+                var itemID = gItem.Item.RowId;
+                var lvl = gItem.GatheringItemLevel.ValueNullable is { } levelRow ? (byte)levelRow.GatheringItemLevel : (byte)0;
+                var st = gItem.GatheringItemLevel.ValueNullable is { } starRow ? starRow.Stars : (byte)0;
+                var reqQ = gItem.Unknown0 >= 65536 && LuminaGetter.TryGetRow<Quest>(gItem.Unknown0, out var reqQuestRow) && !reqQuestRow.Name.IsEmpty
+                    ? gItem.Unknown0
+                    : 0u;
+                gatheringItemToItem[gItem.RowId] = itemID;
+                if (metaByItem.TryGetValue(itemID, out var existing))
+                {
+                    metaByItem[itemID] = new(
+                        existing.ClassJobID,
+                        existing.Level == 0 ? lvl : (lvl > 0 && lvl < existing.Level ? lvl : existing.Level),
+                        Math.Max(existing.Stars, st),
+                        existing.ReqQuest != 0 ? existing.ReqQuest : reqQ);
+                }
+                else
+                {
+                    metaByItem[itemID] = new(16u, lvl, st, reqQ);
+                }
+            }
+
+            if (LuminaGetter.TryGetSub<GatheringItemPoint>(out var itemPointSheet))
+            {
+                foreach (var (gItemID, itemID) in gatheringItemToItem)
+                {
+                    if (!itemPointSheet.TryGetRow(gItemID, out var subrows))
+                        continue;
+
+                    foreach (var sub in subrows)
+                    {
+                        var pointID = sub.GatheringPoint.RowId;
+                        if (pointID == 0)
+                            continue;
+
+                        if (!itemIDsByPointID.TryGetValue(pointID, out var list))
+                            itemIDsByPointID[pointID] = list = [];
+                        if (!list.Contains(itemID))
+                            list.Add(itemID);
+                    }
+                }
+            }
+
+            foreach (var pointBase in LuminaGetter.Get<GatheringPointBase>())
+            {
+                if (pointBase.RowId == 0 || pointBase.GatheringType.RowId > 3)
+                    continue;
+
+                var jobID = pointBase.GatheringType.RowId <= 1 ? 16u : 17u;
+                pointBaseMeta[pointBase.RowId] = (jobID, pointBase.GatheringLevel);
+                foreach (var itemRef in pointBase.Item)
+                {
+                    if (itemRef.RowId == 0 || !gatheringItemToItem.TryGetValue(itemRef.RowId, out var itemID))
+                        continue;
+
+                    if (!itemIDsByBaseID.TryGetValue(pointBase.RowId, out var list))
+                        itemIDsByBaseID[pointBase.RowId] = list = [];
+                    if (!list.Contains(itemID))
+                        list.Add(itemID);
+
+                    var meta = metaByItem[itemID];
+                    var effectiveLvl = meta.Level > 0 ? meta.Level : pointBase.GatheringLevel;
+                    metaByItem[itemID] = meta with { ClassJobID = jobID, Level = effectiveLvl };
+                }
+            }
+
+            var pointsByItem = new Dictionary<uint, List<PointCandidateRaw>>(4096);
+            foreach (var point in LuminaGetter.Get<GatheringPoint>())
+            {
+                var baseID = point.GatheringPointBase.RowId;
+                if (baseID == 0 || !pointBaseMeta.TryGetValue(baseID, out var pbMeta))
+                    continue;
+
+                var tid = point.TerritoryType.RowId;
+                if (tid <= 1 || tid == 929)
+                    continue;
+
+                if (point.TerritoryType.ValueNullable is not { } territoryRow ||
+                    territoryRow.Map.RowId == 0 ||
+                    territoryRow.Name.IsEmpty)
+                    continue;
+
+                var hasBaseItems = itemIDsByBaseID.TryGetValue(baseID, out var baseItems);
+                var hasPointItems = itemIDsByPointID.TryGetValue(point.RowId, out var pointItems);
+                if (!hasBaseItems && !hasPointItems)
+                    continue;
+
+                var bookItemID = 0u;
+                var bookName = string.Empty;
+                var bookQuestID = 0u;
+                if (point.GatheringSubCategory.ValueNullable is { RowId: > 0 } subCat)
+                {
+                    if (subCat.Quest.RowId >= 65536 && subCat.Quest.ValueNullable is { } subQuest && !subQuest.Name.IsEmpty)
+                        bookQuestID = subCat.Quest.RowId;
+                    if (subCat.Item.ValueNullable is { RowId: > 0 } folkloreItem)
+                    {
+                        bookItemID = folkloreItem.RowId;
+                        bookName = folkloreItem.Name.ToString();
+                    }
+                    if (string.IsNullOrEmpty(bookName) && !subCat.FolkloreBook.IsEmpty)
+                        bookName = subCat.FolkloreBook.ToString();
+                }
+
+                ExtractTimedWindow(point.RowId, out var hourMask, out var windowText);
+                var placeName = point.PlaceName.ValueNullable is { } place && !place.Name.IsEmpty
+                    ? place.Name.ToString()
+                    : territoryRow.PlaceName.ValueNullable is { } tPlace
+                        ? tPlace.Name.ToString()
+                        : string.Empty;
+                var hasExact = worldLocations.TryGetValue(point.RowId, out var exactPts) && exactPts.Length > 0;
+                var hasExported = LuminaGetter.TryGetRow<ExportedGatheringPoint>(baseID, out var exported) &&
+                                  (exported.X != 0f || exported.Y != 0f);
+                var raw = new PointCandidateRaw(
+                    point.RowId,
+                    baseID,
+                    tid,
+                    placeName,
+                    bookItemID,
+                    bookName,
+                    bookQuestID,
+                    hourMask,
+                    windowText,
+                    hasExact,
+                    hasExported);
+
+                void RecordPoint(uint itemID)
+                {
+                    if (!pointsByItem.TryGetValue(itemID, out var list))
+                        pointsByItem[itemID] = list = [];
+                    list.Add(raw);
+
+                    var meta = metaByItem[itemID];
+                    if (meta.Level == 0 && pbMeta.Level > 0)
+                        metaByItem[itemID] = meta with { Level = pbMeta.Level };
+                }
+
+                if (hasBaseItems)
+                {
+                    for (var i = 0; i < baseItems!.Count; i++)
+                        RecordPoint(baseItems[i]);
+                }
+
+                if (hasPointItems)
+                {
+                    for (var i = 0; i < pointItems!.Count; i++)
+                    {
+                        var itemID = pointItems[i];
+                        if (!hasBaseItems || !baseItems!.Contains(itemID))
+                            RecordPoint(itemID);
+                    }
+                }
+            }
+
+            var built = new CachedGatherIndex
+            {
+                MetaByItemID   = metaByItem,
+                PointsByItemID = pointsByItem
+            };
+            Volatile.Write(ref cachedGatherIndex, built);
+            Volatile.Write(ref cachedGatherIndexRevision, revision);
+            return built;
+        }
+    }
 
     private static Dictionary<uint, Vector3[]> GetWorldLocations()
     {
@@ -82,7 +296,7 @@ public sealed partial class AutoGather
             }
             catch
             {
-                // Keep empty dictionary so ExportedGatheringPoint fallback remains usable if resource loading fails.
+                // 资源加载失败时保留空字典，以便回退使用 ExportedGatheringPoint 坐标。
             }
 
             worldLocationsByPointID = loaded;
@@ -96,155 +310,57 @@ public sealed partial class AutoGather
         if (itemID == 0)
             return false;
 
-        var itemName = LuminaGetter.TryGetRow<Item>(itemID, out var itemRow)
-            ? itemRow.Name.ToString()
-            : $"#{itemID}";
-
-        var matchingGatheringItems = new HashSet<uint>();
-        var matchingBaseIDs = new HashSet<uint>();
-        var classJobID = 16u;
-        byte requiredLevel = 0;
-        byte stars = 0;
-        uint requiredQuestID = 0;
-
-        var gatheringItemMap = new Dictionary<uint, (byte Level, byte Stars, uint ReqQuest)>(16);
-        foreach (var gItem in LuminaGetter.Get<GatheringItem>())
+        var index = GetGatherIndex();
+        if (!index.MetaByItemID.TryGetValue(itemID, out var meta) ||
+            !index.PointsByItemID.TryGetValue(itemID, out var rawPoints) ||
+            rawPoints.Count == 0)
         {
-            if (gItem.RowId == 0 || gItem.Item.RowId != itemID)
-                continue;
-
-            var lvl = gItem.GatheringItemLevel.ValueNullable is { } levelRow ? (byte)levelRow.GatheringItemLevel : (byte)0;
-            var st = gItem.GatheringItemLevel.ValueNullable is { } starRow ? starRow.Stars : (byte)0;
-            var reqQ = gItem.Unknown0 >= 65536 && LuminaGetter.TryGetRow<Quest>(gItem.Unknown0, out var reqQuestRow) && !reqQuestRow.Name.IsEmpty
-                ? gItem.Unknown0
-                : 0u;
-            matchingGatheringItems.Add(gItem.RowId);
-            gatheringItemMap[gItem.RowId] = (lvl, st, reqQ);
-        }
-
-        if (matchingGatheringItems.Count == 0)
             return false;
-
-        var pointIDsFromSubrow = new HashSet<uint>();
-        if (LuminaGetter.TryGetSub<GatheringItemPoint>(out var itemPointSheet))
-        {
-            foreach (var gItemID in matchingGatheringItems)
-            {
-                if (!itemPointSheet.TryGetRow(gItemID, out var subrows))
-                    continue;
-
-                foreach (var sub in subrows)
-                {
-                    if (sub.GatheringPoint.RowId != 0)
-                        pointIDsFromSubrow.Add(sub.GatheringPoint.RowId);
-                }
-            }
         }
-
-        foreach (var pointBase in LuminaGetter.Get<GatheringPointBase>())
-        {
-            if (pointBase.RowId == 0 || pointBase.GatheringType.RowId > 3)
-                continue;
-
-            foreach (var itemRef in pointBase.Item)
-            {
-                if (itemRef.RowId == 0 || !gatheringItemMap.TryGetValue(itemRef.RowId, out var meta))
-                    continue;
-
-                matchingBaseIDs.Add(pointBase.RowId);
-                classJobID = pointBase.GatheringType.RowId <= 1 ? 16u : 17u;
-                var effectiveLvl = meta.Level > 0 ? meta.Level : pointBase.GatheringLevel;
-                if (requiredLevel == 0 || (effectiveLvl > 0 && effectiveLvl < requiredLevel))
-                    requiredLevel = effectiveLvl;
-                if (meta.Stars > stars)
-                    stars = meta.Stars;
-                if (requiredQuestID == 0 && meta.ReqQuest != 0)
-                    requiredQuestID = meta.ReqQuest;
-                break;
-            }
-        }
-
-        if (matchingBaseIDs.Count == 0 && pointIDsFromSubrow.Count == 0)
-            return false;
 
         var allowLegacyDiadem = itemID is 31767 or 31769;
         var worldLocations = GetWorldLocations();
 
-        // Group candidate points strictly per territory so restriction metadata and anchors never mix across maps.
+        // 按地图严格分组候选点，避免跨图混用解锁条件与巡逻锚点。
         var byTerritory = new Dictionary<uint, TerritoryCandidateGroup>();
-        foreach (var point in LuminaGetter.Get<GatheringPoint>())
+        for (var i = 0; i < rawPoints.Count; i++)
         {
-            var baseID = point.GatheringPointBase.RowId;
-            if (baseID == 0)
+            var raw = rawPoints[i];
+            if (raw.TerritoryID == 901 && !allowLegacyDiadem)
                 continue;
 
-            if (!matchingBaseIDs.Contains(baseID) && !pointIDsFromSubrow.Contains(point.RowId))
-                continue;
-
-            if (LuminaGetter.TryGetRow<GatheringPointBase>(baseID, out var pointBaseRow))
+            if (!byTerritory.TryGetValue(raw.TerritoryID, out var group))
             {
-                if (pointBaseRow.GatheringType.RowId > 3)
-                    continue;
-                if (matchingBaseIDs.Count == 0)
-                    classJobID = pointBaseRow.GatheringType.RowId <= 1 ? 16u : 17u;
-                if (requiredLevel == 0 && pointBaseRow.GatheringLevel > 0)
-                    requiredLevel = pointBaseRow.GatheringLevel;
+                group = new TerritoryCandidateGroup(raw.TerritoryID);
+                byTerritory[raw.TerritoryID] = group;
             }
 
-            var tid = point.TerritoryType.RowId;
-            if (tid <= 1 || tid == 929 || (tid == 901 && !allowLegacyDiadem))
-                continue;
-
-            if (point.TerritoryType.ValueNullable is not { } territoryRow ||
-                territoryRow.Map.RowId == 0 ||
-                territoryRow.Name.IsEmpty)
-                continue;
-
-            var bookItemID = 0u;
-            var bookName = string.Empty;
-            var bookQuestID = 0u;
-            if (point.GatheringSubCategory.ValueNullable is { RowId: > 0 } subCat)
-            {
-                if (subCat.Quest.RowId >= 65536 && subCat.Quest.ValueNullable is { } subQuest && !subQuest.Name.IsEmpty)
-                    bookQuestID = subCat.Quest.RowId;
-                if (subCat.Item.ValueNullable is { RowId: > 0 } folkloreItem)
-                {
-                    bookItemID = folkloreItem.RowId;
-                    bookName = folkloreItem.Name.ToString();
-                }
-                if (string.IsNullOrEmpty(bookName) && !subCat.FolkloreBook.IsEmpty)
-                    bookName = subCat.FolkloreBook.ToString();
-            }
-
-            ExtractTimedWindow(point.RowId, out var hourMask, out var windowText);
-            var placeName = point.PlaceName.ValueNullable is { } place && !place.Name.IsEmpty
-                ? place.Name.ToString()
-                : territoryRow.PlaceName.ValueNullable is { } tPlace
-                    ? tPlace.Name.ToString()
-                    : string.Empty;
-
-            if (!byTerritory.TryGetValue(tid, out var group))
-            {
-                group = new TerritoryCandidateGroup(tid);
-                byTerritory[tid] = group;
-            }
-
-            var hasExact = worldLocations.TryGetValue(point.RowId, out var exactPts) && exactPts.Length > 0;
-            group.Points.Add(new PointCandidate(point.RowId, baseID, placeName, bookItemID, bookName, bookQuestID, hourMask, windowText, hasExact, exactPts));
+            worldLocations.TryGetValue(raw.PointID, out var exactPts);
+            group.Points.Add(new PointCandidate(
+                raw.PointID,
+                raw.BaseID,
+                raw.PlaceName,
+                raw.BookItemID,
+                raw.BookName,
+                raw.BookQuestID,
+                raw.HourMask,
+                raw.WindowText,
+                raw.HasExact,
+                exactPts,
+                raw.HasExported));
         }
 
         if (byTerritory.Count == 0)
             return false;
 
-        // Rank territories: unrestricted > exact world coords > exported coords > first valid territory.
+        // 地图优先级：无限制常规点 > 精确世界坐标 > 导出粗略坐标 > 首个有效地图。
         TerritoryCandidateGroup? bestGroup = null;
         int bestScore = int.MinValue;
         foreach (var group in byTerritory.Values)
         {
             var hasUnrestricted = group.Points.Any(static p => p.BookItemID == 0 && p.HourMask == 0);
             var hasExact = group.Points.Any(static p => p.HasExact);
-            var hasExported = group.Points.Any(static p =>
-                LuminaGetter.TryGetRow<ExportedGatheringPoint>(p.BaseID, out var e) && (e.X != 0f || e.Y != 0f));
+            var hasExported = group.Points.Any(static p => p.HasExported);
             var score = (hasUnrestricted ? 100 : 0) + (hasExact ? 20 : 0) + (hasExported ? 5 : 0);
             if (score > bestScore)
             {
@@ -256,14 +372,34 @@ public sealed partial class AutoGather
         if (bestGroup is null)
             return false;
 
+        var itemName = LuminaGetter.TryGetRow<Item>(itemID, out var itemRow)
+            ? itemRow.Name.ToString()
+            : $"#{itemID}";
+        var classJobID = meta.ClassJobID;
+        var requiredLevel = meta.Level;
+        var stars = meta.Stars;
+        var requiredQuestID = meta.ReqQuest;
+
         var useUnrestrictedOnly = bestGroup.Points.Any(static p => p.BookItemID == 0 && p.HourMask == 0);
         var chosenPoints = useUnrestrictedOnly
             ? bestGroup.Points.Where(static p => p.BookItemID == 0 && p.HourMask == 0).ToList()
             : bestGroup.Points;
 
         var first = chosenPoints[0];
-        var activeHourMask = first.HourMask;
-        var timedWindowText = first.WindowText;
+        var activeHourMask = 0u;
+        var timedWindowParts = new List<string>(chosenPoints.Count);
+        for (var i = 0; i < chosenPoints.Count; i++)
+        {
+            var pt = chosenPoints[i];
+            activeHourMask |= pt.HourMask;
+            if (!string.IsNullOrEmpty(pt.WindowText) && !timedWindowParts.Contains(pt.WindowText))
+                timedWindowParts.Add(pt.WindowText);
+        }
+        var timedWindowText = timedWindowParts.Count == 0
+            ? string.Empty
+            : timedWindowParts.Count == 1
+                ? timedWindowParts[0]
+                : string.Join(" / ", timedWindowParts);
         var requiredBookItemID = first.BookItemID;
         var requiredBookName = first.BookName;
         var finalPlaceName = first.PlaceName;
@@ -280,7 +416,7 @@ public sealed partial class AutoGather
             usedExact = true;
             foreach (var pos in p.ExactPoints)
             {
-                // Keep distinct spawn positions (>4y apart) so large clusters and multi-point rows are all patrolled.
+                // 保留间距超过 4 米的独立刷新点，确保大范围采集簇与多点位行均被纳入巡逻。
                 if (!anchors.Any(existing => existing.PointID == p.PointID && Vector3.DistanceSquared(existing.Position, pos) < 16f) &&
                     !anchors.Any(existing => Vector3.DistanceSquared(existing.Position, pos) < 64f))
                 {
@@ -381,7 +517,7 @@ public sealed partial class AutoGather
                 if (startRaw == ushort.MaxValue || startRaw > 2400 || durRaw == 0)
                     continue;
 
-                // Some legacy unspoiled rows encode a 2-hour duration as 160 (1h60m) in HHMM format.
+                // 部分旧版未知采集点以 HHMM 格式将 2 小时持续时间编码为 160（1 小时 60 分）。
                 var normalizedDur = durRaw == 160 ? 200 : durRaw;
                 var startHour = (startRaw / 100) % 24;
                 var durMinutes = (normalizedDur / 100) * 60 + (normalizedDur % 100);
@@ -407,7 +543,7 @@ public sealed partial class AutoGather
             }
         }
 
-        // Normalize all-24-hour masks to 0 (always active, not timed).
+        // 全天 24 小时均激活的掩码归零，视为常驻采集点而非限时点。
         if (hourMask == 0 || (hourMask & ALL_EORZEA_HOURS_MASK) == ALL_EORZEA_HOURS_MASK)
         {
             hourMask = 0;
@@ -481,7 +617,7 @@ public sealed partial class AutoGather
         if ((hourMask & (1u << currentHour)) == 0)
             return -1;
 
-        // Walk backward to the start of the contiguous active window (handles overnight wraps cleanly).
+        // 向前追溯连续激活窗口的起始小时，兼容跨午夜的限时窗口。
         var back = 0;
         while (back < 24)
         {
@@ -497,11 +633,11 @@ public sealed partial class AutoGather
     internal static List<GatherAnchor> BuildRingAnchors(uint pointID, uint baseID, Vector3 center, float radius)
     {
         var patrolRadius = Math.Clamp(radius * 0.65f, 30f, 95f);
-        const int spokeCount = 6;
-        var anchors = new List<GatherAnchor>(spokeCount);
-        for (var i = 0; i < spokeCount; i++)
+        const int SPOKE_COUNT = 6;
+        var anchors = new List<GatherAnchor>(SPOKE_COUNT);
+        for (var i = 0; i < SPOKE_COUNT; i++)
         {
-            var angle = i * (MathF.PI * 2f / spokeCount);
+            var angle = i * (MathF.PI * 2f / SPOKE_COUNT);
             var pos = new Vector3(
                 center.X + MathF.Cos(angle) * patrolRadius,
                 center.Y,
@@ -527,7 +663,7 @@ public sealed partial class AutoGather
         var bestDistSq = float.MaxValue;
         var player2 = new Vector2(playerPos.X, playerPos.Z);
 
-        // Pass 0: unseen and not recently visited point ID. Pass 1: unseen even if point ID was visited.
+        // 首轮优先未巡检且近期未访问的采集点 ID，次轮回退至任意未巡检锚点。
         for (var pass = 0; pass < 2 && bestIndex < 0; pass++)
         {
             for (var i = 0; i < anchors.Count; i++)
@@ -580,6 +716,7 @@ public sealed partial class AutoGather
         uint       HourMask,
         string     WindowText,
         bool       HasExact,
-        Vector3[]? ExactPoints
+        Vector3[]? ExactPoints,
+        bool       HasExported
     );
 }

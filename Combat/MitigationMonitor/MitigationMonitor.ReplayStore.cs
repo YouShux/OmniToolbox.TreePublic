@@ -322,11 +322,16 @@ public sealed partial class MitigationMonitor
 
         private static string BuildFileName(MitigationCombatHistory history)
         {
+            var fallback = OmniLoc.Get("Feature.MitigationMonitor.History.Unnamed");
             var timestamp = history.StartUTC.ToLocalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-            var zoneName = SanitizeFileName(string.IsNullOrWhiteSpace(history.ZoneName)
-                ? OmniLoc.Get("Feature.MitigationMonitor.History.UnknownZone")
-                : history.ZoneName);
-            var elapsed = SanitizeFileName(string.IsNullOrWhiteSpace(history.ElapsedLabel) ? "00_00" : history.ElapsedLabel);
+            var zoneName = PathHelper.SanitizeFileName(
+                string.IsNullOrWhiteSpace(history.ZoneName)
+                    ? OmniLoc.Get("Feature.MitigationMonitor.History.UnknownZone")
+                    : history.ZoneName,
+                fallback);
+            var elapsed = PathHelper.SanitizeFileName(
+                string.IsNullOrWhiteSpace(history.ElapsedLabel) ? "00_00" : history.ElapsedLabel,
+                fallback);
             return $"{timestamp}_{zoneName}_{elapsed}{EXPORT_EXTENSION}";
         }
 
@@ -354,21 +359,6 @@ public sealed partial class MitigationMonitor
             }
 
             return Path.Combine(directory, $"{name}_{DateTime.UtcNow.Ticks:X}{EXPORT_EXTENSION}");
-        }
-
-        private static string SanitizeFileName(string text)
-        {
-            var invalidCharacters = Path.GetInvalidFileNameChars();
-            var builder = new StringBuilder(text.Length);
-            foreach (var character in text)
-            {
-                builder.Append(Array.IndexOf(invalidCharacters, character) >= 0 ? '_' : character);
-            }
-
-            var result = builder.ToString().Trim();
-            return string.IsNullOrWhiteSpace(result)
-                ? OmniLoc.Get("Feature.MitigationMonitor.History.Unnamed")
-                : result;
         }
 
         private sealed class HistoryStoreDto

@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using OmenTools.Dalamud;
 using TreeTools.Dalamud;
+using TreeTools.IO;
 
 namespace OmniToolbox.TreePublic;
 
@@ -52,7 +53,7 @@ internal sealed partial class DalamudVnavmeshBridge
         ThrowIfStopping(cancellationToken);
 
         if (GetInstalledVnavmeshEntries(includeBroken: true).Any(entry =>
-                string.Equals(entry.InternalName, VnavmeshInternalName, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(entry.InternalName, VNAVMESH_INTERNAL_NAME, StringComparison.OrdinalIgnoreCase) &&
                 ReadIsLoaded(entry.LocalPlugin)))
             return;
 
@@ -99,7 +100,7 @@ internal sealed partial class DalamudVnavmeshBridge
                     }
                     else
                     {
-                        TryDeleteFile(targetStashPath);
+                        AtomicFile.TryDelete(targetStashPath);
                     }
                 }
             }
@@ -211,9 +212,9 @@ internal sealed partial class DalamudVnavmeshBridge
 
                     if (File.Exists(activeDestPath) && stashWriteUTC <= File.GetLastWriteTimeUtc(activeDestPath))
                     {
-                        TryDeleteFile(stashNavmeshPath);
+                        AtomicFile.TryDelete(stashNavmeshPath);
                         if (File.Exists(stashAccessPath))
-                            TryDeleteFile(stashAccessPath);
+                            AtomicFile.TryDelete(stashAccessPath);
                         continue;
                     }
 
@@ -262,7 +263,7 @@ internal sealed partial class DalamudVnavmeshBridge
         }
 
         if (File.Exists(sourceAccessPath))
-            TryDeleteFile(sourceAccessPath);
+            AtomicFile.TryDelete(sourceAccessPath);
     }
 
     private static IEnumerable<string> EnumerateNavmeshFiles(string directoryPath) =>
@@ -278,7 +279,7 @@ internal sealed partial class DalamudVnavmeshBridge
         {
             var navmeshPath = accessPath[..^CACHE_ACCESS_SUFFIX.Length];
             if (removeAll || !File.Exists(navmeshPath))
-                TryDeleteFile(accessPath);
+                AtomicFile.TryDelete(accessPath);
         }
     }
 
@@ -490,19 +491,6 @@ internal sealed partial class DalamudVnavmeshBridge
         catch
         {
             // 访问时间戳补写失败不阻断缓存隔离流程。
-        }
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-                File.Delete(path);
-        }
-        catch
-        {
-            // 残留副文件清理失败不阻断切换。
         }
     }
 

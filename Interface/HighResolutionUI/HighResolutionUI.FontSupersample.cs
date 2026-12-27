@@ -105,7 +105,7 @@ public sealed unsafe partial class HighResolutionUI
 
     private nint FontRendererSelectFontDetour(byte* fontRenderer, byte useCache)
     {
-        if (IsEnabled && fontRenderer != null)
+        if (IsEnabled && !pendingFontCacheRefresh && fontRenderer != null)
         {
             var layout = fontRendererLayout;
             var effectiveSize = ComputeEffectiveFontSize(fontRenderer, layout);
