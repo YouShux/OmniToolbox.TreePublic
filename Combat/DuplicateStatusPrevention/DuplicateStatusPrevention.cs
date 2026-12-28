@@ -144,7 +144,7 @@ public sealed unsafe partial class DuplicateStatusPrevention : OmniModuleBase
             action.Name);
         if (config.ChatNotify)
         {
-            OmniNotifier.Chat($"{Title} {details}");
+            OmniNotifier.Chat($"{Title}：{details}");
         }
 
         if (config.PopupNotify)

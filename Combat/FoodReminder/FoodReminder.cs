@@ -1,3 +1,4 @@
+using System.Globalization;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Game.Text.SeStringHandling.Payloads;
 using Dalamud.Plugin.Services;
@@ -35,6 +36,7 @@ public sealed partial class FoodReminder : OmniModuleBase
             ["Description"] = "FoodReminderDescription",
             ["Feature.FoodReminder.CommandDescription"] = "Feature.FoodReminder.CommandDescription",
             ["Feature.FoodReminder.DefaultPartyMessage"] = "Feature.FoodReminder.DefaultPartyMessage",
+            ["Feature.FoodReminder.ExpiringFood"] = "Feature.FoodReminder.ExpiringFood",
             ["Feature.FoodReminder.MissingFood"] = "Feature.FoodReminder.MissingFood",
             ["Feature.FoodReminder.PartyMessage"] = "Feature.FoodReminder.PartyMessage",
             ["Feature.FoodReminder.ReminderTag"] = "Feature.FoodReminder.ReminderTag",
@@ -195,10 +197,17 @@ public sealed partial class FoodReminder : OmniModuleBase
             ? string.IsNullOrWhiteSpace(target.JobName) ? target.Name : target.JobName
             : string.IsNullOrWhiteSpace(target.Name) ? target.JobName : target.Name;
         var payload = RegisterReminderLink(displayName);
+        var statusText = target.FoodRemainingSeconds <= 0f
+            ? OmniLoc.Get(this, "Feature.FoodReminder.MissingFood")
+            : string.Format(
+                CultureInfo.CurrentCulture,
+                OmniLoc.Get(this, "Feature.FoodReminder.ExpiringFood"),
+                FormatRemainingTime(target.FoodRemainingSeconds));
         var message = new SeStringBuilder()
             .Append(target.Name)
             .Append(" ")
-            .Append(OmniLoc.Get(this, "Feature.FoodReminder.MissingFood"))
+            .Append(statusText)
+            .Append(" ")
             .Add(RawPayload.LinkTerminator)
             .Add(payload)
             .Add(new UIForegroundPayload(34))
@@ -207,6 +216,21 @@ public sealed partial class FoodReminder : OmniModuleBase
             .Add(RawPayload.LinkTerminator)
             .Build();
         OmniNotifier.Chat(message);
+    }
+
+    private static string FormatRemainingTime(float remainingSeconds)
+    {
+        var totalSeconds = Math.Max(1L, (long)MathF.Ceiling(remainingSeconds));
+        if (totalSeconds < 60)
+        {
+            return OmniNumberFormatter.FormatSeconds(totalSeconds);
+        }
+
+        var minutes = totalSeconds / 60;
+        var seconds = totalSeconds % 60;
+        return seconds == 0
+            ? OmniNumberFormatter.FormatMinutes(minutes)
+            : OmniNumberFormatter.FormatMinutesSeconds(minutes, seconds);
     }
 
     private DalamudLinkPayload RegisterReminderLink(string targetName)

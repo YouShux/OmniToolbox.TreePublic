@@ -400,7 +400,7 @@ public sealed unsafe partial class HouseExpirationReminder
 
         if (config.PopupNotify)
         {
-            OmniNotifier.Popup(title, details, NotificationType.Success);
+            OmniNotifier.Popup(title, details, NotificationType.Warning);
         }
     }
 

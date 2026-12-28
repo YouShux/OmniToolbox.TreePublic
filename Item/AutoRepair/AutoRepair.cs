@@ -226,7 +226,7 @@ public sealed unsafe partial class AutoRepair : OmniModuleBase, IAutoRepairServi
 
         var threshold = Math.Clamp(config.ThresholdPercent, 1, 100);
         if (!TryStartInternal(threshold, config.Mode, false, out _, out _))
-            OmniNotifier.ChatError(OmniLoc.Get(this, "Unavailable"));
+            OmniNotifier.ChatError(string.Format(OmniLoc.Get(this, "Unavailable"), Title));
         return true;
     }
 

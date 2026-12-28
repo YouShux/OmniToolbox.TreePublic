@@ -198,7 +198,7 @@ public sealed unsafe class RecommendedGearEnhancement
             return false;
 
         if (!TryStartInternal(config.EquipFromInventory, out _, out _))
-            OmniNotifier.ChatError(OmniLoc.Get(this, "Unavailable"));
+            OmniNotifier.ChatError(string.Format(OmniLoc.Get(this, "Unavailable"), Title));
         return true;
     }
 
@@ -292,7 +292,7 @@ public sealed unsafe class RecommendedGearEnhancement
                 InvokeOriginalEquip(module);
             else
                 module->Clear();
-            OmniNotifier.ChatError(OmniLoc.Get(this, "Unavailable"));
+            OmniNotifier.ChatError(string.Format(OmniLoc.Get(this, "Unavailable"), Title));
             return;
         }
 

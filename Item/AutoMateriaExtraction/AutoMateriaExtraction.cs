@@ -164,7 +164,7 @@ public sealed unsafe class AutoMateriaExtraction : OmniModuleBase, IMateriaExtra
             return false;
 
         if (!TryStart(config.ExtractEquipped, config.ExtractArmory, config.ExtractInventory, false, out _, out _))
-            OmniNotifier.ChatError(OmniLoc.Get(this, "Unavailable"));
+            OmniNotifier.ChatError(string.Format(OmniLoc.Get(this, "Unavailable"), Title));
         return true;
     }
 
