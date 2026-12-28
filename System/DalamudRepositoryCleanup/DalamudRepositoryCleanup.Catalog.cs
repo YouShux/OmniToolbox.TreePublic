@@ -307,9 +307,9 @@ internal sealed class DalamudRepositoryCatalog
             object? settingsTab = null;
             FieldInfo? settingsListField = null;
             IList? settingsList = null;
-            if (changedURLs.Count > 0)
+            if (changedURLs.Count > 0 &&
+                TryGetSettingsRepositories(out settingsTab, out settingsListField, out var currentSettingsList))
             {
-                (settingsTab, settingsListField, var currentSettingsList) = GetSettingsRepositories();
                 settingsList = Activator.CreateInstance(currentSettingsList.GetType()) as IList
                     ?? throw new InvalidOperationException("Could not create settings repository list.");
 
@@ -333,8 +333,8 @@ internal sealed class DalamudRepositoryCatalog
             }
 
             metadata.QueueSaveMethod.Invoke(configuration, null);
-            if (settingsList is not null)
-                settingsListField!.SetValue(settingsTab, settingsList);
+            if (settingsList is not null && settingsListField is not null && settingsTab is not null)
+                settingsListField.SetValue(settingsTab, settingsList);
             return true;
         }
         catch (Exception exception)
@@ -402,18 +402,25 @@ internal sealed class DalamudRepositoryCatalog
         return $"{uri.Scheme.ToLowerInvariant()}://{uri.Host.ToLowerInvariant()}{port}{uri.AbsolutePath.TrimEnd('/')}";
     }
 
-    private static (object Tab, FieldInfo ListField, IList Repositories) GetSettingsRepositories()
+    private static bool TryGetSettingsRepositories
+    (
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out object?    tab,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FieldInfo? listField,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IList?     repositories
+    )
     {
+        tab          = null;
+        listField    = null;
+        repositories = null;
+
         var metadata = GetOrCreateSettingsMetadata();
         var dalamudInterface = DalamudPluginInternals.GetInternalService("Dalamud.Interface.Internal.DalamudInterface")
-            ?? DalamudServices.PluginInterface.GetService(metadata.InterfaceType)
-            ?? throw new InvalidOperationException("DalamudInterface is unavailable.");
-        var window = metadata.SettingsWindowField?.GetValue(dalamudInterface)
-            ?? throw new InvalidOperationException("Dalamud settings window is unavailable.");
+            ?? DalamudServices.PluginInterface.GetService(metadata.InterfaceType);
+        var window = dalamudInterface is not null ? metadata.SettingsWindowField?.GetValue(dalamudInterface) : null;
         var tabsField = metadata.WindowTabsField
-            ?? (cachedWindowTabsField ??= window.GetType().GetField("tabs", INSTANCE_FLAGS));
-        var tabs = tabsField?.GetValue(window) as IEnumerable
-            ?? throw new InvalidOperationException("Dalamud settings tabs are unavailable.");
+            ?? (window is not null ? cachedWindowTabsField ??= window.GetType().GetField("tabs", INSTANCE_FLAGS) : null);
+        if (window is null || tabsField?.GetValue(window) is not IEnumerable tabs)
+            return false;
 
         object? matchedTab = null;
         foreach (var candidate in tabs)
@@ -431,15 +438,20 @@ internal sealed class DalamudRepositoryCatalog
             }
         }
 
-        var tab = matchedTab
-            ?? throw new InvalidOperationException("Dalamud plugin settings tab is unavailable.");
-        var listField = metadata.TabRepositoryListField
-            ?? (cachedTabRepoListField ??= tab.GetType().GetField("repoList", INSTANCE_FLAGS)
-                ?? tab.GetType().GetField("thirdRepoList", INSTANCE_FLAGS))
-            ?? throw new InvalidOperationException("Dalamud settings repository list is unavailable.");
-        var repositories = listField.GetValue(tab) as IList
-            ?? throw new InvalidOperationException("Dalamud settings repository list is unavailable.");
-        return (tab, listField, repositories);
+        if (matchedTab is null)
+            return false;
+
+        // Dalamud 15.0.5 起设置页直接读取 Config.RepoList，不再维护独立的 repoList 副本。
+        var resolvedListField = metadata.TabRepositoryListField
+            ?? (cachedTabRepoListField ??= matchedTab.GetType().GetField("repoList", INSTANCE_FLAGS)
+                ?? matchedTab.GetType().GetField("thirdRepoList", INSTANCE_FLAGS));
+        if (resolvedListField?.GetValue(matchedTab) is not IList resolvedRepositories)
+            return false;
+
+        tab          = matchedTab;
+        listField    = resolvedListField;
+        repositories = resolvedRepositories;
+        return true;
     }
 
     private bool EnsureConfiguration(out string? error)

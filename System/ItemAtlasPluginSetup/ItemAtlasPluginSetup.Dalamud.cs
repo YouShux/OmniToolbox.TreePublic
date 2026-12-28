@@ -153,8 +153,8 @@ internal sealed class DalamudItemAtlasPluginBridge
                         continue;
                     }
 
-                    await InvokeTaskAsync(internals.InstallPluginMethod, internals.PluginManager,
-                        [remote, false, internals.InstallerLoadReason]).ConfigureAwait(false);
+                    await internals.InstallPluginAsync(remote, false, internals.InstallerLoadReason, cancellationToken)
+                        .ConfigureAwait(false);
                     if (FindNormalLocalEntry(spec.InternalName) is { IsLoaded: false } installed)
                         await EnableAndLoadEntryAsync(installed, cancellationToken).ConfigureAwait(false);
 
@@ -176,14 +176,14 @@ internal sealed class DalamudItemAtlasPluginBridge
                     if (internals.UpdateSinglePluginMethod is not null && internals.AvailablePluginUpdateCtor is not null)
                     {
                         var updateMetadata = internals.AvailablePluginUpdateCtor.Invoke([local.LocalPlugin, remote!, false]);
-                        await InvokeTaskAsync(internals.UpdateSinglePluginMethod, internals.PluginManager,
-                            [updateMetadata, false, false]).ConfigureAwait(false);
+                        await internals.UpdateSinglePluginAsync(updateMetadata, false, false, cancellationToken)
+                            .ConfigureAwait(false);
                     }
                     else
                     {
                         await RemoveLocalEntriesAsync([local], cancellationToken).ConfigureAwait(false);
-                        await InvokeTaskAsync(internals.InstallPluginMethod, internals.PluginManager,
-                            [remote!, false, internals.InstallerLoadReason]).ConfigureAwait(false);
+                        await internals.InstallPluginAsync(remote!, false, internals.InstallerLoadReason, cancellationToken)
+                            .ConfigureAwait(false);
                     }
 
                     if (FindNormalLocalEntry(spec.InternalName) is { IsLoaded: false } updated)
@@ -396,21 +396,8 @@ internal sealed class DalamudItemAtlasPluginBridge
             if (internals!.LocalIsLoadedProperty?.GetValue(entry.LocalPlugin) as bool? == true)
                 continue;
 
-            foreach (var profile in GetProfiles())
-            {
-                internals.ProfileClearEphemeralOverrideMethod?.Invoke(profile, [entry.WorkingPluginID]);
-                if (internals.ProfileRemoveMethod is not null)
-                {
-                    try
-                    {
-                        await InvokeTaskAsync(internals.ProfileRemoveMethod, profile, [entry.WorkingPluginID, false, false]).ConfigureAwait(false);
-                        continue;
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
+            await internals.RemovePluginFromProfilesAsync(
+                entry.WorkingPluginID, entry.InternalName, fallbackToDisable: false, cancellationToken).ConfigureAwait(false);
 
             if (internals.RemovePluginMethod is not null)
             {
@@ -573,20 +560,8 @@ internal sealed class DalamudItemAtlasPluginBridge
         cancellationToken.ThrowIfCancellationRequested();
         await WaitForProfileManagerIdleAsync(cancellationToken).ConfigureAwait(false);
 
-        var defaultProfile = internals!.DefaultProfileProperty.GetValue(internals.ProfileManager);
-        foreach (var profile in GetProfiles())
-        {
-            var isDefault = ReferenceEquals(profile, defaultProfile) ||
-                            internals.ProfileIsDefaultProperty?.GetValue(profile) as bool? == true;
-            var isEnabled = internals.ProfileIsEnabledProperty?.GetValue(profile) as bool? == true;
-            var wants = internals.ProfileWantsPluginMethod?.Invoke(profile, [targetEntry.WorkingPluginID]) as bool?;
-            if (!isDefault && (!isEnabled || wants != false))
-                continue;
-
-            internals.ProfileClearEphemeralOverrideMethod?.Invoke(profile, [targetEntry.WorkingPluginID]);
-            await InvokeTaskAsync(internals.ProfileAddOrUpdateMethod, profile,
-                [targetEntry.WorkingPluginID, targetEntry.InternalName, true, false]).ConfigureAwait(false);
-        }
+        await internals!.SetPluginWantStateAsync(targetEntry.WorkingPluginID, targetEntry.InternalName, true)
+            .ConfigureAwait(false);
 
         await InvokeTaskAsync(internals.ApplyAllWantStatesMethod, internals.ProfileManager,
             ["OmniToolbox.ItemAtlasPluginSetup.Enable"]).ConfigureAwait(false);
@@ -602,15 +577,10 @@ internal sealed class DalamudItemAtlasPluginBridge
     private async Task DisableAndUnloadAsync(IReadOnlyList<LocalPluginRef> entries, CancellationToken cancellationToken)
     {
         await WaitForProfileManagerIdleAsync(cancellationToken).ConfigureAwait(false);
-        var profiles = GetProfiles();
         foreach (var entry in entries)
         {
-            foreach (var profile in profiles)
-            {
-                internals!.ProfileClearEphemeralOverrideMethod?.Invoke(profile, [entry.WorkingPluginID]);
-                await InvokeTaskAsync(internals.ProfileAddOrUpdateMethod, profile,
-                    [entry.WorkingPluginID, entry.InternalName, false, false]).ConfigureAwait(false);
-            }
+            await internals!.SetPluginWantStateAsync(
+                entry.WorkingPluginID, entry.InternalName, false, onlyRelevantLegacyProfiles: false).ConfigureAwait(false);
         }
 
         await InvokeTaskAsync(internals!.ApplyAllWantStatesMethod, internals.ProfileManager,
@@ -633,23 +603,6 @@ internal sealed class DalamudItemAtlasPluginBridge
                 return;
             await Task.Delay(50, cancellationToken).ConfigureAwait(false);
         }
-    }
-
-    private List<object> GetProfiles()
-    {
-        var list = new List<object>();
-        var defaultProfile = internals!.DefaultProfileProperty.GetValue(internals.ProfileManager);
-        if (defaultProfile is not null)
-            list.Add(defaultProfile);
-        if (internals.ProfilesProperty.GetValue(internals.ProfileManager) is IEnumerable profiles)
-        {
-            foreach (var profile in profiles)
-            {
-                if (profile is not null && !list.Any(existing => ReferenceEquals(existing, profile)))
-                    list.Add(profile);
-            }
-        }
-        return list;
     }
 
     private bool CheckDLLExists(object localPlugin)

@@ -326,8 +326,8 @@ internal sealed partial class DalamudVnavmeshBridge
         {
             await PrepareForTargetReinstallAsync(target, cancellationToken).ConfigureAwait(false);
             ThrowIfStopping(cancellationToken);
-            await InvokeTaskAsync(internals.InstallPluginMethod, internals.PluginManager,
-                [remote.Manifest, false, internals.InstallerLoadReason]).ConfigureAwait(false);
+            await internals.InstallPluginAsync(remote.Manifest, false, internals.InstallerLoadReason, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         await WaitForStableStateAsync(cancellationToken).ConfigureAwait(false);
@@ -371,20 +371,8 @@ internal sealed partial class DalamudVnavmeshBridge
         await WaitForProfileManagerIdleAsync(cancellationToken).ConfigureAwait(false);
 
         // 同步更新默认配置方案与显式禁用该插件的活跃方案。
-        var profiles = GetProfiles();
-        var defaultProfile = internals!.DefaultProfileProperty.GetValue(internals.ProfileManager);
-        foreach (var profile in profiles)
-        {
-            var isDefault = ReferenceEquals(profile, defaultProfile) ||
-                            internals.ProfileIsDefaultProperty?.GetValue(profile) as bool? == true;
-            var isEnabled = internals.ProfileIsEnabledProperty?.GetValue(profile) as bool? == true;
-            var wants = internals.ProfileWantsPluginMethod?.Invoke(profile, [targetEntry.WorkingPluginID]) as bool?;
-            if (!isDefault && (!isEnabled || wants != false))
-                continue;
-            internals.ProfileClearEphemeralOverrideMethod?.Invoke(profile, [targetEntry.WorkingPluginID]);
-            await InvokeTaskAsync(internals.ProfileAddOrUpdateMethod, profile,
-                [targetEntry.WorkingPluginID, targetEntry.InternalName, true, false]).ConfigureAwait(false);
-        }
+        await internals!.SetPluginWantStateAsync(targetEntry.WorkingPluginID, targetEntry.InternalName, true)
+            .ConfigureAwait(false);
 
         await InvokeTaskAsync(internals.ApplyAllWantStatesMethod, internals.ProfileManager,
             ["OmniToolbox.AutoSwitchVnavmesh.Enable"]).ConfigureAwait(false);
@@ -424,8 +412,8 @@ internal sealed partial class DalamudVnavmeshBridge
         if (installed is null)
         {
             await ActivateVariantStorageAsync(variant, cancellationToken).ConfigureAwait(false);
-            await InvokeTaskAsync(internals!.InstallPluginMethod, internals.PluginManager,
-                [remote.Manifest, false, internals.InstallerLoadReason]).ConfigureAwait(false);
+            await internals!.InstallPluginAsync(remote.Manifest, false, internals.InstallerLoadReason, cancellationToken)
+                .ConfigureAwait(false);
             return;
         }
 
@@ -433,8 +421,8 @@ internal sealed partial class DalamudVnavmeshBridge
         {
             await ActivateVariantStorageAsync(variant, cancellationToken).ConfigureAwait(false);
             var updateMetadata = internals!.AvailablePluginUpdateCtor!.Invoke([installed.LocalPlugin, remote.Manifest, false]);
-            await InvokeTaskAsync(internals.UpdateSinglePluginMethod, internals.PluginManager,
-                [updateMetadata, false, false]).ConfigureAwait(false);
+            await internals.UpdateSinglePluginAsync(updateMetadata, false, false, cancellationToken)
+                .ConfigureAwait(false);
         }
     }
 
@@ -592,20 +580,11 @@ internal sealed partial class DalamudVnavmeshBridge
         ThrowIfStopping(cancellationToken);
         await WaitForProfileManagerIdleAsync(cancellationToken).ConfigureAwait(false);
 
-        var profiles = GetProfiles();
         foreach (var entry in entries)
         {
             ThrowIfStopping(cancellationToken);
-            foreach (var profile in profiles)
-            {
-                var isDefault = internals!.ProfileIsDefaultProperty?.GetValue(profile) as bool? == true;
-                var wants = internals.ProfileWantsPluginMethod?.Invoke(profile, [entry.WorkingPluginID]) as bool?;
-                if (!isDefault && wants != true)
-                    continue;
-                internals.ProfileClearEphemeralOverrideMethod?.Invoke(profile, [entry.WorkingPluginID]);
-                await InvokeTaskAsync(internals.ProfileAddOrUpdateMethod, profile,
-                    [entry.WorkingPluginID, entry.InternalName, false, false]).ConfigureAwait(false);
-            }
+            await internals!.SetPluginWantStateAsync(entry.WorkingPluginID, entry.InternalName, false)
+                .ConfigureAwait(false);
         }
 
         await InvokeTaskAsync(internals!.ApplyAllWantStatesMethod, internals.ProfileManager,
@@ -654,46 +633,10 @@ internal sealed partial class DalamudVnavmeshBridge
         }
     }
 
-    private async Task RemoveFromProfilesAsync(Guid workingPluginID, string internalName, CancellationToken cancellationToken)
+    private Task RemoveFromProfilesAsync(Guid workingPluginID, string internalName, CancellationToken cancellationToken)
     {
-        var profiles = GetProfiles();
-        var defaultProfile = internals!.DefaultProfileProperty.GetValue(internals.ProfileManager);
-        var orderedProfiles = profiles
-            .OrderBy(profile => ReferenceEquals(profile, defaultProfile) ||
-                                internals.ProfileIsDefaultProperty?.GetValue(profile) as bool? == true ? 1 : 0)
-            .ToList();
-
-        foreach (var profile in orderedProfiles)
-        {
-            ThrowIfStopping(cancellationToken);
-            var wants = internals.ProfileWantsPluginMethod?.Invoke(profile, [workingPluginID]) as bool?;
-            if (!wants.HasValue)
-                continue;
-
-            internals.ProfileClearEphemeralOverrideMethod?.Invoke(profile, [workingPluginID]);
-            if (internals.ProfileRemoveMethod is not null)
-            {
-                try
-                {
-                    await InvokeTaskAsync(internals.ProfileRemoveMethod, profile, [workingPluginID, false, false]).ConfigureAwait(false);
-                    continue;
-                }
-                catch
-                {
-                    // 忽略已不在方案中的条目，必要时退回禁用状态写入。
-                }
-            }
-
-            try
-            {
-                await InvokeTaskAsync(internals.ProfileAddOrUpdateMethod, profile,
-                    [workingPluginID, internalName, false, false]).ConfigureAwait(false);
-            }
-            catch
-            {
-                // 清理残留配置条目失败时不影响后续自愈重装。
-            }
-        }
+        ThrowIfStopping(cancellationToken);
+        return internals!.RemovePluginFromProfilesAsync(workingPluginID, internalName, fallbackToDisable: true, cancellationToken);
     }
 
     private async Task RemoveLocalPluginEntryAsync(object localPlugin, string state)
@@ -909,23 +852,6 @@ internal sealed partial class DalamudVnavmeshBridge
     private static bool IsLegacyCNMetadata(string name, string author) =>
         string.Equals(name, "vnavmesh CN", StringComparison.OrdinalIgnoreCase) ||
         author.Contains("AtmoOmen", StringComparison.OrdinalIgnoreCase);
-
-    private List<object> GetProfiles()
-    {
-        var list = new List<object>();
-        var defaultProfile = internals!.DefaultProfileProperty.GetValue(internals.ProfileManager);
-        if (defaultProfile is not null)
-            list.Add(defaultProfile);
-        if (internals.ProfilesProperty.GetValue(internals.ProfileManager) is IEnumerable profiles)
-        {
-            foreach (var profile in profiles)
-            {
-                if (profile is not null && !list.Any(existing => ReferenceEquals(existing, profile)))
-                    list.Add(profile);
-            }
-        }
-        return list;
-    }
 
     private bool ReadIsLoaded(object localPlugin) =>
         internals!.LocalIsLoadedProperty?.GetValue(localPlugin) as bool? == true;
