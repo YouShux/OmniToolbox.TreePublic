@@ -1170,15 +1170,12 @@ public sealed unsafe partial class BackgroundPowerSaver
     {
         var safeNative = Math.Clamp(nativeFPS, 0, MAX_DISPLAY_FPS);
         var safeMult = Math.Max(1, frameMultiplier);
-        if (safeMult > 1 && safeNative > 0)
-        {
-            var presented = measuredPresentedFPS > 0
+        var displayed = safeMult > 1 && safeNative > 0
+            ? measuredPresentedFPS > 0
                 ? Math.Clamp(measuredPresentedFPS, 0, MAX_DISPLAY_FPS)
-                : Math.Clamp(safeNative * safeMult, 0, MAX_DISPLAY_FPS);
-            return $"{safeNative} ({presented}) FPS";
-        }
-
-        return $"{safeNative} FPS";
+                : Math.Clamp(safeNative * safeMult, 0, MAX_DISPLAY_FPS)
+            : safeNative;
+        return $"{displayed} FPS";
     }
 
     internal static Vector2 ComputePopupPosition

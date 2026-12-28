@@ -261,6 +261,7 @@ public sealed partial class PerformanceOptimization
         private nint                          stateMem;
         private nint                          dataMem;
         private nint                          codeMem;
+        private byte[]?                       sealedCodeBytes;
         private NativeEngineState*            state;
 
         private AtomicCodePatch?   wakePatch;
@@ -417,7 +418,9 @@ public sealed partial class PerformanceOptimization
             allRestored &= DisableAndDisposePatch(ref compByNodeIDBPatch);
             allRestored &= DisableAndDisposePatch(ref textResizePatch);
 
-            var drained = allRestored && WaitForInFlightDrain();
+            var codeUnmodified = sealedCodeBytes is null ||
+                                 (codeMem != nint.Zero && NativeMemoryHelper.VerifyBytes(codeMem, sealedCodeBytes));
+            var drained = allRestored && codeUnmodified && WaitForInFlightDrain();
             Thread.Sleep(GRACE_WAIT_MS);
 
             if (addonByIDPatch is not null)
@@ -440,14 +443,15 @@ public sealed partial class PerformanceOptimization
             }
             else
             {
-                // 若有补丁未恢复或仍有在途线程则有意保留代码/数据页，防止卸载触发崩溃。
+                // 若有补丁未恢复、代码页被外部插件二次 Hook 或仍有在途线程，则有意保留代码/数据页，防止卸载触发崩溃。
                 DalamudServices.PluginLog.Warning(
                     "[PerformanceOptimization] Retained native stub pages on unload because restore/drain did not fully complete.");
             }
 
-            codeMem  = nint.Zero;
-            dataMem  = nint.Zero;
-            stateMem = nint.Zero;
+            codeMem         = nint.Zero;
+            dataMem         = nint.Zero;
+            stateMem        = nint.Zero;
+            sealedCodeBytes = null;
             state    = null;
         }
 
@@ -537,7 +541,7 @@ public sealed partial class PerformanceOptimization
             state->TextResizeTargetFn       = layout.SetTextResizeTargetAddress;
             state->TextResizeGlobalScalePtr = layout.SetTextGlobalScaleAddress;
 
-            var emitter = new X64Emitter();
+            var emitter = new X64Emitter(codeMem);
 
             var wakeStubOff        = -1;
             var spinStubOff        = -1;
@@ -803,6 +807,7 @@ public sealed partial class PerformanceOptimization
                 DalamudServices.PluginLog.Error("[PerformanceOptimization] Failed to seal executable code page (PAGE_EXECUTE_READ).");
                 return;
             }
+            sealedCodeBytes = codeBytes;
 
             if (wakeStubOff >= 0)
             {

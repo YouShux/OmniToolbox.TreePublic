@@ -1,5 +1,6 @@
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using OmenTools;
 using OmenTools.Interop.Game.Models;
 
 namespace OmniToolbox.TreePublic;
@@ -10,6 +11,8 @@ public sealed unsafe partial class HighResolutionUI
     private static readonly CompSig FontRendererSelectFontSignature = new(
         "83 B9 ?? ?? ?? ?? 00 4C 8B C1 F3 0F 10 91 ?? ?? ?? ?? 7D ?? F3 0F 10 91 ?? ?? ?? ?? EB ?? F3 0F 10 89 ?? ?? ?? ?? 0F 57 C0 0F 2F C8",
         "83 B9 58 01 00 00 00 4C 8B C1 F3 0F 10 91 2C 01 00 00 7D 0A");
+    private static readonly CompSig AtkTextNodeGetTextDrawSizeSignature          = new("E8 ?? ?? ?? ?? 0F B7 6D 08");
+    private static readonly CompSig AtkTextNodeResizeNodeForCurrentTextSignature = new("48 85 C9 0F 84 ?? ?? ?? ?? 55 48 83 EC ?? B2");
 
     internal readonly record struct FontRendererLayout
     (
@@ -50,7 +53,24 @@ public sealed unsafe partial class HighResolutionUI
     private const float FONT_SUPERSAMPLE_TIER1_MIN_SIZE = 10.0f;
 
     private delegate nint FontRendererSelectFontDelegate(byte* fontRenderer, byte useCache);
-    private Hook<FontRendererSelectFontDelegate>? FontRendererSelectFontHook;
+    private delegate void AtkTextNodeGetTextDrawSizeDelegate
+    (
+        AtkTextNode* node,
+        ushort*      outWidth,
+        ushort*      outHeight,
+        byte*        text,
+        int          start,
+        int          end,
+        byte         considerScale
+    );
+    private delegate void AtkTextNodeResizeNodeForCurrentTextDelegate(AtkTextNode* node);
+
+    private Hook<FontRendererSelectFontDelegate>?              FontRendererSelectFontHook;
+    private Hook<AtkTextNodeGetTextDrawSizeDelegate>?          AtkTextNodeGetTextDrawSizeHook;
+    private Hook<AtkTextNodeResizeNodeForCurrentTextDelegate>? AtkTextNodeResizeNodeForCurrentTextHook;
+
+    [ThreadStatic]
+    private static int fontSupersampleSuspendDepth;
 
     private FontRendererLayout fontRendererLayout = FontRendererLayout.Default7x;
     private bool               fontSupersampleChineseArch;
@@ -71,40 +91,132 @@ public sealed unsafe partial class HighResolutionUI
 
     private void EnsureFontSupersampleHook()
     {
-        if (FontRendererSelectFontHook is not null)
+        if (FontRendererSelectFontHook is null)
         {
-            return;
+            var addr = FontRendererSelectFontSignature.ScanText();
+            if (addr == 0)
+            {
+                return;
+            }
+
+            if (TryExtractFontRendererLayout((byte*)addr, 0xE0, out var resolvedLayout))
+            {
+                fontRendererLayout = resolvedLayout;
+            }
+
+            FontRendererSelectFontHook = hookRegistry.Register(
+                FontRendererSelectFontSignature,
+                (FontRendererSelectFontDelegate)FontRendererSelectFontDetour);
+            if (FontRendererSelectFontHook is null)
+            {
+                return;
+            }
         }
 
-        var addr = FontRendererSelectFontSignature.ScanText();
-        if (addr == 0)
+        // 高档字库（36px 48/36 = 1.3333）与小档字库（14px 19/14 = 1.3571、12px 17/12 = 1.4167）行高比不同，
+        // 测量阶段若直接升档会导致 GetTextDrawSize 截断少 1px（如 SelectString 高度 231→230、215→214），
+        // 进而在依赖原版布局尺寸的窗口或第三方模块中触发高度失配与文本溢出；仅在测量调用期间挂起升档。
+        if (AtkTextNodeGetTextDrawSizeHook is null)
         {
-            return;
+            var drawSizeAddr = AtkTextNode.Addresses.GetTextDrawSize.Value;
+            if (drawSizeAddr == 0)
+            {
+                drawSizeAddr = AtkTextNodeGetTextDrawSizeSignature.ScanText();
+            }
+
+            if (drawSizeAddr != 0)
+            {
+                var hook = DService.Instance().Hook.HookFromAddress<AtkTextNodeGetTextDrawSizeDelegate>(
+                    drawSizeAddr,
+                    AtkTextNodeGetTextDrawSizeDetour);
+                hook.Enable();
+                AtkTextNodeGetTextDrawSizeHook = hook;
+            }
         }
 
-        if (TryExtractFontRendererLayout((byte*)addr, 0xE0, out var resolvedLayout))
+        if (AtkTextNodeResizeNodeForCurrentTextHook is null)
         {
-            fontRendererLayout = resolvedLayout;
-        }
+            var resizeAddr = AtkTextNode.Addresses.ResizeNodeForCurrentText.Value;
+            if (resizeAddr == 0)
+            {
+                resizeAddr = AtkTextNodeResizeNodeForCurrentTextSignature.ScanText();
+            }
 
-        FontRendererSelectFontHook = hookRegistry.Register(
-            FontRendererSelectFontSignature,
-            (FontRendererSelectFontDelegate)FontRendererSelectFontDetour);
+            if (resizeAddr != 0)
+            {
+                var hook = DService.Instance().Hook.HookFromAddress<AtkTextNodeResizeNodeForCurrentTextDelegate>(
+                    resizeAddr,
+                    AtkTextNodeResizeNodeForCurrentTextDetour);
+                hook.Enable();
+                AtkTextNodeResizeNodeForCurrentTextHook = hook;
+            }
+        }
     }
 
     private void ReleaseFontSupersampleHook()
     {
-        if (FontRendererSelectFontHook is null)
+        if (AtkTextNodeGetTextDrawSizeHook is not null)
         {
-            return;
+            AtkTextNodeGetTextDrawSizeHook.Dispose();
+            AtkTextNodeGetTextDrawSizeHook = null;
         }
 
-        hookRegistry.Release(FontRendererSelectFontHook);
-        FontRendererSelectFontHook = null;
+        if (AtkTextNodeResizeNodeForCurrentTextHook is not null)
+        {
+            AtkTextNodeResizeNodeForCurrentTextHook.Dispose();
+            AtkTextNodeResizeNodeForCurrentTextHook = null;
+        }
+
+        if (FontRendererSelectFontHook is not null)
+        {
+            hookRegistry.Release(FontRendererSelectFontHook);
+            FontRendererSelectFontHook = null;
+        }
+    }
+
+    private void AtkTextNodeGetTextDrawSizeDetour
+    (
+        AtkTextNode* node,
+        ushort*      outWidth,
+        ushort*      outHeight,
+        byte*        text,
+        int          start,
+        int          end,
+        byte         considerScale
+    )
+    {
+        fontSupersampleSuspendDepth++;
+        try
+        {
+            AtkTextNodeGetTextDrawSizeHook!.Original(node, outWidth, outHeight, text, start, end, considerScale);
+        }
+        finally
+        {
+            fontSupersampleSuspendDepth--;
+        }
+    }
+
+    private void AtkTextNodeResizeNodeForCurrentTextDetour(AtkTextNode* node)
+    {
+        fontSupersampleSuspendDepth++;
+        try
+        {
+            AtkTextNodeResizeNodeForCurrentTextHook!.Original(node);
+        }
+        finally
+        {
+            fontSupersampleSuspendDepth--;
+        }
     }
 
     private nint FontRendererSelectFontDetour(byte* fontRenderer, byte useCache)
     {
+        if (fontSupersampleSuspendDepth > 0)
+        {
+            // 测量期须绕过 useCache，避免命中上一次 DrawText/BuildFontCache 留下的同字号升档缓存指针。
+            return FontRendererSelectFontHook!.Original(fontRenderer, 0);
+        }
+
         if (IsEnabled && !pendingFontCacheRefresh && fontRenderer != null)
         {
             var layout = fontRendererLayout;

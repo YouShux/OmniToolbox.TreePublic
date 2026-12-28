@@ -75,8 +75,8 @@ public sealed partial class DalamudDirectoryCleanup
             installedNames.UnionWith(result.ProtectedPluginNames);
             foreach (var file in GetFiles(result, "pluginConfigs", token))
             {
-                var suffix = file.Name.IndexOf(".json", StringComparison.OrdinalIgnoreCase);
-                if (suffix > 0 && !installedNames.Contains(file.Name[..suffix]))
+                if (TryGetConfigFileStem(file.Name, out var stem) &&
+                    !MatchesInstalledPlugin(stem, installedNames.Contains))
                     result.Entries.Add(new(file.FullName, file.Length, file.LastWriteTimeUtc,
                         file.CreationTimeUtc, Category.PluginConfigs));
             }
@@ -347,14 +347,61 @@ public sealed partial class DalamudDirectoryCleanup
         Candidate  entry
     )
     {
+        var installedPath = Path.Combine(result.Root, "installedPlugins");
+        if (!Directory.Exists(installedPath))
+            return false;
+
         var relativePath = Path.GetRelativePath(Path.Combine(result.Root, "pluginConfigs"), entry.Path);
         var separator = relativePath.IndexOf(Path.DirectorySeparatorChar);
-        var name = separator >= 0 ? relativePath[..separator] : relativePath;
         if (separator < 0 && !entry.IsDirectory)
-            name = name[..name.IndexOf(".json", StringComparison.OrdinalIgnoreCase)];
-        var installedPath = Path.Combine(result.Root, "installedPlugins");
-        return Directory.Exists(installedPath) && !result.ProtectedPluginNames.Contains(name) &&
-               !Directory.Exists(Path.Combine(installedPath, name));
+            return TryGetConfigFileStem(relativePath, out var stem) &&
+                   !MatchesInstalledPlugin(stem, name => IsInstalledPluginName(result, installedPath, name));
+
+        var directoryName = separator >= 0 ? relativePath[..separator] : relativePath;
+        return !IsInstalledPluginName(result, installedPath, directoryName);
+    }
+
+    private static bool IsInstalledPluginName
+    (
+        ScanResult result,
+        string     installedPath,
+        string     name
+    ) =>
+        result.ProtectedPluginNames.Contains(name) || Directory.Exists(Path.Combine(installedPath, name));
+
+    private static bool TryGetConfigFileStem
+    (
+        string     fileName,
+        out string stem
+    )
+    {
+        var suffix = fileName.IndexOf(".json", StringComparison.OrdinalIgnoreCase);
+        if (suffix <= 0)
+        {
+            stem = string.Empty;
+            return false;
+        }
+        stem = fileName[..suffix];
+        return true;
+    }
+
+    // 兼容插件在 pluginConfigs 根目录写入的 <InternalName>.<suffix>.json 副档配置（如 BossModReborn.standard.json）
+    private static bool MatchesInstalledPlugin
+    (
+        string             stem,
+        Func<string, bool> isInstalled
+    )
+    {
+        if (isInstalled(stem))
+            return true;
+        var length = stem.LastIndexOf('.');
+        while (length > 0)
+        {
+            if (isInstalled(stem[..length]))
+                return true;
+            length = stem.LastIndexOf('.', length - 1);
+        }
+        return false;
     }
 
     #region 常量

@@ -47,8 +47,11 @@ public sealed partial class PerformanceOptimization
 
     internal sealed unsafe class X64Emitter
     {
+        private readonly nint                           baseAddress;
         private readonly List<byte>                    bytes  = new(2048);
         private readonly List<(int FixupOff, AsmLabel)> fixups = new(64);
+
+        public X64Emitter(nint baseAddress = 0) => this.baseAddress = baseAddress;
 
         public int Position => bytes.Count;
 
@@ -655,7 +658,19 @@ public sealed partial class PerformanceOptimization
 
         public void JmpAbs(nint target)
         {
-            // FF 25 00 00 00 00 [abs64]：不破坏任何寄存器或标志位的 RIP 相对间接跳转。
+            // 当代码页位于目标 +-2GiB 范围内时优先输出 5 字节 E9 rel32，避免代码页混入原始 8 字节指针导致外部反汇编扫描错位。
+            if (baseAddress != nint.Zero)
+            {
+                var rel = target - (baseAddress + bytes.Count + 5L);
+                if (rel is >= int.MinValue and <= int.MaxValue)
+                {
+                    bytes.Add(0xE9);
+                    EmitInt32((int)rel);
+                    return;
+                }
+            }
+
+            // FF 25 00 00 00 00 [abs64]：超出 +-2GiB 时不破坏任何寄存器或标志位的 RIP 相对间接跳转。
             bytes.Add(0xFF);
             bytes.Add(0x25);
             EmitInt32(0);
