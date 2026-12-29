@@ -1,6 +1,7 @@
 using System.Globalization;
 using Dalamud.Interface;
 using Dalamud.Interface.ImGuiFileDialog;
+using Dalamud.Interface.Textures;
 using OmniToolbox.UI.Theme;
 using OmniToolbox.UI.Widgets;
 using TreeTools.UI;
@@ -10,6 +11,20 @@ namespace OmniToolbox.TreePublic;
 public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
 {
     private static readonly string[] SlotLabels = ["A", "B", "C", "D", "1", "2", "3", "4"];
+
+    // FieldMarker 官表 UiIcon（A, B, C, D, 1, 2, 3, 4），运行期自动遵循客户端高清与材质替换
+    private static readonly uint[] WaymarkIconIDs = [61241u, 61242u, 61243u, 61247u, 61244u, 61245u, 61246u, 61248u];
+
+    // 分类筛选顺序与官表图标：全部 / 绝境战 / 大型 / 讨伐 / 异闻 / 其他
+    private static readonly (WaymarkCategory? Category, uint IconID)[] CategoryFilters =
+    [
+        (null,                      61807u),
+        (WaymarkCategory.Ultimate,  61832u),
+        (WaymarkCategory.Raid,      61802u),
+        (WaymarkCategory.Extreme,   61804u),
+        (WaymarkCategory.Criterion, 61846u),
+        (WaymarkCategory.Other,     61801u)
+    ];
 
     private readonly EscapeCloseController escapeController  = new(DalamudServices.KeyState);
     private readonly FileDialogManager     fileDialogManager = new();
@@ -37,6 +52,7 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
     private int       pendingNativeWriteSlot  = -1;
     private Guid      pendingDeletePresetID;
     private bool      importPopupRequested;
+    private Vector2   importPopupCenter;
     private string    importTextBuffer       = string.Empty;
     private bool      importEnableTriggers;
     private string    statusMessage          = string.Empty;
@@ -189,16 +205,15 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
             var currentZone = zoneCatalog.GetCurrentZone();
             var supportsNative = IsCurrentZoneSupportingNativePresets();
 
-            DrawTopToolbar(currentZone);
+            DrawTopToolbar(currentZone, framePos + frameSize * 0.5f);
             OmniControls.VerticalGap(OmniTheme.Scale(6f));
 
-            var statusBarHeight = ImGui.GetFrameHeight() + OmniTheme.Scale(6f);
+            var statusBarHeight = MathF.Max(ImGui.GetFrameHeight(), OmniTheme.Scale(30f));
             var workspaceHeight = MathF.Max(OmniTheme.Scale(220f), ImGui.GetContentRegionAvail().Y - statusBarHeight - ImGui.GetStyle().ItemSpacing.Y);
 
             switch (activeTab)
             {
                 case WindowTab.All:
-                case WindowTab.CurrentZone:
                 case WindowTab.Seen:
                     DrawSplitWorkspace(workspaceHeight, currentZone, supportsNative);
                     break;
@@ -210,7 +225,7 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
                     break;
             }
 
-            DrawStatusBar(currentZone, supportsNative);
+            DrawStatusBar(currentZone, supportsNative, statusBarHeight);
             DrawImportModal();
         }
         finally
@@ -219,12 +234,9 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
         }
     }
 
-    private void DrawTopToolbar(ZoneOption currentZone)
+    private void DrawTopToolbar(ZoneOption currentZone, Vector2 windowCenter)
     {
-        var currentCount = CountPresetsForZone(currentZone);
-
         var allLabel = $"{OmniLoc.Get(this, "Feature.WaymarkManager.Tab.All")} ({libraryPresets.Count})";
-        var currentLabel = $"{OmniLoc.Get(this, "Feature.WaymarkManager.Tab.Current")} ({currentCount})";
         var seenLabel = $"{OmniLoc.Get(this, "Feature.WaymarkManager.Tab.Seen")} ({seenPresets.Count})";
         var nativeLabel = OmniLoc.Get(this, "Feature.WaymarkManager.Tab.Native");
         var settingsLabel = OmniLoc.Get(this, "Feature.WaymarkManager.Tab.Settings");
@@ -250,9 +262,6 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
 
         if (OmniControls.SmallButton(allLabel, activeTab == WindowTab.All))
             SwitchTab(WindowTab.All);
-        ImGui.SameLine();
-        if (OmniControls.SmallButton(currentLabel, activeTab == WindowTab.CurrentZone))
-            SwitchTab(WindowTab.CurrentZone);
         ImGui.SameLine();
         if (OmniControls.SmallButton(seenLabel, activeTab == WindowTab.Seen))
             SwitchTab(WindowTab.Seen);
@@ -284,7 +293,7 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
         var hasFieldMarkers = HasActiveFieldMarkers();
         using (ImRaii.Disabled(!hasFieldMarkers))
         {
-            if (OmniControls.SmallButton(collectLabel, false, OmniControls.CompactButtonSize(collectLabel), OmniTheme.Tokens.Success))
+            if (OmniControls.SmallButton(collectLabel, false))
             {
                 if (TryCaptureCurrentToLibrary(null, out var captured) && captured is not null)
                 {
@@ -299,7 +308,10 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
 
         ImGui.SameLine();
         if (OmniControls.SmallButton(importLabel, false))
+        {
+            importPopupCenter    = windowCenter;
             importPopupRequested = true;
+        }
 
         ImGui.SameLine();
         using (ImRaii.Disabled(libraryPresets.Count == 0))
@@ -374,37 +386,22 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
     private void DrawPresetListPane(ZoneOption currentZone)
     {
         var availWidth = MathF.Max(1f, ImGui.GetContentRegionAvail().X);
-        var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var catWidth = OmniTheme.Scale(106f);
-        var searchWidth = MathF.Max(OmniTheme.Scale(80f), availWidth - catWidth - spacing);
+        var sourceList = activeTab == WindowTab.Seen ? seenPresets : libraryPresets;
 
         OmniControls.InputTextWithHint(
             "##wmSearch",
             OmniLoc.Get(this, "Feature.WaymarkManager.SearchHint"),
             ref searchText,
             128,
-            searchWidth);
+            availWidth);
 
-        ImGui.SameLine();
-        var catPreview = GetCategoryFilterLabel(categoryFilterIndex);
-        using (var combo = OmniControls.Combo("##wmCategoryFilter", catPreview, catWidth))
+        if (activeTab == WindowTab.All)
         {
-            if (combo)
-            {
-                for (var idx = 0; idx <= 6; idx++)
-                {
-                    if (OmniControls.RoundedSelectable(GetCategoryFilterLabel(idx), categoryFilterIndex == idx))
-                        categoryFilterIndex = idx;
-                }
-            }
-        }
-
-        if (activeTab == WindowTab.CurrentZone)
-        {
-            DrawCurrentZoneAutoSchemeBar(currentZone);
+            DrawCategoryIconFilterBar(sourceList);
         }
         else if (activeTab == WindowTab.Seen)
         {
+            using var hintColor = ImRaii.PushColor(ImGuiCol.Text, OmniTheme.Tokens.Text with { W = 0.65f });
             ImGui.TextWrapped(OmniLoc.Get(this, "Feature.WaymarkManager.SeenHint"));
         }
 
@@ -414,34 +411,29 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
         if (!scroll)
             return;
 
-        var sourceList = activeTab == WindowTab.Seen ? seenPresets : libraryPresets;
-        var filtered = FilterPresets(sourceList, currentZone);
+        var isSearching = searchText.Trim().Length > 0;
+        if (activeTab == WindowTab.All &&
+            !isSearching &&
+            categoryFilterIndex == 0 &&
+            currentZone.SupportsPresets &&
+            !HasAnyPresetForZone(currentZone.ContentFinderConditionID, currentZone.TerritoryTypeID))
+        {
+            using (ImRaii.PushColor(ImGuiCol.Text, OmniTheme.Tokens.Warning with { W = 0.90f }))
+                ImGui.TextWrapped(OmniLoc.Get(this, "Feature.WaymarkManager.EmptyCurrentZone"));
+            OmniControls.VerticalGap(OmniTheme.Scale(4f));
+        }
+
+        var filtered = FilterPresets(sourceList);
         if (filtered.Count == 0)
         {
             using var muted = ImRaii.PushColor(ImGuiCol.Text, OmniTheme.Tokens.Text with { W = 0.62f });
-            ImGui.TextWrapped(OmniLoc.Get(this, activeTab switch
-            {
-                WindowTab.Seen        => "Feature.WaymarkManager.EmptySeen",
-                WindowTab.CurrentZone => "Feature.WaymarkManager.EmptyCurrentZone",
-                _                     => "Feature.WaymarkManager.EmptyList"
-            }));
-            if (activeTab == WindowTab.CurrentZone)
-            {
-                OmniControls.VerticalGap(OmniTheme.Scale(6f));
-                if (OmniControls.SmallButton(OmniLoc.Get(this, "Feature.WaymarkManager.Action.NewPreset"), true))
-                {
-                    var created = CreateBlankPresetForZone(currentZone);
-                    selectedPresetID   = created.ID;
-                    syncedEditPresetID = Guid.Empty;
-                    SetStatusMessage(string.Format(OmniLoc.Get(this, "Feature.WaymarkManager.Status.CreatedPreset"), created.Name), StatusSeverity.Success);
-                }
-            }
-
+            ImGui.TextWrapped(OmniLoc.Get(this, activeTab == WindowTab.Seen
+                ? "Feature.WaymarkManager.EmptySeen"
+                : "Feature.WaymarkManager.EmptyList"));
             return;
         }
 
         var groups = GroupByZone(filtered, currentZone);
-        var isSearching = searchText.Trim().Length > 0;
         foreach (var group in groups)
         {
             var isCurrent = IsCurrentZoneKey(group.ZoneKey, currentZone);
@@ -450,7 +442,7 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
                 headerLabel += $" · {OmniLoc.Get(this, "Feature.WaymarkManager.CurrentBadge")}";
 
             var hasSelected = group.Items.Any(item => item.ID == selectedPresetID);
-            var defaultOpen = isCurrent || isSearching || activeTab == WindowTab.CurrentZone || hasSelected || groups.Count <= 3;
+            var defaultOpen = isCurrent || isSearching || hasSelected || groups.Count <= 3;
 
             using var groupID = ImRaii.PushId((int)group.ZoneKey);
             if (isSearching)
@@ -477,6 +469,65 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
             foreach (var preset in group.Items)
                 DrawPresetRow(preset);
         }
+    }
+
+    private void DrawCategoryIconFilterBar(List<WaymarkPresetEntry> source)
+    {
+        Span<int> counts = stackalloc int[CategoryFilters.Length];
+        counts[0] = source.Count;
+        for (var index = 0; index < source.Count; index++)
+        {
+            var filterIndex = GetCategoryFilterIndex(source[index].Category);
+            if ((uint)filterIndex < (uint)counts.Length)
+                counts[filterIndex]++;
+        }
+
+        var gap = OmniTheme.Scale(4f);
+        var maxSide = MathF.Floor((MathF.Max(1f, ImGui.GetContentRegionAvail().X) - gap * (CategoryFilters.Length - 1)) / CategoryFilters.Length);
+        var buttonSide = MathF.Max(OmniTheme.Scale(24f), MathF.Min(OmniTheme.ActionIconSize(), maxSide));
+        var buttonSize = new Vector2(buttonSide);
+        var iconInset = OmniTheme.Scale(4f);
+
+        for (var idx = 0; idx < CategoryFilters.Length; idx++)
+        {
+            if (idx > 0)
+                ImGui.SameLine(0f, gap);
+
+            var selected = categoryFilterIndex == idx;
+            var tooltip = $"{GetCategoryFilterLabel(idx)} ({counts[idx]})";
+            if (DrawGameIconFilterButton($"##wmCatIcon_{idx}", CategoryFilters[idx].IconID, selected, buttonSize, iconInset, tooltip))
+                categoryFilterIndex = idx;
+        }
+    }
+
+    private static bool DrawGameIconFilterButton
+    (
+        string  id,
+        uint    iconID,
+        bool    selected,
+        Vector2 size,
+        float   iconInset,
+        string  tooltip
+    )
+    {
+        var pos = ImGui.GetCursorScreenPos();
+        var clicked = ImGui.InvisibleButton(id, size);
+        var hovered = ImGui.IsItemHovered();
+        OmniControls.DrawCardBackground(pos, size, active: selected, hoverProgress: hovered ? 1f : 0f, framedBorder: true);
+
+        if (DalamudServices.TextureProvider.GetFromGameIcon(new GameIconLookup(iconID)).GetWrapOrDefault() is { } wrap)
+        {
+            var drawList = ImGui.GetWindowDrawList();
+            var iconMin = pos + new Vector2(iconInset);
+            var iconMax = pos + size - new Vector2(iconInset);
+            var tint = selected || hovered ? 0xFFFFFFFFu : 0xD8FFFFFFu;
+            drawList.AddImage(wrap.Handle, iconMin, iconMax, Vector2.Zero, Vector2.One, tint);
+        }
+
+        if (hovered && tooltip.Length > 0)
+            OmniControls.HelpTooltip(tooltip);
+
+        return clicked;
     }
 
     private void DrawPresetRow(WaymarkPresetEntry preset)
@@ -579,7 +630,7 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
     {
         var sourceList = activeTab == WindowTab.Seen ? seenPresets : libraryPresets;
         var preset = sourceList.FirstOrDefault(entry => entry.ID == selectedPresetID)
-                     ?? FilterPresets(sourceList, currentZone).FirstOrDefault();
+                     ?? FilterPresets(sourceList).FirstOrDefault();
 
         if (preset is null)
         {
@@ -844,10 +895,14 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
         ImGui.SameLine();
         OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.WaymarkManager.Coordinates.Help"));
 
+        var activeColLabel = OmniLoc.Get(this, "Feature.WaymarkManager.Column.Active");
+        var slotColLabel = OmniLoc.Get(this, "Feature.WaymarkManager.Column.Slot");
+        var pickColLabel = OmniLoc.Get(this, "Feature.WaymarkManager.Column.Pick");
+        var headerPad = OmniTheme.Scale(14f);
         var iconSide = OmniTheme.ActionIconSize();
-        var checkColW = OmniTheme.CheckboxSize() + OmniTheme.Scale(10f);
-        var slotColW = OmniTheme.Scale(38f);
-        var pickColW = iconSide + OmniTheme.Scale(10f);
+        var checkColW = MathF.Max(OmniTheme.CheckboxSize() + OmniTheme.Scale(10f), OmniTextMeasurements.Measure(activeColLabel).X + headerPad);
+        var slotColW = MathF.Max(iconSide + OmniTheme.Scale(8f), OmniTextMeasurements.Measure(slotColLabel).X + headerPad);
+        var pickColW = MathF.Max(iconSide + OmniTheme.Scale(10f), OmniTextMeasurements.Measure(pickColLabel).X + headerPad);
         var headerH = MathF.Ceiling(ImGui.GetTextLineHeight() + OmniTheme.Scale(6f));
         var rowH = MathF.Max(ImGui.GetFrameHeight(), iconSide);
 
@@ -869,18 +924,17 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
         ImGui.TableSetupScrollFreeze(0, 1);
 
         OmniControls.BeginTableHeaderRow(headerH);
-        OmniControls.TableHeader(OmniLoc.Get(this, "Feature.WaymarkManager.Column.Active"), headerH);
-        OmniControls.TableHeader(OmniLoc.Get(this, "Feature.WaymarkManager.Column.Slot"), headerH);
+        OmniControls.TableHeader(activeColLabel, headerH);
+        OmniControls.TableHeader(slotColLabel, headerH);
         OmniControls.TableHeader("X", headerH);
         OmniControls.TableHeader("Y", headerH);
         OmniControls.TableHeader("Z", headerH);
-        OmniControls.TableHeader(OmniLoc.Get(this, "Feature.WaymarkManager.Column.Pick"), headerH);
+        OmniControls.TableHeader(pickColLabel, headerH);
 
         var newHoveredSlot = -1;
         var anyModified = false;
         var pickSize = new Vector2(iconSide);
-        var badgeSide = MathF.Min(iconSide, OmniTheme.Scale(28f));
-        var badgeSize = new Vector2(badgeSide);
+        var badgeSize = new Vector2(iconSide);
         var inputOffsetY = MathF.Max(0f, (rowH - ImGui.GetFrameHeight()) * 0.5f);
 
         for (var index = 0; index < WAYMARK_COUNT; index++)
@@ -906,7 +960,7 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
 
             ImGui.TableNextColumn();
             OmniControls.CenterTableItem(badgeSize, rowH);
-            if (DrawSlotBadgeButton(index, badgeSize, swapSourceSlotIndex == index))
+            if (DrawSlotBadgeButton(index, badgeSize, point.Active, swapSourceSlotIndex == index))
             {
                 if (swapSourceSlotIndex < 0)
                     swapSourceSlotIndex = index;
@@ -994,9 +1048,9 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
     }
 
     private void DrawArenaPreviewCard(WaymarkPresetEntry preset) =>
-        DrawArenaCanvas("##wmArenaCanvas", preset.Points, preset.ActiveCount, ref hoveredSlotIndex);
+        DrawArenaCanvas("##wmArenaCanvas", preset.Points, ref hoveredSlotIndex);
 
-    private void DrawArenaCanvas(string canvasID, WaymarkPoint[] points, int activeCount, ref int hoveredSlot)
+    private void DrawArenaCanvas(string canvasID, WaymarkPoint[] points, ref int hoveredSlot)
     {
         ComputeArenaBounds(points, out var centerX, out var centerZ, out var halfSpan);
 
@@ -1009,11 +1063,9 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
             ImGui.SameLine();
         ImGui.TextColored(OmniTheme.Tokens.Text with { W = 0.50f }, centerLabel);
 
-        var footerHeight = ImGui.GetTextLineHeight() + OmniTheme.Scale(4f);
         var avail = ImGui.GetContentRegionAvail();
-        var canvasHeight = MathF.Max(OmniTheme.Scale(120f), avail.Y - footerHeight - ImGui.GetStyle().ItemSpacing.Y);
+        var canvasSize = new Vector2(MathF.Max(OmniTheme.Scale(120f), avail.X), MathF.Max(OmniTheme.Scale(120f), avail.Y));
         var canvasPos = ImGui.GetCursorScreenPos();
-        var canvasSize = new Vector2(MathF.Max(OmniTheme.Scale(120f), avail.X), canvasHeight);
 
         ImGui.InvisibleButton(canvasID, canvasSize);
         var drawList = ImGui.GetWindowDrawList();
@@ -1055,7 +1107,7 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
         var canvasHovered = ImGui.IsItemHovered();
         var arenaHoverSlot = -1;
         var closestDistSq = float.MaxValue;
-        var markerRadius = OmniTheme.Scale(11f);
+        var markerRadius = OmniTheme.Scale(14f);
         var hitRadiusSq = (markerRadius + OmniTheme.Scale(4f)) * (markerRadius + OmniTheme.Scale(4f));
 
         Span<Vector2> screenPositions = stackalloc Vector2[WAYMARK_COUNT];
@@ -1092,85 +1144,36 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
 
             var pos = screenPositions[index];
             var isHovered = hoveredSlot == index;
-            var r = isHovered ? markerRadius + OmniTheme.Scale(2f) : markerRadius;
+            var r = isHovered ? markerRadius + OmniTheme.Scale(3f) : markerRadius;
             var color = GetWaymarkColor(index);
-            var fillU32 = OmniTheme.Color(OmniTheme.Tokens.Background with { W = 0.90f });
-            var strokeU32 = OmniTheme.Color(color);
-            var thickness = isHovered ? OmniTheme.Scale(2.2f) : OmniTheme.Scale(1.6f);
 
             if (isHovered)
-                drawList.AddCircle(pos, r + OmniTheme.Scale(4f), OmniTheme.Color(color with { W = 0.45f }), 24, OmniTheme.Scale(1.4f));
-
-            if (index < 4)
             {
-                drawList.AddCircleFilled(pos, r, fillU32, 24);
-                drawList.AddCircle(pos, r, strokeU32, 24, thickness);
+                drawList.AddCircleFilled(pos, r + OmniTheme.Scale(3f), OmniTheme.Color(color with { W = 0.20f }), 24);
+                drawList.AddCircle(pos, r + OmniTheme.Scale(3f), OmniTheme.Color(color with { W = 0.80f }), 24, OmniTheme.Scale(1.6f));
+            }
+
+            if (DalamudServices.TextureProvider.GetFromGameIcon(new GameIconLookup(WaymarkIconIDs[index])).GetWrapOrDefault() is { } wrap)
+            {
+                var halfIcon = new Vector2(r);
+                drawList.AddImage(wrap.Handle, pos - halfIcon, pos + halfIcon);
             }
             else
             {
-                var halfBox = new Vector2(r * 0.92f);
-                drawList.AddRectFilled(pos - halfBox, pos + halfBox, fillU32, OmniTheme.Scale(4f));
-                drawList.AddRect(pos - halfBox, pos + halfBox, strokeU32, OmniTheme.Scale(4f), ImDrawFlags.RoundCornersAll, thickness);
+                var fillU32 = OmniTheme.Color(OmniTheme.Tokens.Background with { W = 0.90f });
+                var strokeU32 = OmniTheme.Color(color);
+                drawList.AddCircleFilled(pos, r * 0.85f, fillU32, 24);
+                drawList.AddCircle(pos, r * 0.85f, strokeU32, 24, OmniTheme.Scale(1.6f));
+                var label = SlotLabels[index];
+                var textSize = OmniTextMeasurements.Measure(label);
+                drawList.AddText(pos - textSize * 0.5f, strokeU32, label);
             }
-
-            var label = SlotLabels[index];
-            var textSize = OmniTextMeasurements.Measure(label);
-            drawList.AddText(pos - textSize * 0.5f, strokeU32, label);
         }
 
-        var footerLeft = hoveredSlot >= 0 && hoveredSlot < points.Length && points[hoveredSlot].Active
-            ? $"{SlotLabels[hoveredSlot]}: ({points[hoveredSlot].X:0.00}, {points[hoveredSlot].Y:0.00}, {points[hoveredSlot].Z:0.00})"
-            : OmniLoc.Get(this, "Feature.WaymarkManager.ArenaHoverHint");
-        var footerRight = string.Format(OmniLoc.Get(this, "Feature.WaymarkManager.ActiveCount"), activeCount, WAYMARK_COUNT);
-
-        ImGui.TextColored(OmniTheme.Tokens.Text with { W = 0.60f }, footerLeft);
-        var countX = ImGui.GetWindowContentRegionMax().X - OmniTextMeasurements.Measure(footerRight).X;
-        if (countX > ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X + OmniTheme.Scale(6f))
-            ImGui.SameLine(countX);
-        else
-            ImGui.SameLine();
-        ImGui.TextColored(OmniTheme.Tokens.Text with { W = 0.60f }, footerRight);
-    }
-
-    private void DrawCurrentZoneAutoSchemeBar(ZoneOption currentZone)
-    {
-        var candidates = GetDutyStartCandidates(currentZone.ContentFinderConditionID, currentZone.TerritoryTypeID);
-        var label = OmniLoc.Get(this, "Feature.WaymarkManager.AutoScheme.Label");
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextColored(OmniTheme.Tokens.Text with { W = 0.72f }, label);
-        ImGui.SameLine();
-
-        var noneLabel = OmniLoc.Get(this, "Feature.WaymarkManager.AutoScheme.None");
-        var effective = ResolveEffectiveDutyStartPreset(
-            currentZone.ContentFinderConditionID,
-            currentZone.TerritoryTypeID,
-            out var disabledByUser,
-            out _,
-            out _);
-
-        var preview = disabledByUser || effective is null ? noneLabel : effective.Name;
-        var comboWidth = MathF.Max(OmniTheme.Scale(120f), ImGui.GetContentRegionAvail().X);
-        using (ImRaii.Disabled(candidates.Count == 0))
-        using (var combo = OmniControls.Combo("##wmCurrentZoneScheme", preview, comboWidth))
+        if (canvasHovered && arenaHoverSlot >= 0 && arenaHoverSlot < points.Length && points[arenaHoverSlot].Active)
         {
-            if (!combo)
-                return;
-
-            if (OmniControls.RoundedSelectable(noneLabel, disabledByUser))
-            {
-                SetZoneAutoPreset(currentZone.ContentFinderConditionID, currentZone.TerritoryTypeID, Guid.Empty);
-                SetStatusMessage(OmniLoc.Get(this, "Feature.WaymarkManager.Status.AutoSchemeDisabled"), StatusSeverity.Warning);
-            }
-
-            foreach (var candidate in candidates)
-            {
-                var isSelected = !disabledByUser && effective is not null && effective.ID == candidate.ID;
-                if (OmniControls.RoundedSelectable($"{candidate.Name}##scheme_{candidate.ID}", isSelected))
-                {
-                    SetZoneAutoPreset(currentZone.ContentFinderConditionID, currentZone.TerritoryTypeID, candidate.ID);
-                    SetStatusMessage(string.Format(OmniLoc.Get(this, "Feature.WaymarkManager.Status.AutoSchemeSelected"), candidate.Name), StatusSeverity.Success);
-                }
-            }
+            var pt = points[arenaHoverSlot];
+            OmniControls.HelpTooltip($"{SlotLabels[arenaHoverSlot]}: ({pt.X:0.00}, {pt.Y:0.00}, {pt.Z:0.00})", requireItemHover: false);
         }
     }
 
@@ -1551,8 +1554,7 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
 
         ImGui.Separator();
 
-        var activeCount = CountActivePoints(snapshot.Points);
-        DrawArenaCanvas("##wmNativeArenaCanvas", snapshot.Points, activeCount, ref hoveredNativeSlotMarker);
+        DrawArenaCanvas("##wmNativeArenaCanvas", snapshot.Points, ref hoveredNativeSlotMarker);
     }
 
     private static int CountActivePoints(WaymarkPoint[] points)
@@ -1748,19 +1750,21 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
             saveConfig();
     }
 
-    private void DrawStatusBar(ZoneOption currentZone, bool supportsNative)
+    private void DrawStatusBar(ZoneOption currentZone, bool supportsNative, float barHeight)
     {
-        var barHeight = ImGui.GetFrameHeight() + OmniTheme.Scale(6f);
         var pos = ImGui.GetCursorScreenPos();
         var size = new Vector2(MathF.Max(1f, ImGui.GetContentRegionAvail().X), barHeight);
         OmniControls.DrawPanelBackground(pos, size, OmniTheme.Tokens.Background);
 
         using var childBg = ImRaii.PushColor(ImGuiCol.ChildBg, Vector4.Zero);
-        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, new Vector2(OmniTheme.Scale(8f), OmniTheme.Scale(3f)));
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, new Vector2(OmniTheme.Scale(10f), 0f));
         using var bar = ImRaii.Child("##wmStatusBar", size, false,
             ImGuiWindowFlags.AlwaysUseWindowPadding | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
         if (!bar)
             return;
+
+        var textY = MathF.Floor(MathF.Max(0f, (barHeight - ImGui.GetTextLineHeight()) * 0.5f));
+        ImGui.SetCursorPosY(textY);
 
         var modeText = OmniLoc.Get(this, supportsNative
             ? "Feature.WaymarkManager.ZoneMode.Synced"
@@ -1768,6 +1772,7 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
         ImGui.TextColored(supportsNative ? OmniTheme.Tokens.Success : OmniTheme.Tokens.Warning, $"[{modeText}]");
 
         ImGui.SameLine();
+        ImGui.SetCursorPosY(textY);
         var zoneLabel = currentZone.DutyName.Length > 0
             ? currentZone.ContentFinderConditionID != 0
                 ? $"{currentZone.DutyName} (CFC {currentZone.ContentFinderConditionID})"
@@ -1792,13 +1797,14 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
                 ? OmniTheme.Tokens.Success
                 : OmniTheme.Tokens.Text with { W = 0.58f };
 
+        var leftEndX = ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X + OmniTheme.Scale(12f);
+        var maxRightX = ImGui.GetWindowContentRegionMax().X;
         var msgWidth = OmniTextMeasurements.Measure(rightText).X;
-        var rightX = ImGui.GetWindowContentRegionMax().X - msgWidth;
-        if (rightX > ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X + OmniTheme.Scale(12f))
-            ImGui.SameLine(rightX);
-        else
-            ImGui.SameLine();
+        var rightX = MathF.Max(leftEndX, maxRightX - msgWidth);
+        ImGui.SetCursorPos(new Vector2(rightX, textY));
         ImGui.TextColored(rightColor, rightText);
+        if (msgWidth > maxRightX - leftEndX && ImGui.IsItemHovered())
+            OmniControls.HelpTooltip(rightText);
     }
 
     private void DrawImportModal()
@@ -1809,26 +1815,44 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
             ImGui.OpenPopup(IMPORT_POPUP_ID);
         }
 
-        var modalSize = OmniTheme.Scale(new Vector2(540f, 310f));
-        ImGui.SetNextWindowSize(modalSize, ImGuiCond.Appearing);
-        using var modal = ImRaii.PopupModal(IMPORT_POPUP_ID, ImGuiWindowFlags.NoSavedSettings);
-        if (!modal)
+        using var popupStyle = new OmniStyleScope();
+        using var popupPadding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, OmniTheme.PopupPadding());
+        var workArea = OmniWindowPlacement.GetWorkArea();
+        var popupWidth = MathF.Min(MathF.Floor(workArea.Size.X - OmniTheme.Scale(40f)), OmniTheme.Scale(560f));
+        ImGui.SetNextWindowSize(new Vector2(popupWidth, 0f), ImGuiCond.Always);
+        OmniControls.SetNextAutoResizeWindowSizeConstraints(
+            new Vector2(popupWidth, 0f),
+            new Vector2(popupWidth, workArea.Size.Y));
+        if (importPopupCenter != Vector2.Zero)
+            ImGui.SetNextWindowPos(importPopupCenter, ImGuiCond.Appearing, new Vector2(0.5f, 0.5f));
+
+        using var popup = ImRaii.Popup(IMPORT_POPUP_ID, ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.AlwaysAutoResize);
+        if (!popup)
             return;
 
+        OmniControls.DrawEditorPopupBackground(OmniLoc.Get(this, "Feature.WaymarkManager.Import.Title"));
+
         ImGui.TextWrapped(OmniLoc.Get(this, "Feature.WaymarkManager.Import.Prompt"));
+        using (ImRaii.PushColor(ImGuiCol.Text, OmniTheme.Tokens.Text with { W = 0.68f }))
+            ImGui.TextWrapped(OmniLoc.Get(this, "Feature.WaymarkManager.Import.Formats"));
         OmniControls.VerticalGap(OmniTheme.Scale(4f));
 
-        var inputHeight = MathF.Max(OmniTheme.Scale(130f), ImGui.GetContentRegionAvail().Y - ImGui.GetFrameHeight() * 2f - OmniTheme.Scale(22f));
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+
+        var inputHeight = OmniTheme.Scale(150f);
         OmniControls.InputTextMultiline(
             "##wmImportInput",
             ref importTextBuffer,
             MAX_IMPORT_TEXT_LENGTH,
             new Vector2(MathF.Max(1f, ImGui.GetContentRegionAvail().X), inputHeight));
 
+        OmniControls.VerticalGap(OmniTheme.Scale(4f));
         OmniControls.Checkbox(OmniLoc.Get(this, "Feature.WaymarkManager.Import.EnableTriggers"), ref importEnableTriggers);
         ImGui.SameLine();
         OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.WaymarkManager.Import.EnableTriggers.Help"));
 
+        OmniControls.VerticalGap(OmniTheme.Scale(6f));
         if (OmniControls.SmallButton(OmniLoc.Get(this, "Feature.WaymarkManager.Import.FromFile"), false))
         {
             var enableTriggers = importEnableTriggers;
@@ -1843,6 +1867,7 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
                     var result = ImportFromFile(path, enableTriggers);
                     HandleImportResult(result);
                 });
+            ImGui.CloseCurrentPopup();
         }
 
         var confirmLabel = OmniLoc.Get(this, "Feature.WaymarkManager.Import.Confirm");
@@ -1939,18 +1964,18 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
         }
     }
 
-    private List<WaymarkPresetEntry> FilterPresets(List<WaymarkPresetEntry> source, ZoneOption currentZone)
+    private List<WaymarkPresetEntry> FilterPresets(List<WaymarkPresetEntry> source)
     {
         var trimmed = searchText.Trim();
         var result = new List<WaymarkPresetEntry>(source.Count);
         for (var index = 0; index < source.Count; index++)
         {
             var preset = source[index];
-            if (activeTab == WindowTab.CurrentZone &&
-                !MatchesZone(preset, currentZone.ContentFinderConditionID, currentZone.TerritoryTypeID))
-                continue;
-
-            if (categoryFilterIndex > 0 && (int)preset.Category != categoryFilterIndex - 1)
+            if (activeTab == WindowTab.All &&
+                categoryFilterIndex > 0 &&
+                categoryFilterIndex < CategoryFilters.Length &&
+                CategoryFilters[categoryFilterIndex].Category is { } selectedCategory &&
+                preset.Category != selectedCategory)
                 continue;
 
             if (trimmed.Length > 0)
@@ -2019,18 +2044,6 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
         return groups;
     }
 
-    private int CountPresetsForZone(ZoneOption zone)
-    {
-        var count = 0;
-        for (var index = 0; index < libraryPresets.Count; index++)
-        {
-            if (MatchesZone(libraryPresets[index], zone.ContentFinderConditionID, zone.TerritoryTypeID))
-                count++;
-        }
-
-        return count;
-    }
-
     private static bool IsCurrentZoneKey(uint zoneKey, ZoneOption currentZone)
     {
         if (currentZone.ContentFinderConditionID != 0)
@@ -2040,25 +2053,31 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
         return false;
     }
 
-    private static bool DrawSlotBadgeButton(int slotIndex, Vector2 size, bool selectedForSwap)
+    private static bool DrawSlotBadgeButton(int slotIndex, Vector2 size, bool active, bool selectedForSwap)
     {
         var pos = ImGui.GetCursorScreenPos();
         var clicked = ImGui.InvisibleButton($"##slotBadge_{slotIndex}", size);
+        var hovered = ImGui.IsItemHovered();
         var drawList = ImGui.GetWindowDrawList();
-        var color = GetWaymarkColor(slotIndex);
-        var radius = OmniTheme.Scale(4f);
-        drawList.AddRectFilled(pos, pos + size, OmniTheme.Color(color with { W = selectedForSwap ? 0.34f : 0.18f }), radius);
-        drawList.AddRect(
-            pos,
-            pos + size,
-            OmniTheme.Color(selectedForSwap ? OmniTheme.Tokens.Text : color with { W = 0.68f }),
-            radius,
-            ImDrawFlags.RoundCornersAll,
-            selectedForSwap ? OmniTheme.Scale(1.8f) : 1f);
+        OmniControls.DrawCardBackground(pos, size, active: selectedForSwap, hoverProgress: hovered ? 1f : 0f, framedBorder: true);
 
-        var label = SlotLabels[slotIndex];
-        var textSize = OmniTextMeasurements.Measure(label);
-        drawList.AddText(pos + (size - textSize) * 0.5f, OmniTheme.Color(color), label);
+        if (selectedForSwap)
+            drawList.AddRect(pos, pos + size, OmniTheme.Color(OmniTheme.Tokens.Warning), OmniTheme.Scale(4f), ImDrawFlags.RoundCornersAll, OmniTheme.Scale(1.8f));
+
+        if (DalamudServices.TextureProvider.GetFromGameIcon(new GameIconLookup(WaymarkIconIDs[slotIndex])).GetWrapOrDefault() is { } wrap)
+        {
+            var inset = OmniTheme.Scale(2f);
+            var tint = active || selectedForSwap || hovered ? 0xFFFFFFFFu : 0x66FFFFFFu;
+            drawList.AddImage(wrap.Handle, pos + new Vector2(inset), pos + size - new Vector2(inset), Vector2.Zero, Vector2.One, tint);
+        }
+        else
+        {
+            var color = GetWaymarkColor(slotIndex);
+            var label = SlotLabels[slotIndex];
+            var textSize = OmniTextMeasurements.Measure(label);
+            drawList.AddText(pos + (size - textSize) * 0.5f, OmniTheme.Color(active ? color : color with { W = 0.45f }), label);
+        }
+
         return clicked;
     }
 
@@ -2121,24 +2140,26 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
         };
     }
 
-    private string GetCategoryFilterLabel(int filterIndex) => filterIndex switch
+    private static int GetCategoryFilterIndex(WaymarkCategory category) => category switch
     {
-        1 => GetCategoryLabel(WaymarkCategory.Ultimate),
-        2 => GetCategoryLabel(WaymarkCategory.Savage),
-        3 => GetCategoryLabel(WaymarkCategory.Extreme),
-        4 => GetCategoryLabel(WaymarkCategory.Criterion),
-        5 => GetCategoryLabel(WaymarkCategory.Raid),
-        6 => GetCategoryLabel(WaymarkCategory.Other),
-        _ => OmniLoc.Get(this, "Feature.WaymarkManager.Category.All")
+        WaymarkCategory.Ultimate  => 1,
+        WaymarkCategory.Raid      => 2,
+        WaymarkCategory.Extreme   => 3,
+        WaymarkCategory.Criterion => 4,
+        _                         => 5
     };
+
+    private string GetCategoryFilterLabel(int filterIndex) =>
+        (uint)filterIndex < (uint)CategoryFilters.Length && CategoryFilters[filterIndex].Category is { } category
+            ? GetCategoryLabel(category)
+            : OmniLoc.Get(this, "Feature.WaymarkManager.Category.All");
 
     private string GetCategoryLabel(WaymarkCategory category) => OmniLoc.Get(this, category switch
     {
         WaymarkCategory.Ultimate  => "Feature.WaymarkManager.Category.Ultimate",
-        WaymarkCategory.Savage    => "Feature.WaymarkManager.Category.Savage",
+        WaymarkCategory.Raid      => "Feature.WaymarkManager.Category.Raid",
         WaymarkCategory.Extreme   => "Feature.WaymarkManager.Category.Extreme",
         WaymarkCategory.Criterion => "Feature.WaymarkManager.Category.Criterion",
-        WaymarkCategory.Raid      => "Feature.WaymarkManager.Category.Raid",
         _                         => "Feature.WaymarkManager.Category.Other"
     });
 
@@ -2151,7 +2172,6 @@ public sealed unsafe partial class WaymarkManager : IEscapeClosableWindow
     private enum WindowTab
     {
         All,
-        CurrentZone,
         Seen,
         NativeSlots,
         Settings

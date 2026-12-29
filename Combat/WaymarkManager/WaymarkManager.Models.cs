@@ -41,12 +41,11 @@ public sealed unsafe partial class WaymarkManager
 
     public enum WaymarkCategory
     {
-        Ultimate,
-        Savage,
-        Extreme,
-        Criterion,
-        Raid,
-        Other
+        Ultimate  = 0,
+        Extreme   = 2,
+        Criterion = 3,
+        Raid      = 4,
+        Other     = 5
     }
 
     public enum WaymarkTriggerKind
@@ -198,6 +197,8 @@ public sealed unsafe partial class WaymarkManager
                 ID = Guid.NewGuid();
             BuiltinKey = (BuiltinKey ?? string.Empty).Trim();
             Name       = (Name ?? string.Empty).Trim();
+            if ((int)Category == 1)
+                Category = WaymarkCategory.Raid;
             if (!Enum.IsDefined(Category))
                 Category = WaymarkCategory.Other;
             if (!Enum.IsDefined(Source))

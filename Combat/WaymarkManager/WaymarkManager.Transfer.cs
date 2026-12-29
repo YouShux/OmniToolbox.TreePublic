@@ -400,9 +400,13 @@ public sealed unsafe partial class WaymarkManager
         var territoryID = ReadUInt(obj["TerritoryTypeID"]);
         var category = WaymarkCategory.Other;
 
-        if (obj["Category"]?.Value<string>() is { Length: > 0 } catText &&
-            Enum.TryParse<WaymarkCategory>(catText, true, out var parsedCategory))
-            category = parsedCategory;
+        if (obj["Category"]?.Value<string>() is { Length: > 0 } catText)
+        {
+            if (catText.Equals("Savage", StringComparison.OrdinalIgnoreCase))
+                category = WaymarkCategory.Raid;
+            else if (Enum.TryParse<WaymarkCategory>(catText, true, out var parsedCategory) && Enum.IsDefined(parsedCategory))
+                category = parsedCategory;
+        }
 
         if (conditionID != 0 && zoneCatalog.TryResolveByConditionID(conditionID, out var byCondition))
         {
@@ -561,13 +565,13 @@ public sealed unsafe partial class WaymarkManager
         if (name.Contains("异闻", StringComparison.Ordinal) || name.Contains("異聞", StringComparison.Ordinal) ||
             name.Contains("特殊迷宫", StringComparison.Ordinal))
             return WaymarkCategory.Criterion;
-        if (name.Contains("零式", StringComparison.Ordinal))
-            return WaymarkCategory.Savage;
+        if (name.Contains("零式", StringComparison.Ordinal) ||
+            name.Contains("大型副本", StringComparison.Ordinal) ||
+            name.Contains("大型任务", StringComparison.Ordinal))
+            return WaymarkCategory.Raid;
         if (name.Contains("讨伐", StringComparison.Ordinal) || name.Contains("歼殛", StringComparison.Ordinal) ||
             name.Contains("幻巧", StringComparison.Ordinal))
             return WaymarkCategory.Extreme;
-        if (name.Contains("大型副本", StringComparison.Ordinal))
-            return WaymarkCategory.Raid;
 
         return null;
     }

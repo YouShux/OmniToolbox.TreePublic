@@ -9,7 +9,6 @@ using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
-using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
@@ -41,40 +40,23 @@ public sealed unsafe partial class DotReminder
             ["Description"] = "DotReminderDescription",
             ["Feature.DotReminder.MinTargetHP"] = "Feature.DotReminder.MinTargetHP",
             ["Feature.DotReminder.MinTargetHP.Help"] = "Feature.DotReminder.MinTargetHP.Help",
-            ["Feature.DotReminder.TrackOffTarget"] = "Feature.DotReminder.TrackOffTarget",
-            ["Feature.DotReminder.TrackOffTarget.Help"] = "Feature.DotReminder.TrackOffTarget.Help",
-            ["Feature.DotReminder.KeepHighlightAfterExpire"] = "Feature.DotReminder.KeepHighlightAfterExpire",
-            ["Feature.DotReminder.KeepHighlightAfterExpire.Help"] = "Feature.DotReminder.KeepHighlightAfterExpire.Help",
-            ["Feature.DotReminder.RemindWhenMissing"] = "Feature.DotReminder.RemindWhenMissing",
-            ["Feature.DotReminder.RemindWhenMissing.Help"] = "Feature.DotReminder.RemindWhenMissing.Help",
             ["Feature.DotReminder.HighlightHotbarAction"] = "Feature.DotReminder.HighlightHotbarAction",
             ["Feature.DotReminder.HighlightHotbarAction.Help"] = "Feature.DotReminder.HighlightHotbarAction.Help",
-            ["Feature.DotReminder.ShowFloatingAlert"] = "Feature.DotReminder.ShowFloatingAlert",
-            ["Feature.DotReminder.ShowFloatingAlert.Help"] = "Feature.DotReminder.ShowFloatingAlert.Help",
-            ["Feature.DotReminder.LayoutStyle"] = "Feature.DotReminder.LayoutStyle",
-            ["Feature.DotReminder.Layout.Detailed"] = "Feature.DotReminder.Layout.Detailed",
-            ["Feature.DotReminder.Layout.Compact"] = "Feature.DotReminder.Layout.Compact",
-            ["Feature.DotReminder.CompactDirection"] = "Feature.DotReminder.CompactDirection",
-            ["Feature.DotReminder.Direction.Horizontal"] = "Feature.DotReminder.Direction.Horizontal",
-            ["Feature.DotReminder.Direction.Vertical"] = "Feature.DotReminder.Direction.Vertical",
-            ["Feature.DotReminder.DisplayMode"] = "Feature.DotReminder.DisplayMode",
-            ["Feature.DotReminder.DisplayMode.Always"] = "Feature.DotReminder.DisplayMode.Always",
-            ["Feature.DotReminder.DisplayMode.UrgentOnly"] = "Feature.DotReminder.DisplayMode.UrgentOnly",
-            ["Feature.DotReminder.PlayPreview"] = "Feature.DotReminder.PlayPreview",
-            ["Feature.DotReminder.StopPreview"] = "Feature.DotReminder.StopPreview",
-            ["Feature.DotReminder.LockFloatingAlert"] = "Feature.DotReminder.LockFloatingAlert",
-            ["Feature.DotReminder.LockFloatingAlert.Help"] = "Feature.DotReminder.LockFloatingAlert.Help",
-            ["Feature.DotReminder.FloatingAlertScale"] = "Feature.DotReminder.FloatingAlertScale",
-            ["Feature.DotReminder.ResetPosition"] = "Feature.DotReminder.ResetPosition",
-            ["Feature.DotReminder.PlaySoundAlert"] = "Feature.DotReminder.PlaySoundAlert",
-            ["Feature.DotReminder.TestSound"] = "Feature.DotReminder.TestSound",
+            ["Feature.DotReminder.RemindWhenMissing"] = "Feature.DotReminder.RemindWhenMissing",
+            ["Feature.DotReminder.RemindWhenMissing.Help"] = "Feature.DotReminder.RemindWhenMissing.Help",
             ["Feature.DotReminder.MonitorPartyDots"] = "Feature.DotReminder.MonitorPartyDots",
             ["Feature.DotReminder.MonitorPartyDots.Help"] = "Feature.DotReminder.MonitorPartyDots.Help",
-            ["Feature.DotReminder.PartyMode.UrgentOnly"] = "Feature.DotReminder.PartyMode.UrgentOnly",
-            ["Feature.DotReminder.PartyMode.Always"] = "Feature.DotReminder.PartyMode.Always",
-            ["Feature.DotReminder.PresetsHeader"] = "Feature.DotReminder.PresetsHeader",
-            ["Feature.DotReminder.CustomHeader"] = "Feature.DotReminder.CustomHeader",
-            ["Feature.DotReminder.Column.Enable"] = "Feature.DotReminder.Column.Enable",
+            ["Feature.DotReminder.OverlayStyle"] = "Feature.DotReminder.OverlayStyle",
+            ["Feature.DotReminder.OverlayStyle.Help"] = "Feature.DotReminder.OverlayStyle.Help",
+            ["Feature.DotReminder.Style.Detailed"] = "Feature.DotReminder.Style.Detailed",
+            ["Feature.DotReminder.Style.CompactHorizontal"] = "Feature.DotReminder.Style.CompactHorizontal",
+            ["Feature.DotReminder.Style.CompactVertical"] = "Feature.DotReminder.Style.CompactVertical",
+            ["Feature.DotReminder.Style.Disabled"] = "Feature.DotReminder.Style.Disabled",
+            ["Feature.DotReminder.OnlyShowUrgent"] = "Feature.DotReminder.OnlyShowUrgent",
+            ["Feature.DotReminder.OnlyShowUrgent.Help"] = "Feature.DotReminder.OnlyShowUrgent.Help",
+            ["Feature.DotReminder.EditPreview"] = "Feature.DotReminder.EditPreview",
+            ["Feature.DotReminder.FinishPreview"] = "Feature.DotReminder.FinishPreview",
+            ["Feature.DotReminder.ResetOverlay"] = "Feature.DotReminder.ResetOverlay",
             ["Feature.DotReminder.Column.Job"] = "Feature.DotReminder.Column.Job",
             ["Feature.DotReminder.Column.Status"] = "Feature.DotReminder.Column.Status",
             ["Feature.DotReminder.Column.Action"] = "Feature.DotReminder.Column.Action",
@@ -91,7 +73,6 @@ public sealed unsafe partial class DotReminder
             ["Feature.DotReminder.Status.Expired"] = "Feature.DotReminder.Status.Expired",
             ["Feature.DotReminder.Status.Missing"] = "Feature.DotReminder.Status.Missing",
             ["Feature.DotReminder.Status.Refreshed"] = "Feature.DotReminder.Status.Refreshed",
-            ["Feature.DotReminder.Status.OffTarget"] = "Feature.DotReminder.Status.OffTarget",
             ["Feature.DotReminder.Badge.Focus"] = "Feature.DotReminder.Badge.Focus",
             ["Feature.DotReminder.Preview.DragShort"] = "Feature.DotReminder.Preview.DragShort"
         });
@@ -100,7 +81,6 @@ public sealed unsafe partial class DotReminder
     private readonly Dictionary<uint, HashSet<string>>                    appliedDotsByEntity    = [];
     private readonly Dictionary<(uint EntityID, string Key), RuleTracker> ruleTrackers           = [];
     private readonly Dictionary<uint, PartyMemberTracker>                 partyTrackers          = [];
-    private readonly HashSet<(uint EntityID, string Key)>                 notifiedCycles         = [];
     private readonly List<FloatingAlertItem>                              activeAlerts           = [];
     private readonly List<PartyDotItem>                                   activePartyDots        = [];
     private readonly List<ActiveStatusSnapshot>                           scratchLocalStatuses   = [];
@@ -115,7 +95,6 @@ public sealed unsafe partial class DotReminder
     private Hook<ActionManager.Delegates.IsActionHighlighted>?            IsActionHighlightedHook;
     private Hook<RaptureHotbarModule.Delegates.PrepareSlotForRender>?     PrepareSlotForRenderHook;
     private Hook<RaptureMacroModule.Delegates.SetSavePendingFlag>?        MacroSavePendingHook;
-    private long                                                          lastSoundTimestamp;
     private bool                                                          wasInCombat;
 
     public override bool HasSettings => true;
@@ -266,6 +245,21 @@ public sealed unsafe partial class DotReminder
             return;
         }
 
+        if (overlay.IsInteractivePreviewActive)
+        {
+            if (config.HighlightHotbarAction)
+            {
+                PopulatePreviewHotbarHighlights();
+            }
+
+            if (!DalamudServices.Condition[ConditionFlag.InCombat] && wasInCombat)
+            {
+                ClearCombatTracking();
+            }
+
+            return;
+        }
+
         var inCombat = DalamudServices.Condition[ConditionFlag.InCombat];
         if (!inCombat)
         {
@@ -329,9 +323,68 @@ public sealed unsafe partial class DotReminder
 
         SortActiveAlerts();
 
-        if (config.MonitorPartyDots)
+        if (config.MonitorPartyDots && config.IsOverlayEnabled())
         {
             EvaluatePartyDots(localEntityID, nowTicks);
+        }
+    }
+
+    private void PopulatePreviewHotbarHighlights()
+    {
+        var localPlayer = Control.GetLocalPlayer();
+        var actionManager = ActionManager.Instance();
+        if (localPlayer == null || actionManager == null)
+        {
+            return;
+        }
+
+        var localCharacter = &localPlayer->Character;
+        var classJobID = (uint)localCharacter->CharacterData.ClassJob;
+        var playerLevel = localCharacter->CharacterData.Level;
+        if (classJobID == 0)
+        {
+            return;
+        }
+
+        var hasEukrasia = HasLocalStatus(localCharacter, STATUS_EUKRASIA);
+
+        for (var index = 0; index < BuiltinPresets.Length; index++)
+        {
+            var preset = BuiltinPresets[index];
+            if (!preset.MatchesJob(classJobID) ||
+                playerLevel < preset.UnlockLevel ||
+                !config.IsPresetEnabled(preset.ID))
+            {
+                continue;
+            }
+
+            ResolvePresetHighlightAndDisplayAction(
+                preset,
+                actionManager,
+                playerLevel,
+                hasEukrasia,
+                RuleAlertKind.Expiring,
+                applyHotbarHighlight: true);
+        }
+
+        for (var index = 0; index < config.CustomRules.Count; index++)
+        {
+            var rule = config.CustomRules[index];
+            if (!rule.Enabled ||
+                rule.StatusID == 0 ||
+                rule.ActionID == 0 ||
+                (rule.ClassJobID != 0 && rule.ClassJobID != classJobID))
+            {
+                continue;
+            }
+
+            var resolvedAction = actionManager->GetAdjustedActionId(rule.ActionID);
+            if (resolvedAction == 0)
+            {
+                resolvedAction = rule.ActionID;
+            }
+
+            HighlightCustomRuleAction(actionManager, rule.ActionID, resolvedAction);
         }
     }
 
@@ -371,11 +424,6 @@ public sealed unsafe partial class DotReminder
                     TryAddTrackedTarget(totCharacter, isPrimary: false, isFocus: totCharacter->GameObject.EntityId == focusEnemyID);
                 }
             }
-        }
-
-        if (!config.TrackOffTargetEnemies)
-        {
-            return;
         }
 
         if (focusEnemyID != 0 && TryGetValidEnemyTarget(focusObj, out focusCharacter))
@@ -554,7 +602,7 @@ public sealed unsafe partial class DotReminder
                 activeStatus.RemainingSeconds,
                 threshold,
                 wasApplied,
-                config.KeepHighlightAfterExpire,
+                keepAfterExpire: true,
                 allowMissingOnTarget && config.RemindWhenMissing);
 
             var displayState = UpdateRuleTracker(
@@ -573,7 +621,7 @@ public sealed unsafe partial class DotReminder
                 continue;
             }
 
-            if (displayState == RuleAlertKind.ActiveHealthy && !config.AlwaysShowTimelineInCombat)
+            if (displayState == RuleAlertKind.ActiveHealthy && config.OnlyShowUrgent)
             {
                 continue;
             }
@@ -612,15 +660,6 @@ public sealed unsafe partial class DotReminder
                 expiredElapsed,
                 refreshProgress,
                 entry.IsFocus));
-
-            if (needsHighlight)
-            {
-                TryFireSoundNotification(entityID, preset.ID);
-            }
-            else if (displayState is RuleAlertKind.ActiveHealthy or RuleAlertKind.Refreshed)
-            {
-                notifiedCycles.Remove((entityID, preset.ID));
-            }
         }
 
         for (var index = 0; index < config.CustomRules.Count; index++)
@@ -657,7 +696,7 @@ public sealed unsafe partial class DotReminder
                 activeStatus.RemainingSeconds,
                 rule.ThresholdSeconds,
                 wasApplied,
-                config.KeepHighlightAfterExpire,
+                keepAfterExpire: true,
                 allowMissingOnTarget && config.RemindWhenMissing);
 
             var displayState = UpdateRuleTracker(
@@ -676,7 +715,7 @@ public sealed unsafe partial class DotReminder
                 continue;
             }
 
-            if (displayState == RuleAlertKind.ActiveHealthy && !config.AlwaysShowTimelineInCombat)
+            if (displayState == RuleAlertKind.ActiveHealthy && config.OnlyShowUrgent)
             {
                 continue;
             }
@@ -714,15 +753,6 @@ public sealed unsafe partial class DotReminder
                 expiredElapsed,
                 refreshProgress,
                 entry.IsFocus));
-
-            if (needsHighlight)
-            {
-                TryFireSoundNotification(entityID, ruleKey);
-            }
-            else if (displayState is RuleAlertKind.ActiveHealthy or RuleAlertKind.Refreshed)
-            {
-                notifiedCycles.Remove((entityID, ruleKey));
-            }
         }
     }
 
@@ -919,7 +949,6 @@ public sealed unsafe partial class DotReminder
 
             RuleAlertKind state;
             var expiredElapsed = 0f;
-            var refreshProgress = 0f;
 
             if (hasStatus)
             {
@@ -938,8 +967,7 @@ public sealed unsafe partial class DotReminder
                     var sinceRef = (float)Stopwatch.GetElapsedTime(tracker.RefreshedAtTicks, nowTicks).TotalSeconds;
                     if (sinceRef < REFRESH_FEEDBACK_SECONDS)
                     {
-                        refreshProgress = Math.Clamp(sinceRef / REFRESH_FEEDBACK_SECONDS, 0f, 1f);
-                        state           = RuleAlertKind.Refreshed;
+                        state = RuleAlertKind.Refreshed;
                     }
                 }
             }
@@ -965,25 +993,7 @@ public sealed unsafe partial class DotReminder
             tracker.LastRemaining = hasStatus ? matchedRemaining : 0f;
             partyTrackers[member.EntityId] = tracker;
 
-            if (state == RuleAlertKind.None)
-            {
-                if (config.PartyAlwaysShow && isOffTarget)
-                {
-                    activePartyDots.Add(new(
-                        member.EntityId,
-                        jobID,
-                        activePreset.DisplayActionID,
-                        CreateCompactPlayerName(member.Name.TextValue),
-                        RuleAlertKind.None,
-                        0f,
-                        0f,
-                        IsOffTarget: true));
-                }
-
-                continue;
-            }
-
-            if (!config.PartyAlwaysShow && state == RuleAlertKind.ActiveHealthy)
+            if (state is RuleAlertKind.None or RuleAlertKind.ActiveHealthy)
             {
                 continue;
             }
@@ -995,8 +1005,7 @@ public sealed unsafe partial class DotReminder
                 CreateCompactPlayerName(member.Name.TextValue),
                 state,
                 hasStatus ? matchedRemaining : 0f,
-                expiredElapsed,
-                IsOffTarget: false));
+                expiredElapsed));
         }
 
         activePartyDots.Sort(ComparePartyDots);
@@ -1288,33 +1297,6 @@ public sealed unsafe partial class DotReminder
         return result;
     }
 
-    private void TryFireSoundNotification
-    (
-        uint   entityID,
-        string ruleKey
-    )
-    {
-        if (!config.PlaySoundAlert || !notifiedCycles.Add((entityID, ruleKey)))
-        {
-            return;
-        }
-
-        var nowTicks = Environment.TickCount64;
-        if (nowTicks - lastSoundTimestamp < NOTIFICATION_DEBOUNCE_MS)
-        {
-            return;
-        }
-
-        lastSoundTimestamp = nowTicks;
-        PlayConfiguredSound(config.SoundEffectID);
-    }
-
-    internal static void PlayConfiguredSound(int soundEffectID)
-    {
-        var clamped = (uint)Math.Clamp(soundEffectID, MIN_SOUND_EFFECT_ID, MAX_SOUND_EFFECT_ID);
-        UIGlobals.PlayChatSoundEffect(clamped);
-    }
-
     private void AddOrMergeAlert(FloatingAlertItem incoming)
     {
         for (var index = 0; index < activeAlerts.Count; index++)
@@ -1355,7 +1337,6 @@ public sealed unsafe partial class DotReminder
     )
     {
         static float SortKey(PartyDotItem item) =>
-            item.IsOffTarget ? 900f :
             item.AlertKind switch
             {
                 RuleAlertKind.Expired   => -1000f - item.ExpiredElapsedSeconds,
@@ -1414,12 +1395,10 @@ public sealed unsafe partial class DotReminder
 
     private void ClearCombatTracking()
     {
-        wasInCombat        = false;
-        lastSoundTimestamp = 0;
+        wasInCombat = false;
         appliedDotsByEntity.Clear();
         ruleTrackers.Clear();
         partyTrackers.Clear();
-        notifiedCycles.Clear();
         ClearMacroCaches(releaseLookupTables: false);
     }
 
@@ -1674,14 +1653,12 @@ public sealed unsafe partial class DotReminder
         string        MemberName,
         RuleAlertKind AlertKind,
         float         RemainingSeconds,
-        float         ExpiredElapsedSeconds,
-        bool          IsOffTarget
+        float         ExpiredElapsedSeconds
     );
 
     #region 常量
 
     private const int   UPDATE_INTERVAL_MS                  = 50;
-    private const long  NOTIFICATION_DEBOUNCE_MS            = 1000;
     private const byte  BATTLE_NPC_SUBKIND_ENEMY            = 5;
     private const int   MAX_TRACKED_ENTITIES                = 128;
     private const int   MAX_TRACKED_TARGETS                 = 12;

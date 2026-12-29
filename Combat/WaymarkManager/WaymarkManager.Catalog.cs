@@ -264,14 +264,8 @@ public sealed unsafe partial class WaymarkManager
                 return WaymarkCategory.Criterion;
             if (contentTypeID == 4)
                 return WaymarkCategory.Extreme;
-            if (contentTypeID == 5)
-            {
-                return condition.HighEndDuty ||
-                       dutyName.Contains("零式", StringComparison.Ordinal) ||
-                       dutyName.Contains("Savage", StringComparison.OrdinalIgnoreCase)
-                    ? WaymarkCategory.Savage
-                    : WaymarkCategory.Raid;
-            }
+            if (contentTypeID is 5 or 37)
+                return WaymarkCategory.Raid;
 
             if (dutyName.Contains("绝境战", StringComparison.Ordinal) ||
                 dutyName.Contains("絕境戰", StringComparison.Ordinal) ||
@@ -282,7 +276,7 @@ public sealed unsafe partial class WaymarkManager
                 return WaymarkCategory.Criterion;
             if (dutyName.Contains("零式", StringComparison.Ordinal) ||
                 dutyName.Contains("Savage", StringComparison.OrdinalIgnoreCase))
-                return WaymarkCategory.Savage;
+                return WaymarkCategory.Raid;
             if (dutyName.Contains("歼殛战", StringComparison.Ordinal) ||
                 dutyName.Contains("殲殛戰", StringComparison.Ordinal) ||
                 dutyName.Contains("幻巧战", StringComparison.Ordinal) ||

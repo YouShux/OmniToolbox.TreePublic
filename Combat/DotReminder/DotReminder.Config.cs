@@ -2,58 +2,55 @@ namespace OmniToolbox.TreePublic;
 
 public sealed partial class DotReminder
 {
-    public enum AlertLayoutStyle : byte
+    public enum OverlayDisplayStyle : byte
     {
-        Detailed = 0,
-        Compact  = 1
+        Detailed          = 0,
+        CompactHorizontal = 1,
+        CompactVertical   = 2,
+        Disabled          = 3
     }
 
     public sealed class Settings
     {
         public int MinTargetHPPercent { get; set; } = DEFAULT_MIN_TARGET_HP_PERCENT;
 
-        public bool TrackOffTargetEnemies { get; set; } = true;
-
-        public bool KeepHighlightAfterExpire { get; set; } = true;
-
         public bool RemindWhenMissing { get; set; }
 
         public bool HighlightHotbarAction { get; set; } = true;
 
-        public bool ShowFloatingAlert { get; set; } = true;
+        public OverlayDisplayStyle OverlayStyle { get; set; } = OverlayDisplayStyle.Detailed;
 
-        public AlertLayoutStyle LayoutStyle { get; set; } = AlertLayoutStyle.Detailed;
-
-        public bool CompactVertical { get; set; }
-
-        public bool AlwaysShowTimelineInCombat { get; set; } = true;
-
-        public bool LockFloatingAlert { get; set; } = true;
+        public bool OnlyShowUrgent { get; set; }
 
         public Vector2 FloatingAlertOffset { get; set; } = DefaultFloatingAlertOffset;
 
-        public float FloatingAlertScale { get; set; } = DEFAULT_FLOATING_ALERT_SCALE;
+        public float DetailedCardWidth { get; set; } = DEFAULT_DETAILED_CARD_WIDTH;
 
-        public bool PlaySoundAlert { get; set; }
+        public float DetailedRowHeight { get; set; } = DEFAULT_DETAILED_ROW_HEIGHT;
 
-        public int SoundEffectID { get; set; } = DEFAULT_SOUND_EFFECT_ID;
+        public float CompactIconSize { get; set; } = DEFAULT_COMPACT_ICON_SIZE;
 
         public bool MonitorPartyDots { get; set; }
-
-        public bool PartyAlwaysShow { get; set; }
 
         public Dictionary<string, PresetRuleOverride> PresetOverrides { get; set; } = [];
 
         public List<CustomRule> CustomRules { get; set; } = [];
 
+        internal bool IsOverlayEnabled() =>
+            OverlayStyle != OverlayDisplayStyle.Disabled;
+
+        internal bool IsCompactVertical() =>
+            OverlayStyle == OverlayDisplayStyle.CompactVertical;
+
         public void Normalize()
         {
             MinTargetHPPercent = Math.Clamp(MinTargetHPPercent, MIN_TARGET_HP_PERCENT, MAX_TARGET_HP_PERCENT);
-            FloatingAlertScale = Math.Clamp(FloatingAlertScale, MIN_FLOATING_ALERT_SCALE, MAX_FLOATING_ALERT_SCALE);
-            SoundEffectID      = Math.Clamp(SoundEffectID, MIN_SOUND_EFFECT_ID, MAX_SOUND_EFFECT_ID);
-            if (!Enum.IsDefined(LayoutStyle))
+            DetailedCardWidth  = ClampFinite(DetailedCardWidth, MIN_DETAILED_CARD_WIDTH, MAX_DETAILED_CARD_WIDTH, DEFAULT_DETAILED_CARD_WIDTH);
+            DetailedRowHeight  = ClampFinite(DetailedRowHeight, MIN_DETAILED_ROW_HEIGHT, MAX_DETAILED_ROW_HEIGHT, DEFAULT_DETAILED_ROW_HEIGHT);
+            CompactIconSize    = ClampFinite(CompactIconSize, MIN_COMPACT_ICON_SIZE, MAX_COMPACT_ICON_SIZE, DEFAULT_COMPACT_ICON_SIZE);
+            if (!Enum.IsDefined(OverlayStyle))
             {
-                LayoutStyle = AlertLayoutStyle.Detailed;
+                OverlayStyle = OverlayDisplayStyle.Detailed;
             }
 
             if (!float.IsFinite(FloatingAlertOffset.X) || !float.IsFinite(FloatingAlertOffset.Y))
@@ -104,22 +101,16 @@ public sealed partial class DotReminder
 
         public void ResetToDefaults()
         {
-            MinTargetHPPercent         = DEFAULT_MIN_TARGET_HP_PERCENT;
-            TrackOffTargetEnemies      = true;
-            KeepHighlightAfterExpire   = true;
-            RemindWhenMissing          = false;
-            HighlightHotbarAction      = true;
-            ShowFloatingAlert          = true;
-            LayoutStyle                = AlertLayoutStyle.Detailed;
-            CompactVertical            = false;
-            AlwaysShowTimelineInCombat = true;
-            LockFloatingAlert          = true;
-            FloatingAlertOffset        = DefaultFloatingAlertOffset;
-            FloatingAlertScale         = DEFAULT_FLOATING_ALERT_SCALE;
-            PlaySoundAlert             = false;
-            SoundEffectID              = DEFAULT_SOUND_EFFECT_ID;
-            MonitorPartyDots           = false;
-            PartyAlwaysShow            = false;
+            MinTargetHPPercent    = DEFAULT_MIN_TARGET_HP_PERCENT;
+            RemindWhenMissing     = false;
+            HighlightHotbarAction = true;
+            OverlayStyle          = OverlayDisplayStyle.Detailed;
+            OnlyShowUrgent        = false;
+            FloatingAlertOffset   = DefaultFloatingAlertOffset;
+            DetailedCardWidth     = DEFAULT_DETAILED_CARD_WIDTH;
+            DetailedRowHeight     = DEFAULT_DETAILED_ROW_HEIGHT;
+            CompactIconSize       = DEFAULT_COMPACT_ICON_SIZE;
+            MonitorPartyDots      = false;
             PresetOverrides.Clear();
             CustomRules.Clear();
         }
@@ -141,9 +132,16 @@ public sealed partial class DotReminder
     }
 
     internal static float ClampThreshold(float value) =>
-        float.IsFinite(value)
-            ? Math.Clamp(value, MIN_THRESHOLD_SECONDS, MAX_THRESHOLD_SECONDS)
-            : DEFAULT_THRESHOLD_SECONDS;
+        ClampFinite(value, MIN_THRESHOLD_SECONDS, MAX_THRESHOLD_SECONDS, DEFAULT_THRESHOLD_SECONDS);
+
+    private static float ClampFinite
+    (
+        float value,
+        float min,
+        float max,
+        float fallback
+    ) =>
+        float.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
 
     #region 常量
 
@@ -153,12 +151,15 @@ public sealed partial class DotReminder
     internal const int   MIN_TARGET_HP_PERCENT         = 0;
     internal const int   MAX_TARGET_HP_PERCENT         = 50;
     internal const int   DEFAULT_MIN_TARGET_HP_PERCENT = 3;
-    internal const float MIN_FLOATING_ALERT_SCALE      = 0.6f;
-    internal const float MAX_FLOATING_ALERT_SCALE      = 2.2f;
-    internal const float DEFAULT_FLOATING_ALERT_SCALE  = 1.0f;
-    internal const int   MIN_SOUND_EFFECT_ID           = 1;
-    internal const int   MAX_SOUND_EFFECT_ID           = 16;
-    internal const int   DEFAULT_SOUND_EFFECT_ID       = 6;
+    internal const float MIN_DETAILED_CARD_WIDTH       = 190f;
+    internal const float MAX_DETAILED_CARD_WIDTH       = 680f;
+    internal const float DEFAULT_DETAILED_CARD_WIDTH   = 300f;
+    internal const float MIN_DETAILED_ROW_HEIGHT       = 38f;
+    internal const float MAX_DETAILED_ROW_HEIGHT       = 112f;
+    internal const float DEFAULT_DETAILED_ROW_HEIGHT   = 58f;
+    internal const float MIN_COMPACT_ICON_SIZE         = 40f;
+    internal const float MAX_COMPACT_ICON_SIZE         = 128f;
+    internal const float DEFAULT_COMPACT_ICON_SIZE     = 64f;
 
     internal static readonly Vector2 DefaultFloatingAlertOffset = new(0f, 140f);
 

@@ -44,11 +44,12 @@ public sealed unsafe partial class WaymarkManager
         dismissedBuiltinKeys.Clear();
         seededBuiltinPackVersion = 0;
 
-        var libraryFileExisted = LoadLibraryFile();
+        var libraryFileExisted = LoadLibraryFile(out var migratedLibrary);
         LoadFileInto(SeenFilePath, static text =>
             JsonConvert.DeserializeObject<WaymarkSeenFile>(text, OmniJson.SerializerSettings)?.SeenPresets, seenPresets);
 
-        if (MergeBuiltinPresets(forceRestoreDismissed: false) > 0 && libraryFileExisted)
+        _ = MergeBuiltinPresets(forceRestoreDismissed: false, out var mutatedByBuiltinPack);
+        if ((mutatedByBuiltinPack || migratedLibrary) && libraryFileExisted)
             SaveLibrary();
     }
 
@@ -56,8 +57,8 @@ public sealed unsafe partial class WaymarkManager
     {
         EnsureStorageLoaded();
         dismissedBuiltinKeys.Clear();
-        var restored = MergeBuiltinPresets(forceRestoreDismissed: true);
-        if (restored > 0 || !File.Exists(LibraryFilePath))
+        var restored = MergeBuiltinPresets(forceRestoreDismissed: true, out var mutated);
+        if (restored > 0 || mutated || !File.Exists(LibraryFilePath))
             SaveLibrary();
         return restored;
     }
@@ -407,8 +408,9 @@ public sealed unsafe partial class WaymarkManager
         return true;
     }
 
-    private bool LoadLibraryFile()
+    private bool LoadLibraryFile(out bool migrated)
     {
+        migrated = false;
         if (!File.Exists(LibraryFilePath))
             return false;
 
@@ -445,6 +447,8 @@ public sealed unsafe partial class WaymarkManager
                     if (entry is null)
                         continue;
 
+                    if ((int)entry.Category == 1)
+                        migrated = true;
                     entry.Normalize();
                     BackfillZoneMetadata(entry);
                     libraryPresets.Add(entry);
@@ -460,15 +464,55 @@ public sealed unsafe partial class WaymarkManager
         }
     }
 
-    private int MergeBuiltinPresets(bool forceRestoreDismissed)
+    private int MergeBuiltinPresets(bool forceRestoreDismissed, out bool mutated)
     {
+        mutated = false;
         var pack = LoadBuiltinWaymarkPack();
         if (pack is null || pack.Presets.Count == 0)
             return 0;
 
         builtinPackCount = pack.Presets.Count;
-        if (!forceRestoreDismissed && seededBuiltinPackVersion >= pack.PackVersion && libraryPresets.Count > 0)
+        var isPackUpgrade = seededBuiltinPackVersion < pack.PackVersion;
+        if (!forceRestoreDismissed && !isPackUpgrade && libraryPresets.Count > 0)
             return 0;
+
+        var packByKey = new Dictionary<string, WaymarkPresetEntry>(pack.Presets.Count, StringComparer.Ordinal);
+        for (var index = 0; index < pack.Presets.Count; index++)
+        {
+            var entry = pack.Presets[index];
+            if (entry is null)
+                continue;
+
+            entry.Normalize();
+            if (entry.ActiveCount > 0 && entry.BuiltinKey.Length > 0)
+                packByKey.TryAdd(entry.BuiltinKey, entry);
+        }
+
+        if (isPackUpgrade || forceRestoreDismissed)
+        {
+            for (var index = libraryPresets.Count - 1; index >= 0; index--)
+            {
+                var existing = libraryPresets[index];
+                if (existing.BuiltinKey.Length == 0)
+                    continue;
+
+                if (packByKey.TryGetValue(existing.BuiltinKey, out var latest))
+                {
+                    if (SyncBuiltinMetadata(existing, latest))
+                        mutated = true;
+                    continue;
+                }
+
+                if (existing.Source == WaymarkSourceKind.BuiltIn)
+                {
+                    var removedID = existing.ID;
+                    libraryPresets.RemoveAt(index);
+                    foreach (var pair in selectedAutoPresetByZone.Where(pair => pair.Value == removedID).ToList())
+                        selectedAutoPresetByZone.Remove(pair.Key);
+                    mutated = true;
+                }
+            }
+        }
 
         var existingKeys = new HashSet<string>(StringComparer.Ordinal);
         var existingIDs = new HashSet<Guid>();
@@ -484,11 +528,7 @@ public sealed unsafe partial class WaymarkManager
         for (var index = 0; index < pack.Presets.Count; index++)
         {
             var entry = pack.Presets[index];
-            if (entry is null)
-                continue;
-
-            entry.Normalize();
-            if (entry.ActiveCount == 0)
+            if (entry is null || entry.ActiveCount == 0)
                 continue;
             if (!forceRestoreDismissed && entry.BuiltinKey.Length > 0 && dismissedBuiltinKeys.Contains(entry.BuiltinKey))
                 continue;
@@ -501,12 +541,52 @@ public sealed unsafe partial class WaymarkManager
             if (entry.BuiltinKey.Length > 0)
                 existingKeys.Add(entry.BuiltinKey);
             added++;
+            mutated = true;
         }
 
         if (pack.PackVersion > seededBuiltinPackVersion)
+        {
             seededBuiltinPackVersion = pack.PackVersion;
+            mutated                  = true;
+        }
 
         return added;
+    }
+
+    private static bool SyncBuiltinMetadata(WaymarkPresetEntry target, WaymarkPresetEntry source)
+    {
+        var changed = false;
+        if (!string.Equals(target.Name, source.Name, StringComparison.Ordinal))
+        {
+            target.Name = source.Name;
+            changed     = true;
+        }
+
+        if (target.Category != source.Category)
+        {
+            target.Category = source.Category;
+            changed         = true;
+        }
+
+        if (target.ContentFinderConditionID != source.ContentFinderConditionID)
+        {
+            target.ContentFinderConditionID = source.ContentFinderConditionID;
+            changed                         = true;
+        }
+
+        if (target.TerritoryTypeID != source.TerritoryTypeID)
+        {
+            target.TerritoryTypeID = source.TerritoryTypeID;
+            changed                = true;
+        }
+
+        if (!target.Tags.SequenceEqual(source.Tags, StringComparer.Ordinal))
+        {
+            target.Tags = [.. source.Tags];
+            changed     = true;
+        }
+
+        return changed;
     }
 
     private static BuiltinWaymarkPack? LoadBuiltinWaymarkPack()
