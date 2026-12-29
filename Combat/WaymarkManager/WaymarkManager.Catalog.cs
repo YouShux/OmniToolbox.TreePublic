@@ -49,7 +49,9 @@ public sealed unsafe partial class WaymarkManager
                     string.IsNullOrEmpty(placeName) ? $"Territory {territoryID}" : placeName,
                     WaymarkCategory.Other,
                     supportsPresets,
-                    string.Empty);
+                    string.Empty,
+                    string.Empty,
+                    (byte)territory.ExVersion.RowId);
             }
 
             return ZoneOption.Unknown;
@@ -213,6 +215,7 @@ public sealed unsafe partial class WaymarkManager
                 var category = ResolveCategory(condition, dutyName);
                 var normalizedDuty = NormalizeDutyQuery(dutyName);
                 var placeName = territory.PlaceName.ValueNullable?.Name.ToString().Trim() ?? string.Empty;
+                var exVersion = (byte)Math.Max(condition.RequiredExVersion.RowId, territory.ExVersion.RowId);
                 var option = new ZoneOption(
                     conditionID,
                     territory.RowId,
@@ -224,7 +227,8 @@ public sealed unsafe partial class WaymarkManager
                         territory.RowId.ToString(CultureInfo.InvariantCulture),
                         dutyName,
                         placeName),
-                    normalizedDuty);
+                    normalizedDuty,
+                    exVersion);
 
                 if (byConditionID.TryAdd(conditionID, option))
                 {
@@ -239,7 +243,16 @@ public sealed unsafe partial class WaymarkManager
                 byTerritoryID.TryAdd(territory.RowId, byConditionID[conditionID]);
             }
 
-            options.Sort(static (left, right) => right.ContentFinderConditionID.CompareTo(left.ContentFinderConditionID));
+            options.Sort(static (left, right) =>
+            {
+                var cmp = right.ExVersion.CompareTo(left.ExVersion);
+                if (cmp != 0)
+                    return cmp;
+                cmp = right.TerritoryTypeID.CompareTo(left.TerritoryTypeID);
+                if (cmp != 0)
+                    return cmp;
+                return right.ContentFinderConditionID.CompareTo(left.ContentFinderConditionID);
+            });
         }
 
         private static WaymarkCategory ResolveCategory(ContentFinderCondition condition, string dutyName)
@@ -320,9 +333,10 @@ public sealed unsafe partial class WaymarkManager
         WaymarkCategory Category,
         bool            SupportsPresets,
         string          SearchText,
-        string          NormalizedDutyName = ""
+        string          NormalizedDutyName = "",
+        byte            ExVersion          = 0
     )
     {
-        public static readonly ZoneOption Unknown = new(0, 0, string.Empty, WaymarkCategory.Other, false, string.Empty, string.Empty);
+        public static readonly ZoneOption Unknown = new(0, 0, string.Empty, WaymarkCategory.Other, false, string.Empty, string.Empty, 0);
     }
 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using Newtonsoft.Json;
 using OmniToolbox.IO;
@@ -11,9 +12,13 @@ public sealed unsafe partial class WaymarkManager
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
-    private readonly List<WaymarkPresetEntry> libraryPresets = [];
-    private readonly List<WaymarkPresetEntry> seenPresets    = [];
+    private readonly List<WaymarkPresetEntry> libraryPresets           = [];
+    private readonly List<WaymarkPresetEntry> seenPresets              = [];
+    private readonly Dictionary<uint, Guid>   selectedAutoPresetByZone = [];
+    private readonly HashSet<string>          dismissedBuiltinKeys     = new(StringComparer.Ordinal);
     private bool                              storageLoaded;
+    private int                               seededBuiltinPackVersion;
+    private int                               builtinPackCount;
 
     private string ModuleDirectory => OmniStoragePaths.GetTreeHouseModuleDirectory(
         DalamudServices.PluginInterface.GetPluginConfigDirectory(),
@@ -35,11 +40,26 @@ public sealed unsafe partial class WaymarkManager
         storageLoaded = true;
         libraryPresets.Clear();
         seenPresets.Clear();
+        selectedAutoPresetByZone.Clear();
+        dismissedBuiltinKeys.Clear();
+        seededBuiltinPackVersion = 0;
 
-        LoadFileInto(LibraryFilePath, static text =>
-            JsonConvert.DeserializeObject<WaymarkLibraryFile>(text, OmniJson.SerializerSettings)?.Presets, libraryPresets);
+        var libraryFileExisted = LoadLibraryFile();
         LoadFileInto(SeenFilePath, static text =>
             JsonConvert.DeserializeObject<WaymarkSeenFile>(text, OmniJson.SerializerSettings)?.SeenPresets, seenPresets);
+
+        if (MergeBuiltinPresets(forceRestoreDismissed: false) > 0 && libraryFileExisted)
+            SaveLibrary();
+    }
+
+    internal int RestoreBuiltinPresets()
+    {
+        EnsureStorageLoaded();
+        dismissedBuiltinKeys.Clear();
+        var restored = MergeBuiltinPresets(forceRestoreDismissed: true);
+        if (restored > 0 || !File.Exists(LibraryFilePath))
+            SaveLibrary();
+        return restored;
     }
 
     internal void SaveLibrary()
@@ -49,8 +69,11 @@ public sealed unsafe partial class WaymarkManager
             Directory.CreateDirectory(ModuleDirectory);
             var payload = new WaymarkLibraryFile
             {
-                SchemaVersion = STORAGE_SCHEMA_VERSION,
-                Presets       = libraryPresets
+                SchemaVersion            = STORAGE_SCHEMA_VERSION,
+                BuiltinPackVersion       = seededBuiltinPackVersion,
+                DismissedBuiltinKeys     = [.. dismissedBuiltinKeys],
+                SelectedAutoPresetByZone = new(selectedAutoPresetByZone),
+                Presets                  = libraryPresets
             };
             var json = JsonConvert.SerializeObject(payload, OmniJson.SerializerSettings);
             AtomicFile.WriteAllBytes(LibraryFilePath, Utf8NoBom.GetBytes(json));
@@ -101,15 +124,52 @@ public sealed unsafe partial class WaymarkManager
     {
         EnsureStorageLoaded();
         var list = fromSeen ? seenPresets : libraryPresets;
-        var removed = list.RemoveAll(entry => entry.ID == presetID) > 0;
-        if (!removed)
+        var index = list.FindIndex(entry => entry.ID == presetID);
+        if (index < 0)
             return false;
 
+        var removedEntry = list[index];
+        list.RemoveAt(index);
+
         if (fromSeen)
+        {
             SaveSeen();
-        else
-            SaveLibrary();
+            return true;
+        }
+
+        if (removedEntry.BuiltinKey.Length > 0)
+            dismissedBuiltinKeys.Add(removedEntry.BuiltinKey);
+
+        foreach (var pair in selectedAutoPresetByZone.Where(pair => pair.Value == presetID).ToList())
+            selectedAutoPresetByZone.Remove(pair.Key);
+
+        SaveLibrary();
         return true;
+    }
+
+    internal WaymarkPresetEntry CreateBlankPresetForZone(ZoneOption zone)
+    {
+        EnsureStorageLoaded();
+        var baseName = zone.DutyName.Length > 0
+            ? zone.DutyName
+            : OmniLoc.Get(this, "Feature.WaymarkManager.UnnamedPreset");
+        var entry = new WaymarkPresetEntry
+        {
+            Name                     = baseName,
+            ContentFinderConditionID = zone.ContentFinderConditionID,
+            TerritoryTypeID          = zone.TerritoryTypeID,
+            Category                 = zone.Category,
+            Source                   = WaymarkSourceKind.Manual,
+            UpdatedAtUTC             = DateTimeOffset.UtcNow,
+            Trigger                  = new()
+            {
+                Enabled              = true,
+                Kind                 = WaymarkTriggerKind.OnDutyStart,
+                DelayMilliseconds    = DEFAULT_TRIGGER_DELAY_MS,
+                SkipWhenMarkersExist = true
+            }
+        };
+        return AddPreset(entry, insertFirst: true);
     }
 
     internal WaymarkPresetEntry? PromoteSeenPreset(Guid seenID)
@@ -189,40 +249,125 @@ public sealed unsafe partial class WaymarkManager
         return true;
     }
 
-    internal WaymarkPresetEntry? FindPresetByName(string query, ushort preferredConditionID, uint preferredTerritoryID)
+    internal static uint GetZoneKey(ushort conditionID, uint territoryID) =>
+        conditionID != 0
+            ? conditionID
+            : territoryID != 0
+                ? territoryID | 0x8000_0000u
+                : 0u;
+
+    internal bool HasAnyPresetForZone(ushort conditionID, uint territoryID)
     {
         EnsureStorageLoaded();
-        var trimmed = query.Trim();
-        if (trimmed.Length == 0)
+        if (conditionID == 0 && territoryID == 0)
+            return false;
+
+        for (var index = 0; index < libraryPresets.Count; index++)
+        {
+            if (MatchesZone(libraryPresets[index], conditionID, territoryID))
+                return true;
+        }
+
+        return false;
+    }
+
+    internal List<WaymarkPresetEntry> GetDutyStartCandidates(ushort conditionID, uint territoryID)
+    {
+        EnsureStorageLoaded();
+        var candidates = new List<WaymarkPresetEntry>();
+        if (conditionID == 0 && territoryID == 0)
+            return candidates;
+
+        for (var index = 0; index < libraryPresets.Count; index++)
+        {
+            var preset = libraryPresets[index];
+            if (preset.Trigger.Kind == WaymarkTriggerKind.OnDutyStart &&
+                MatchesZone(preset, conditionID, territoryID))
+                candidates.Add(preset);
+        }
+
+        return candidates;
+    }
+
+    internal Guid? GetSavedAutoPresetChoice(ushort conditionID, uint territoryID)
+    {
+        EnsureStorageLoaded();
+        var key = GetZoneKey(conditionID, territoryID);
+        return key != 0 && selectedAutoPresetByZone.TryGetValue(key, out var chosen) ? chosen : null;
+    }
+
+    internal WaymarkPresetEntry? ResolveEffectiveDutyStartPreset
+    (
+        ushort   conditionID,
+        uint     territoryID,
+        out bool disabledByUser,
+        out bool usedImplicitFallback,
+        out int  candidateCount
+    )
+    {
+        disabledByUser       = false;
+        usedImplicitFallback = false;
+
+        var candidates = GetDutyStartCandidates(conditionID, territoryID);
+        candidateCount = candidates.Count;
+        if (candidateCount == 0)
             return null;
 
-        WaymarkPresetEntry? fallback = null;
-        for (var index = 0; index < libraryPresets.Count; index++)
+        var saved = GetSavedAutoPresetChoice(conditionID, territoryID);
+        if (saved is { } chosenID)
         {
-            var preset = libraryPresets[index];
-            if (!string.Equals(preset.Name, trimmed, StringComparison.OrdinalIgnoreCase))
-                continue;
+            if (chosenID == Guid.Empty)
+            {
+                disabledByUser = true;
+                return null;
+            }
 
-            if (MatchesZone(preset, preferredConditionID, preferredTerritoryID))
-                return preset;
-            fallback ??= preset;
+            for (var index = 0; index < candidates.Count; index++)
+            {
+                if (candidates[index].ID == chosenID)
+                    return candidates[index];
+            }
         }
 
-        if (fallback is not null)
-            return fallback;
+        usedImplicitFallback = candidateCount > 1;
+        return candidates[0];
+    }
 
-        for (var index = 0; index < libraryPresets.Count; index++)
+    internal bool IsEffectiveDutyStartPreset(WaymarkPresetEntry preset)
+    {
+        if (preset.Trigger.Kind != WaymarkTriggerKind.OnDutyStart)
+            return false;
+        if (preset.ContentFinderConditionID == 0 && preset.TerritoryTypeID == 0)
+            return false;
+
+        var effective = ResolveEffectiveDutyStartPreset(
+            preset.ContentFinderConditionID,
+            preset.TerritoryTypeID,
+            out _,
+            out _,
+            out _);
+        return effective is not null && effective.ID == preset.ID;
+    }
+
+    internal void SetZoneAutoPreset(ushort conditionID, uint territoryID, Guid presetID)
+    {
+        EnsureStorageLoaded();
+        var key = GetZoneKey(conditionID, territoryID);
+        if (key == 0)
+            return;
+
+        selectedAutoPresetByZone[key] = presetID;
+        if (presetID != Guid.Empty)
         {
-            var preset = libraryPresets[index];
-            if (!preset.Name.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            if (MatchesZone(preset, preferredConditionID, preferredTerritoryID))
-                return preset;
-            fallback ??= preset;
+            var preset = libraryPresets.Find(entry => entry.ID == presetID);
+            if (preset is not null)
+            {
+                preset.Trigger.Kind    = WaymarkTriggerKind.OnDutyStart;
+                preset.Trigger.Enabled = true;
+            }
         }
 
-        return fallback;
+        SaveLibrary();
     }
 
     internal static bool MatchesZone
@@ -260,6 +405,127 @@ public sealed unsafe partial class WaymarkManager
         }
 
         return true;
+    }
+
+    private bool LoadLibraryFile()
+    {
+        if (!File.Exists(LibraryFilePath))
+            return false;
+
+        try
+        {
+            var text = File.ReadAllText(LibraryFilePath, Utf8NoBom);
+            var loaded = JsonConvert.DeserializeObject<WaymarkLibraryFile>(text, OmniJson.SerializerSettings);
+            if (loaded is null)
+                return true;
+
+            seededBuiltinPackVersion = loaded.BuiltinPackVersion;
+            if (loaded.DismissedBuiltinKeys is not null)
+            {
+                foreach (var key in loaded.DismissedBuiltinKeys)
+                {
+                    if (!string.IsNullOrWhiteSpace(key))
+                        dismissedBuiltinKeys.Add(key.Trim());
+                }
+            }
+
+            if (loaded.SelectedAutoPresetByZone is not null)
+            {
+                foreach (var pair in loaded.SelectedAutoPresetByZone)
+                {
+                    if (pair.Key != 0)
+                        selectedAutoPresetByZone[pair.Key] = pair.Value;
+                }
+            }
+
+            if (loaded.Presets is not null)
+            {
+                foreach (var entry in loaded.Presets)
+                {
+                    if (entry is null)
+                        continue;
+
+                    entry.Normalize();
+                    BackfillZoneMetadata(entry);
+                    libraryPresets.Add(entry);
+                }
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DalamudServices.PluginLog.Warning(ex, "[WaymarkManager] 读取标点预设库失败：{Path}", LibraryFilePath);
+            return true;
+        }
+    }
+
+    private int MergeBuiltinPresets(bool forceRestoreDismissed)
+    {
+        var pack = LoadBuiltinWaymarkPack();
+        if (pack is null || pack.Presets.Count == 0)
+            return 0;
+
+        builtinPackCount = pack.Presets.Count;
+        if (!forceRestoreDismissed && seededBuiltinPackVersion >= pack.PackVersion && libraryPresets.Count > 0)
+            return 0;
+
+        var existingKeys = new HashSet<string>(StringComparer.Ordinal);
+        var existingIDs = new HashSet<Guid>();
+        for (var index = 0; index < libraryPresets.Count; index++)
+        {
+            var existing = libraryPresets[index];
+            existingIDs.Add(existing.ID);
+            if (existing.BuiltinKey.Length > 0)
+                existingKeys.Add(existing.BuiltinKey);
+        }
+
+        var added = 0;
+        for (var index = 0; index < pack.Presets.Count; index++)
+        {
+            var entry = pack.Presets[index];
+            if (entry is null)
+                continue;
+
+            entry.Normalize();
+            if (entry.ActiveCount == 0)
+                continue;
+            if (!forceRestoreDismissed && entry.BuiltinKey.Length > 0 && dismissedBuiltinKeys.Contains(entry.BuiltinKey))
+                continue;
+            if (existingIDs.Contains(entry.ID) || (entry.BuiltinKey.Length > 0 && existingKeys.Contains(entry.BuiltinKey)))
+                continue;
+
+            BackfillZoneMetadata(entry);
+            libraryPresets.Add(entry);
+            existingIDs.Add(entry.ID);
+            if (entry.BuiltinKey.Length > 0)
+                existingKeys.Add(entry.BuiltinKey);
+            added++;
+        }
+
+        if (pack.PackVersion > seededBuiltinPackVersion)
+            seededBuiltinPackVersion = pack.PackVersion;
+
+        return added;
+    }
+
+    private static BuiltinWaymarkPack? LoadBuiltinWaymarkPack()
+    {
+        try
+        {
+            using var stream = typeof(WaymarkManager).Assembly.GetManifestResourceStream(BUILTIN_WAYMARKS_RESOURCE);
+            if (stream is null)
+                return null;
+
+            using var gzip = new GZipStream(stream, CompressionMode.Decompress);
+            using var reader = new StreamReader(gzip, Utf8NoBom);
+            return JsonConvert.DeserializeObject<BuiltinWaymarkPack>(reader.ReadToEnd(), OmniJson.SerializerSettings);
+        }
+        catch (Exception ex)
+        {
+            DalamudServices.PluginLog.Warning(ex, "[WaymarkManager] 加载内置场景标记预设失败。");
+            return null;
+        }
     }
 
     private void LoadFileInto

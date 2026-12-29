@@ -1020,7 +1020,7 @@ public sealed partial class PerformanceOptimization
             for (var i = 0; i < skeleton->PartialSkeletonCount; i++)
             {
                 var partial = &skeleton->PartialSkeletons[i];
-                if (partial->GetHavokPose(0) != null && partial->AnimationControllersEasedOut.LongCount != 0)
+                if (partial->GetHavokPose(0) != null && partial->AnimationControllersEasedOutFixed.LongCount != 0)
                 {
                     return true;
                 }

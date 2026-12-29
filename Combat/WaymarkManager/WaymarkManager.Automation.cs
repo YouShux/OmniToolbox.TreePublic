@@ -5,6 +5,8 @@ using Dalamud.Game.DutyState;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin.Services;
 using OmenTools.OmenService;
+using OmniToolbox.Commands;
+using OmniToolbox.Notifications;
 using TreeTools.Threading;
 
 namespace OmniToolbox.TreePublic;
@@ -163,20 +165,47 @@ public sealed unsafe partial class WaymarkManager
     {
         if (dutyStartAutoTriggered || (territoryID == 0 && conditionID == 0))
             return;
+        if (!IsCurrentZoneSupportingNativePresets())
+            return;
 
         EnsureStorageLoaded();
-        for (var index = 0; index < libraryPresets.Count; index++)
-        {
-            var preset = libraryPresets[index];
-            var trigger = preset.Trigger;
-            if (!trigger.Enabled || trigger.Kind != WaymarkTriggerKind.OnDutyStart)
-                continue;
-            if (!MatchesZone(preset, conditionID, territoryID))
-                continue;
+        dutyStartAutoTriggered = true;
 
-            dutyStartAutoTriggered = true;
-            QueueAutoPlacement(preset, trigger.DelayMilliseconds, config.SkipWhenMarkersExist && trigger.SkipWhenMarkersExist);
+        var selected = ResolveEffectiveDutyStartPreset(
+            conditionID,
+            territoryID,
+            out var disabledByUser,
+            out var usedImplicitFallback,
+            out var candidateCount);
+
+        if (disabledByUser)
             return;
+
+        if (selected is null)
+        {
+            if (!HasAnyPresetForZone(conditionID, territoryID) && config.NotifyWhenNoPreset)
+            {
+                var zone = zoneCatalog.GetCurrentZone();
+                var zoneName = zone.DutyName.Length > 0
+                    ? zone.DutyName
+                    : OmniLoc.Get(this, "Feature.WaymarkManager.UnknownZone");
+                OmniNotifier.Chat(string.Format(
+                    OmniLoc.Get(this, "Feature.WaymarkManager.Hint.NoPreset"),
+                    zoneName,
+                    OmniCommandCatalog.Format("waymark")));
+            }
+
+            return;
+        }
+
+        QueueAutoPlacement(selected, selected.Trigger.DelayMilliseconds, config.SkipWhenMarkersExist && selected.Trigger.SkipWhenMarkersExist);
+        if (usedImplicitFallback && candidateCount > 1)
+        {
+            OmniNotifier.Chat(string.Format(
+                OmniLoc.Get(this, "Feature.WaymarkManager.Hint.MultiplePresets"),
+                candidateCount,
+                selected.Name,
+                OmniCommandCatalog.Format("waymark")));
         }
     }
 

@@ -10,6 +10,8 @@ public sealed unsafe partial class WaymarkManager
 
         public bool AutoCaptureSeen { get; set; } = true;
 
+        public bool NotifyWhenNoPreset { get; set; } = true;
+
         public bool SafetyChecksEnabled { get; set; } = true;
 
         public int ToggleWindowHotkey { get; set; }
@@ -55,6 +57,7 @@ public sealed unsafe partial class WaymarkManager
 
     public enum WaymarkSourceKind
     {
+        BuiltIn,
         Manual,
         AutoCaptured,
         ImportedXML,
@@ -132,6 +135,8 @@ public sealed unsafe partial class WaymarkManager
     {
         public Guid ID { get; set; } = Guid.NewGuid();
 
+        public string BuiltinKey { get; set; } = string.Empty;
+
         public string Name { get; set; } = string.Empty;
 
         public ushort ContentFinderConditionID { get; set; }
@@ -174,6 +179,7 @@ public sealed unsafe partial class WaymarkManager
             return new()
             {
                 ID                       = ID,
+                BuiltinKey               = BuiltinKey,
                 Name                     = Name,
                 ContentFinderConditionID = ContentFinderConditionID,
                 TerritoryTypeID          = TerritoryTypeID,
@@ -190,7 +196,8 @@ public sealed unsafe partial class WaymarkManager
         {
             if (ID == Guid.Empty)
                 ID = Guid.NewGuid();
-            Name = (Name ?? string.Empty).Trim();
+            BuiltinKey = (BuiltinKey ?? string.Empty).Trim();
+            Name       = (Name ?? string.Empty).Trim();
             if (!Enum.IsDefined(Category))
                 Category = WaymarkCategory.Other;
             if (!Enum.IsDefined(Source))
@@ -232,6 +239,23 @@ public sealed unsafe partial class WaymarkManager
     internal sealed class WaymarkLibraryFile
     {
         public int SchemaVersion { get; set; } = STORAGE_SCHEMA_VERSION;
+
+        public int BuiltinPackVersion { get; set; }
+
+        public List<string> DismissedBuiltinKeys { get; set; } = [];
+
+        public Dictionary<uint, Guid> SelectedAutoPresetByZone { get; set; } = [];
+
+        public List<WaymarkPresetEntry> Presets { get; set; } = [];
+    }
+
+    internal sealed class BuiltinWaymarkPack
+    {
+        public int SchemaVersion { get; set; } = STORAGE_SCHEMA_VERSION;
+
+        public int PackVersion { get; set; }
+
+        public string Source { get; set; } = string.Empty;
 
         public List<WaymarkPresetEntry> Presets { get; set; } = [];
     }

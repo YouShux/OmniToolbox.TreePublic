@@ -24,13 +24,13 @@ public sealed partial class DotReminder
         (
             DotReminder module,
             Settings    config,
-            Action      onResetFloatingPosition
+            Overlay     overlay
         )
         {
             var changed = false;
             changed |= DrawTriggerSettings(module, config);
             ImGui.Separator();
-            changed |= DrawChannelSettings(module, config, onResetFloatingPosition);
+            changed |= DrawDisplayAndChannelSettings(module, config, overlay);
             ImGui.Separator();
             changed |= DrawPresetsSection(module, config);
             changed |= DrawCustomRulesSection(module, config);
@@ -44,33 +44,28 @@ public sealed partial class DotReminder
         )
         {
             var changed = false;
-            var secondsFormat = OmniNumberFormatter.SecondsFormat("%.1f");
-            var thresholdLabel = OmniLoc.Get(module, "Feature.DotReminder.DefaultThreshold");
             var minHPLabel = OmniLoc.Get(module, "Feature.DotReminder.MinTargetHP");
+            var offTargetLabel = OmniLoc.Get(module, "Feature.DotReminder.TrackOffTarget");
             var keepLabel = OmniLoc.Get(module, "Feature.DotReminder.KeepHighlightAfterExpire");
             var missingLabel = OmniLoc.Get(module, "Feature.DotReminder.RemindWhenMissing");
-            var focusLabel = OmniLoc.Get(module, "Feature.DotReminder.TrackFocusTarget");
 
-            var sliderWidth = OmniTheme.Scale(110f);
+            var sliderWidth = OmniTheme.Scale(96f);
             var itemGap = OmniTheme.Scale(6f);
             var helpGap = OmniTheme.Scale(4f);
             var helpSize = OmniControls.HelpIconSize();
 
-            var thresholdGroup = OmniControls.MeasureGroup(
-                [OmniTextMeasurements.Measure(thresholdLabel), new(sliderWidth, ImGui.GetFrameHeight()), helpSize],
-                itemGap);
             var minHPGroup = OmniControls.MeasureGroup(
                 [OmniTextMeasurements.Measure(minHPLabel), new(sliderWidth, ImGui.GetFrameHeight()), helpSize],
                 itemGap);
+            var offTargetGroup = OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(offTargetLabel), helpSize], helpGap);
             var keepGroup = OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(keepLabel), helpSize], helpGap);
             var missingGroup = OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(missingLabel), helpSize], helpGap);
-            var focusGroup = OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(focusLabel), helpSize], helpGap);
 
             using var table = OmniControls.SettingsTable(
                 "##dotReminderTriggerSettings",
-                [thresholdGroup, minHPGroup, keepGroup, missingGroup, focusGroup],
-                ["##drThreshold", "##drMinHP", "##drKeep", "##drMissing", "##drFocus"],
-                columnsPerRow: 3,
+                [minHPGroup, offTargetGroup, keepGroup, missingGroup],
+                ["##drMinHP", "##drOffTarget", "##drKeep", "##drMissing"],
+                columnsPerRow: 2,
                 flags: ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX);
             if (!table)
             {
@@ -78,26 +73,6 @@ public sealed partial class DotReminder
             }
 
             ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            var defaultThreshold = config.DefaultThresholdSeconds;
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(thresholdLabel);
-            OmniControls.SameLineOrWrap(sliderWidth + helpGap + helpSize.X, itemGap);
-            if (OmniControls.SliderFloat(
-                    "##drDefaultThreshold",
-                    ref defaultThreshold,
-                    MIN_THRESHOLD_SECONDS,
-                    MAX_THRESHOLD_SECONDS,
-                    secondsFormat,
-                    sliderWidth))
-            {
-                config.DefaultThresholdSeconds = ClampThreshold(defaultThreshold);
-            }
-
-            changed |= ImGui.IsItemDeactivatedAfterEdit();
-            ImGui.SameLine(0f, helpGap);
-            OmniControls.HelpIcon(OmniLoc.Get(module, "Feature.DotReminder.DefaultThreshold.Help"), referenceText: thresholdLabel);
-
             ImGui.TableNextColumn();
             var minHP = config.MinTargetHPPercent;
             ImGui.AlignTextToFramePadding();
@@ -119,15 +94,15 @@ public sealed partial class DotReminder
             OmniControls.HelpIcon(OmniLoc.Get(module, "Feature.DotReminder.MinTargetHP.Help"), referenceText: minHPLabel);
 
             ImGui.TableNextColumn();
-            var trackFocus = config.TrackFocusTarget;
-            if (OmniControls.Checkbox($"{focusLabel}##drTrackFocus", ref trackFocus))
+            var trackOffTarget = config.TrackOffTargetEnemies;
+            if (OmniControls.Checkbox($"{offTargetLabel}##drTrackOffTarget", ref trackOffTarget))
             {
-                config.TrackFocusTarget = trackFocus;
-                changed                 = true;
+                config.TrackOffTargetEnemies = trackOffTarget;
+                changed                      = true;
             }
 
             ImGui.SameLine(0f, helpGap);
-            OmniControls.HelpIcon(OmniLoc.Get(module, "Feature.DotReminder.TrackFocusTarget.Help"), referenceText: focusLabel);
+            OmniControls.HelpIcon(OmniLoc.Get(module, "Feature.DotReminder.TrackOffTarget.Help"), referenceText: offTargetLabel);
 
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
@@ -155,46 +130,72 @@ public sealed partial class DotReminder
             return changed;
         }
 
-        private static bool DrawChannelSettings
+        private static bool DrawDisplayAndChannelSettings
         (
             DotReminder module,
             Settings    config,
-            Action      onResetFloatingPosition
+            Overlay     overlay
         )
         {
             var changed = false;
             var helpGap = OmniTheme.Scale(4f);
             var itemGap = OmniTheme.Scale(6f);
             var helpSize = OmniControls.HelpIconSize();
-            var colorSize = new Vector2(ImGui.GetFrameHeight());
             var sliderWidth = OmniTheme.Scale(96f);
 
             var hotbarLabel = OmniLoc.Get(module, "Feature.DotReminder.HighlightHotbarAction");
-            var targetStatusLabel = OmniLoc.Get(module, "Feature.DotReminder.HighlightTargetStatus");
-            var alwaysMarkLabel = OmniLoc.Get(module, "Feature.DotReminder.AlwaysMarkOwnDot");
-            var floatingLabel = OmniLoc.Get(module, "Feature.DotReminder.ShowFloatingAlert");
-            var lockLabel = OmniLoc.Get(module, "Feature.DotReminder.LockFloatingAlert");
-            var scaleLabel = OmniLoc.Get(module, "Feature.DotReminder.FloatingAlertScale");
-            var resetPosLabel = OmniLoc.Get(module, "Feature.DotReminder.ResetPosition");
             var soundLabel = OmniLoc.Get(module, "Feature.DotReminder.PlaySoundAlert");
             var testSoundLabel = OmniLoc.Get(module, "Feature.DotReminder.TestSound");
-            var bannerLabel = OmniLoc.Get(module, "Feature.DotReminder.ShowGimmickBanner");
+            var floatingLabel = OmniLoc.Get(module, "Feature.DotReminder.ShowFloatingAlert");
+            var layoutLabel = OmniLoc.Get(module, "Feature.DotReminder.LayoutStyle");
+            var detailedLabel = OmniLoc.Get(module, "Feature.DotReminder.Layout.Detailed");
+            var compactLabel = OmniLoc.Get(module, "Feature.DotReminder.Layout.Compact");
+            var dirLabel = OmniLoc.Get(module, "Feature.DotReminder.CompactDirection");
+            var horizLabel = OmniLoc.Get(module, "Feature.DotReminder.Direction.Horizontal");
+            var vertLabel = OmniLoc.Get(module, "Feature.DotReminder.Direction.Vertical");
+            var displayModeLabel = OmniLoc.Get(module, "Feature.DotReminder.DisplayMode");
+            var modeAlwaysLabel = OmniLoc.Get(module, "Feature.DotReminder.DisplayMode.Always");
+            var modeUrgentLabel = OmniLoc.Get(module, "Feature.DotReminder.DisplayMode.UrgentOnly");
+            var previewBtnLabel = overlay.IsInteractivePreviewActive
+                ? OmniLoc.Get(module, "Feature.DotReminder.StopPreview")
+                : OmniLoc.Get(module, "Feature.DotReminder.PlayPreview");
+            var lockLabel = OmniLoc.Get(module, "Feature.DotReminder.LockFloatingAlert");
+            var resetPosLabel = OmniLoc.Get(module, "Feature.DotReminder.ResetPosition");
+            var scaleLabel = OmniLoc.Get(module, "Feature.DotReminder.FloatingAlertScale");
+            var partyLabel = OmniLoc.Get(module, "Feature.DotReminder.MonitorPartyDots");
+            var partyUrgentLabel = OmniLoc.Get(module, "Feature.DotReminder.PartyMode.UrgentOnly");
+            var partyAlwaysLabel = OmniLoc.Get(module, "Feature.DotReminder.PartyMode.Always");
+
+            var layoutComboW = MathF.Max(
+                OmniControls.MeasureCombo(detailedLabel, OmniTheme.Scale(78f)).X,
+                OmniControls.MeasureCombo(compactLabel, OmniTheme.Scale(78f)).X);
+            var dirComboW = MathF.Max(
+                OmniControls.MeasureCombo(horizLabel, OmniTheme.Scale(68f)).X,
+                OmniControls.MeasureCombo(vertLabel, OmniTheme.Scale(68f)).X);
+            var modeComboW = MathF.Max(
+                OmniControls.MeasureCombo(modeAlwaysLabel, OmniTheme.Scale(116f)).X,
+                OmniControls.MeasureCombo(modeUrgentLabel, OmniTheme.Scale(116f)).X);
+            var partyComboW = MathF.Max(
+                OmniControls.MeasureCombo(partyUrgentLabel, OmniTheme.Scale(106f)).X,
+                OmniControls.MeasureCombo(partyAlwaysLabel, OmniTheme.Scale(106f)).X);
 
             var col1Size = Vector2.Max(
-                OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(hotbarLabel), helpSize], helpGap),
                 Vector2.Max(
-                    OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(floatingLabel), helpSize], helpGap),
-                    OmniControls.MeasureCheckbox(soundLabel)));
+                    OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(hotbarLabel), helpSize], helpGap),
+                    OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(floatingLabel), helpSize], helpGap)),
+                Vector2.Max(
+                    OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(partyLabel), helpSize], helpGap),
+                    OmniControls.CompactButtonSize(previewBtnLabel)));
             var col2Size = Vector2.Max(
-                OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(targetStatusLabel), colorSize, helpSize], itemGap),
+                OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(soundLabel), OmniControls.MeasureCombo("<se.16>", OmniTheme.Scale(74f)), OmniControls.CompactButtonSize(testSoundLabel)], itemGap),
                 Vector2.Max(
-                    OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(lockLabel), helpSize, OmniControls.CompactButtonSize(resetPosLabel)], itemGap),
-                    OmniControls.MeasureGroup([OmniControls.MeasureCombo("<se.16>", OmniTheme.Scale(78f)), OmniControls.CompactButtonSize(testSoundLabel)], itemGap)));
+                    OmniControls.MeasureGroup([OmniTextMeasurements.Measure(layoutLabel), new(layoutComboW, ImGui.GetFrameHeight()), new(dirComboW, ImGui.GetFrameHeight())], itemGap),
+                    OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(lockLabel), helpSize, OmniControls.CompactButtonSize(resetPosLabel)], itemGap)));
             var col3Size = Vector2.Max(
-                OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(alwaysMarkLabel), colorSize, helpSize], itemGap),
+                OmniControls.MeasureGroup([OmniTextMeasurements.Measure(displayModeLabel), new(modeComboW, ImGui.GetFrameHeight())], itemGap),
                 Vector2.Max(
                     OmniControls.MeasureGroup([OmniTextMeasurements.Measure(scaleLabel), new(sliderWidth, ImGui.GetFrameHeight())], itemGap),
-                    OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(bannerLabel), helpSize], helpGap)));
+                    new Vector2(partyComboW, ImGui.GetFrameHeight())));
 
             using var table = OmniControls.SettingsTable(
                 "##dotReminderChannelSettings",
@@ -207,6 +208,7 @@ public sealed partial class DotReminder
                 return false;
             }
 
+            // 第 1 行：热键栏高亮 + 原生音效
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
             var highlightHotbar = config.HighlightHotbarAction;
@@ -220,65 +222,149 @@ public sealed partial class DotReminder
             OmniControls.HelpIcon(OmniLoc.Get(module, "Feature.DotReminder.HighlightHotbarAction.Help"), referenceText: hotbarLabel);
 
             ImGui.TableNextColumn();
-            var highlightTarget = config.HighlightTargetStatus;
-            if (OmniControls.Checkbox($"{targetStatusLabel}##drTargetStatus", ref highlightTarget))
+            var playSound = config.PlaySoundAlert;
+            if (OmniControls.Checkbox($"{soundLabel}##drPlaySound", ref playSound))
             {
-                config.HighlightTargetStatus = highlightTarget;
-                changed                      = true;
+                config.PlaySoundAlert = playSound;
+                changed               = true;
             }
 
             ImGui.SameLine(0f, itemGap);
-            using (ImRaii.Disabled(!config.HighlightTargetStatus))
+            using (ImRaii.Disabled(!config.PlaySoundAlert))
             {
-                var urgentColor = config.TargetStatusUrgentColor;
-                if (OmniControls.ColorEdit("##drUrgentColor", ref urgentColor))
+                var soundID = config.SoundEffectID;
+                var soundPreview = $"<se.{soundID}>";
+                var comboWidth = OmniControls.MeasureCombo("<se.16>", OmniTheme.Scale(74f)).X;
+                if (OmniControls.BeginCombo("##drSoundEffect", soundPreview, comboWidth))
                 {
-                    config.TargetStatusUrgentColor = urgentColor;
-                }
+                    for (var se = MIN_SOUND_EFFECT_ID; se <= MAX_SOUND_EFFECT_ID; se++)
+                    {
+                        var itemLabel = $"<se.{se}>";
+                        if (ImGui.Selectable(itemLabel, se == soundID))
+                        {
+                            config.SoundEffectID = se;
+                            PlayConfiguredSound(se);
+                            changed = true;
+                        }
+                    }
 
-                changed |= ImGui.IsItemDeactivatedAfterEdit();
-            }
-
-            ImGui.SameLine(0f, helpGap);
-            OmniControls.HelpIcon(OmniLoc.Get(module, "Feature.DotReminder.HighlightTargetStatus.Help"), referenceText: targetStatusLabel);
-
-            ImGui.TableNextColumn();
-            using (ImRaii.Disabled(!config.HighlightTargetStatus))
-            {
-                var alwaysMark = config.AlwaysMarkOwnDotOnTarget;
-                if (OmniControls.Checkbox($"{alwaysMarkLabel}##drAlwaysMark", ref alwaysMark))
-                {
-                    config.AlwaysMarkOwnDotOnTarget = alwaysMark;
-                    changed                         = true;
+                    ImGui.EndCombo();
                 }
 
                 ImGui.SameLine(0f, itemGap);
-                using (ImRaii.Disabled(!config.AlwaysMarkOwnDotOnTarget))
+                if (OmniControls.SmallButton($"{testSoundLabel}##drTestSound", false))
                 {
-                    var activeColor = config.TargetStatusActiveColor;
-                    if (OmniControls.ColorEdit("##drActiveColor", ref activeColor))
-                    {
-                        config.TargetStatusActiveColor = activeColor;
-                    }
-
-                    changed |= ImGui.IsItemDeactivatedAfterEdit();
+                    PlayConfiguredSound(config.SoundEffectID);
                 }
-
-                ImGui.SameLine(0f, helpGap);
-                OmniControls.HelpIcon(OmniLoc.Get(module, "Feature.DotReminder.AlwaysMarkOwnDot.Help"), referenceText: alwaysMarkLabel);
             }
 
+            ImGui.TableNextColumn();
+
+            // 第 2 行：图标时间轴提醒 + 布局选择（详细/简洁）+ 显示时机
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
             var showFloating = config.ShowFloatingAlert;
             if (OmniControls.Checkbox($"{floatingLabel}##drFloating", ref showFloating))
             {
                 config.ShowFloatingAlert = showFloating;
-                changed                  = true;
+                if (!showFloating)
+                {
+                    overlay.SetInteractivePreview(false);
+                }
+
+                changed = true;
             }
 
             ImGui.SameLine(0f, helpGap);
             OmniControls.HelpIcon(OmniLoc.Get(module, "Feature.DotReminder.ShowFloatingAlert.Help"), referenceText: floatingLabel);
+
+            ImGui.TableNextColumn();
+            using (ImRaii.Disabled(!config.ShowFloatingAlert))
+            {
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextUnformatted(layoutLabel);
+                ImGui.SameLine(0f, itemGap);
+                var currentLayoutName = config.LayoutStyle == AlertLayoutStyle.Detailed ? detailedLabel : compactLabel;
+                if (OmniControls.BeginCombo("##drLayoutStyle", currentLayoutName, layoutComboW))
+                {
+                    if (ImGui.Selectable(detailedLabel, config.LayoutStyle == AlertLayoutStyle.Detailed))
+                    {
+                        config.LayoutStyle = AlertLayoutStyle.Detailed;
+                        changed            = true;
+                    }
+
+                    if (ImGui.Selectable(compactLabel, config.LayoutStyle == AlertLayoutStyle.Compact))
+                    {
+                        config.LayoutStyle = AlertLayoutStyle.Compact;
+                        changed            = true;
+                    }
+
+                    ImGui.EndCombo();
+                }
+
+                if (config.LayoutStyle == AlertLayoutStyle.Compact)
+                {
+                    ImGui.SameLine(0f, itemGap);
+                    var currentDirName = config.CompactVertical ? vertLabel : horizLabel;
+                    if (OmniControls.BeginCombo("##drCompactDir", currentDirName, dirComboW))
+                    {
+                        if (ImGui.Selectable(horizLabel, !config.CompactVertical))
+                        {
+                            config.CompactVertical = false;
+                            changed                = true;
+                        }
+
+                        if (ImGui.Selectable(vertLabel, config.CompactVertical))
+                        {
+                            config.CompactVertical = true;
+                            changed                = true;
+                        }
+
+                        ImGui.EndCombo();
+                    }
+
+                    if (ImGui.IsItemHovered())
+                    {
+                        ImGui.SetTooltip(dirLabel);
+                    }
+                }
+            }
+
+            ImGui.TableNextColumn();
+            using (ImRaii.Disabled(!config.ShowFloatingAlert))
+            {
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextUnformatted(displayModeLabel);
+                ImGui.SameLine(0f, itemGap);
+                var currentModeName = config.AlwaysShowTimelineInCombat ? modeAlwaysLabel : modeUrgentLabel;
+                if (OmniControls.BeginCombo("##drDisplayMode", currentModeName, modeComboW))
+                {
+                    if (ImGui.Selectable(modeAlwaysLabel, config.AlwaysShowTimelineInCombat))
+                    {
+                        config.AlwaysShowTimelineInCombat = true;
+                        changed                           = true;
+                    }
+
+                    if (ImGui.Selectable(modeUrgentLabel, !config.AlwaysShowTimelineInCombat))
+                    {
+                        config.AlwaysShowTimelineInCombat = false;
+                        changed                           = true;
+                    }
+
+                    ImGui.EndCombo();
+                }
+            }
+
+            // 第 3 行：预览按钮 + 锁定/重置位置 + 缩放
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            using (ImRaii.Disabled(!config.ShowFloatingAlert))
+            {
+                if (OmniControls.SmallButton($"{previewBtnLabel}##drTogglePreview", overlay.IsInteractivePreviewActive))
+                {
+                    overlay.SetInteractivePreview(!overlay.IsInteractivePreviewActive);
+                }
+            }
 
             ImGui.TableNextColumn();
             using (ImRaii.Disabled(!config.ShowFloatingAlert))
@@ -289,7 +375,7 @@ public sealed partial class DotReminder
                     config.LockFloatingAlert = lockFloating;
                     if (!lockFloating)
                     {
-                        onResetFloatingPosition();
+                        overlay.RequestPositionSync();
                     }
 
                     changed = true;
@@ -302,7 +388,7 @@ public sealed partial class DotReminder
                 if (OmniControls.SmallButton($"{resetPosLabel}##drResetFloatPos", false))
                 {
                     config.FloatingAlertOffset = DefaultFloatingAlertOffset;
-                    onResetFloatingPosition();
+                    overlay.RequestPositionSync();
                     changed = true;
                 }
             }
@@ -328,55 +414,45 @@ public sealed partial class DotReminder
                 changed |= ImGui.IsItemDeactivatedAfterEdit();
             }
 
+            // 第 4 行：队友续毒监控（可选）
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
-            var playSound = config.PlaySoundAlert;
-            if (OmniControls.Checkbox($"{soundLabel}##drPlaySound", ref playSound))
+            using (ImRaii.Disabled(!config.ShowFloatingAlert))
             {
-                config.PlaySoundAlert = playSound;
-                changed               = true;
+                var monitorParty = config.MonitorPartyDots;
+                if (OmniControls.Checkbox($"{partyLabel}##drMonitorParty", ref monitorParty))
+                {
+                    config.MonitorPartyDots = monitorParty;
+                    changed                 = true;
+                }
+
+                ImGui.SameLine(0f, helpGap);
+                OmniControls.HelpIcon(OmniLoc.Get(module, "Feature.DotReminder.MonitorPartyDots.Help"), referenceText: partyLabel);
             }
 
             ImGui.TableNextColumn();
-            using (ImRaii.Disabled(!config.PlaySoundAlert))
+            using (ImRaii.Disabled(!config.ShowFloatingAlert || !config.MonitorPartyDots))
             {
-                var soundID = config.SoundEffectID;
-                var soundPreview = $"<se.{soundID}>";
-                var comboWidth = OmniControls.MeasureCombo("<se.16>", OmniTheme.Scale(78f)).X;
-                if (OmniControls.BeginCombo("##drSoundEffect", soundPreview, comboWidth))
+                var currentPartyMode = config.PartyAlwaysShow ? partyAlwaysLabel : partyUrgentLabel;
+                if (OmniControls.BeginCombo("##drPartyMode", currentPartyMode, partyComboW))
                 {
-                    for (var se = MIN_SOUND_EFFECT_ID; se <= MAX_SOUND_EFFECT_ID; se++)
+                    if (ImGui.Selectable(partyUrgentLabel, !config.PartyAlwaysShow))
                     {
-                        var itemLabel = $"<se.{se}>";
-                        if (ImGui.Selectable(itemLabel, se == soundID))
-                        {
-                            config.SoundEffectID = se;
-                            PlayConfiguredSound(se);
-                            changed = true;
-                        }
+                        config.PartyAlwaysShow = false;
+                        changed                = true;
+                    }
+
+                    if (ImGui.Selectable(partyAlwaysLabel, config.PartyAlwaysShow))
+                    {
+                        config.PartyAlwaysShow = true;
+                        changed                = true;
                     }
 
                     ImGui.EndCombo();
                 }
-
-                ImGui.SameLine(0f, itemGap);
-                if (OmniControls.SmallButton($"{testSoundLabel}##drTestSound", false))
-                {
-                    PlayConfiguredSound(config.SoundEffectID);
-                }
             }
 
             ImGui.TableNextColumn();
-            var showBanner = config.ShowGimmickBanner;
-            if (OmniControls.Checkbox($"{bannerLabel}##drGimmickBanner", ref showBanner))
-            {
-                config.ShowGimmickBanner = showBanner;
-                changed                  = true;
-            }
-
-            ImGui.SameLine(0f, helpGap);
-            OmniControls.HelpIcon(OmniLoc.Get(module, "Feature.DotReminder.ShowGimmickBanner.Help"), referenceText: bannerLabel);
-
             return changed;
         }
 
@@ -411,7 +487,7 @@ public sealed partial class DotReminder
             var statusColTitle = OmniLoc.Get(module, "Feature.DotReminder.Column.Status");
             var actionColTitle = OmniLoc.Get(module, "Feature.DotReminder.Column.Action");
             var thresholdColTitle = OmniLoc.Get(module, "Feature.DotReminder.Column.Threshold");
-            var followGlobalText = OmniLoc.Get(module, "Feature.DotReminder.FollowGlobal");
+            var resetThresholdText = OmniLoc.Get(module, "Feature.DotReminder.ResetPresetThreshold");
             var jobWidth = MeasurePresetJobWidth(jobColTitle);
             var thresholdWidth = MathF.Max(
                 OmniTextMeasurements.Measure(thresholdColTitle).X + ImGui.GetStyle().CellPadding.X * 2f,
@@ -504,7 +580,7 @@ public sealed partial class DotReminder
                 if (overrideValue.HasValue)
                 {
                     ImGui.SameLine(0f, OmniTheme.Scale(4f));
-                    if (OmniControls.IconButton("##resetThreshold", FontAwesomeIcon.Undo, false, new Vector2(ImGui.GetFrameHeight()), followGlobalText))
+                    if (OmniControls.IconButton("##resetThreshold", FontAwesomeIcon.Undo, false, new Vector2(ImGui.GetFrameHeight()), resetThresholdText))
                     {
                         config.GetOrCreatePresetOverride(preset.ID).ThresholdSeconds = null;
                         changed                                                      = true;
@@ -744,9 +820,9 @@ public sealed partial class DotReminder
             using var color = ImRaii.PushColor(ImGuiCol.Text, ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled]);
             var preview = (hasStatus, hasAction) switch
             {
-                (true, true) => $"{statusRow.Name} (#{statusRow.RowId}) -> {actionRow.Name} (#{actionRow.RowId})",
+                (true, true)  => $"{statusRow.Name} (#{statusRow.RowId}) -> {actionRow.Name} (#{actionRow.RowId})",
                 (true, false) => $"{statusRow.Name} (#{statusRow.RowId})",
-                _ => $"{actionRow.Name} (#{actionRow.RowId})"
+                _             => $"{actionRow.Name} (#{actionRow.RowId})"
             };
             ImGui.TextUnformatted(preview);
         }
@@ -803,21 +879,19 @@ public sealed partial class DotReminder
 
         private static float MeasurePresetJobWidth(string headerTitle)
         {
-            var maxWidth = ImGui.CalcTextSize(headerTitle).X;
+            var width = OmniTextMeasurements.Measure(headerTitle).X;
             for (var index = 0; index < BuiltinPresets.Length; index++)
             {
-                maxWidth = MathF.Max(maxWidth, ImGui.CalcTextSize(GetJobDisplayName(BuiltinPresets[index].DisplayJobID)).X);
+                width = MathF.Max(width, OmniTextMeasurements.Measure(GetJobDisplayName(BuiltinPresets[index].DisplayJobID)).X);
             }
 
-            return maxWidth + ImGui.GetStyle().CellPadding.X * 2f + OmniTheme.Scale(8f);
+            return width + OmniTheme.Scale(20f);
         }
 
-        private static string GetJobDisplayName(uint classJobID) =>
-            LuminaGetter.TryGetRow<LuminaClassJob>(classJobID, out var job) && !job.Name.IsEmpty
-                ? job.Name.ToString()
-                : $"#{classJobID}";
-
-        #region 常量
+        private static string GetJobDisplayName(uint jobID) =>
+            LuminaGetter.TryGetRow<LuminaClassJob>(jobID, out var row) && !row.Name.IsEmpty
+                ? row.Name.ToString()
+                : $"#{jobID}";
 
         private static readonly uint[] CombatJobIDs =
         [
@@ -827,7 +901,5 @@ public sealed partial class DotReminder
             23, 31, 38,
             25, 27, 35, 42, 36
         ];
-
-        #endregion
     }
 }

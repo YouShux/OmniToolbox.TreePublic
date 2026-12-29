@@ -1,11 +1,8 @@
+using System.Diagnostics;
 using System.Drawing;
-using Dalamud.Memory;
 using FFXIVClientStructs.FFXIV.Client.UI;
-using FFXIVClientStructs.FFXIV.Component.GUI;
 using OmenTools.Extensions;
-using OmenTools.Interop.Game.Helpers;
 using OmenTools.Interop.Game.Lumina;
-using OmniToolbox.NativeUI;
 using OmniToolbox.UI.Theme;
 using OmniToolbox.UI.Widgets;
 using LuminaAction = Lumina.Excel.Sheets.Action;
@@ -16,24 +13,61 @@ public sealed partial class DotReminder
 {
     private sealed unsafe class Overlay
     {
-        private readonly List<ResolvedStatusRect> statusRects = new(16);
-        private readonly HashSet<int>             usedMarks   = [];
-        private          Vector2                  lastFloatingSize;
-        private          bool                     syncUnlockedPosition = true;
-        private          bool                     wasUnlocked;
-        private          bool                     wasDraggingFloating;
+        private readonly Dictionary<string, SpringSlotState> animSlots       = new(StringComparer.Ordinal);
+        private readonly List<string>                        staleAnimKeys   = [];
+        private readonly List<FloatingAlertItem>             previewAlerts   = new(4);
+        private readonly List<PartyDotItem>                  previewParty    = new(2);
+        private          PreviewSkillState[]?                previewSkills;
+        private          PreviewPartyState[]?                previewMates;
+        private          Vector2                             lastWindowSize;
+        private          long                                lastFrameTicks;
+        private          double                              elapsedSeconds;
+        private          bool                                syncUnlockedPosition = true;
+        private          bool                                wasUnlocked;
+        private          bool                                wasDraggingFloating;
+        private          bool                                interactivePreviewActive;
+
+        public bool IsInteractivePreviewActive => interactivePreviewActive;
 
         public void RequestPositionSync() =>
             syncUnlockedPosition = true;
 
+        public void SetInteractivePreview(bool active)
+        {
+            interactivePreviewActive = active;
+            if (active)
+            {
+                InitializePreviewSimulation();
+            }
+            else
+            {
+                previewSkills = null;
+                previewMates  = null;
+            }
+        }
+
+        public void ResetVisualState()
+        {
+            animSlots.Clear();
+            staleAnimKeys.Clear();
+            previewAlerts.Clear();
+            previewParty.Clear();
+            previewSkills            = null;
+            previewMates             = null;
+            interactivePreviewActive = false;
+            wasUnlocked              = false;
+            wasDraggingFloating      = false;
+            syncUnlockedPosition     = true;
+            lastFrameTicks           = 0;
+            elapsedSeconds           = 0;
+        }
+
         public bool Draw
         (
-            DotReminder                          module,
-            Settings                             config,
-            IReadOnlyList<TargetStatusHighlight> primaryMarks,
-            IReadOnlyList<TargetStatusHighlight> focusMarks,
-            IReadOnlyList<FloatingAlertItem>     alerts,
-            double                               elapsedSeconds
+            DotReminder                      module,
+            Settings                         config,
+            IReadOnlyList<FloatingAlertItem> liveAlerts,
+            IReadOnlyList<PartyDotItem>      livePartyDots
         )
         {
             if (!DalamudServices.ClientState.IsLoggedIn ||
@@ -45,13 +79,6 @@ public sealed partial class DotReminder
 
             var unitManager = RaptureAtkUnitManager.Instance();
             var isEditingHud = unitManager != null && unitManager->IsEditingHudLayout;
-            var pulse = 0.5f + 0.5f * MathF.Sin((float)(elapsedSeconds * Math.Tau * PULSE_FREQUENCY_HZ));
-
-            if (!isEditingHud && config.HighlightTargetStatus && (primaryMarks.Count > 0 || focusMarks.Count > 0))
-            {
-                DrawTargetStatusHighlights(config, primaryMarks, focusMarks, pulse);
-            }
-
             if (isEditingHud || !config.ShowFloatingAlert)
             {
                 wasUnlocked         = false;
@@ -59,295 +86,111 @@ public sealed partial class DotReminder
                 return false;
             }
 
-            var isPreviewMode = !config.LockFloatingAlert;
-            if (!isPreviewMode && alerts.Count == 0)
+            var nowTicks = Stopwatch.GetTimestamp();
+            var dt = lastFrameTicks == 0
+                ? 0.016f
+                : Math.Clamp((float)Stopwatch.GetElapsedTime(lastFrameTicks, nowTicks).TotalSeconds, 0.001f, 0.05f);
+            lastFrameTicks = nowTicks;
+            elapsedSeconds += dt;
+
+            var isUnlocked = !config.LockFloatingAlert;
+            var usePreview = (interactivePreviewActive || isUnlocked) && liveAlerts.Count == 0 && livePartyDots.Count == 0;
+
+            IReadOnlyList<FloatingAlertItem> alerts;
+            IReadOnlyList<PartyDotItem> partyDots;
+            if (usePreview)
+            {
+                StepPreviewSimulation(dt, config);
+                alerts    = previewAlerts;
+                partyDots = config.MonitorPartyDots ? previewParty : [];
+            }
+            else
+            {
+                alerts    = liveAlerts;
+                partyDots = config.MonitorPartyDots ? livePartyDots : [];
+            }
+
+            if (!isUnlocked && alerts.Count == 0 && partyDots.Count == 0)
             {
                 wasUnlocked         = false;
                 wasDraggingFloating = false;
                 return false;
             }
 
-            return DrawFloatingAlert(module, config, alerts, pulse, isPreviewMode);
+            return DrawFloatingWindow(module, config, alerts, partyDots, dt, isUnlocked);
         }
 
-        private void DrawTargetStatusHighlights
-        (
-            Settings                             config,
-            IReadOnlyList<TargetStatusHighlight> primaryMarks,
-            IReadOnlyList<TargetStatusHighlight> focusMarks,
-            float                                pulse
-        )
-        {
-            statusRects.Clear();
-            var viewportPos = ImGui.GetMainViewport().Pos;
-
-            if (primaryMarks.Count > 0)
-            {
-                CollectAddonStatusRects(TARGET_INFO_ADDON_NAME, TARGET_INFO_FIRST_SLOT_ID, TARGET_INFO_LAST_SLOT_ID, primaryMarks, viewportPos);
-                CollectAddonStatusRects(TARGET_BUFF_ADDON_NAME, TARGET_BUFF_FIRST_SLOT_ID, TARGET_BUFF_LAST_SLOT_ID, primaryMarks, viewportPos);
-            }
-
-            if (focusMarks.Count > 0)
-            {
-                CollectAddonStatusRects(FOCUS_TARGET_ADDON_NAME, FOCUS_FIRST_SLOT_ID, FOCUS_LAST_SLOT_ID, focusMarks, viewportPos);
-            }
-
-            if (statusRects.Count == 0)
-            {
-                return;
-            }
-
-            var drawList = ImGui.GetBackgroundDrawList();
-            foreach (var clip in GameWindowClip.GetVisibleRegions())
-            {
-                drawList.PushClipRect(clip.Min, clip.Max, true);
-                for (var index = 0; index < statusRects.Count; index++)
-                {
-                    var rect = statusRects[index];
-                    if (rect.Max.X < clip.Min.X || rect.Max.Y < clip.Min.Y ||
-                        rect.Min.X > clip.Max.X || rect.Min.Y > clip.Max.Y)
-                    {
-                        continue;
-                    }
-
-                    DrawStatusIconBorder(drawList, rect, config, pulse);
-                }
-
-                drawList.PopClipRect();
-            }
-        }
-
-        private void CollectAddonStatusRects
-        (
-            string                               addonName,
-            uint                                 firstSlotNodeID,
-            uint                                 lastSlotNodeID,
-            IReadOnlyList<TargetStatusHighlight> marks,
-            Vector2                              viewportPos
-        )
-        {
-            if (!AddonHelper.TryGetByName(addonName, out AtkUnitBase* addon) || !IsAddonVisible(addon))
-            {
-                return;
-            }
-
-            usedMarks.Clear();
-            for (var nodeID = firstSlotNodeID; nodeID <= lastSlotNodeID; nodeID++)
-            {
-                var node = addon->UldManager.SearchNodeById(nodeID);
-                if (node == null || node->GetNodeType() != NodeType.Component || !node->GetVisibility())
-                {
-                    continue;
-                }
-
-                var componentNode = (AtkComponentNode*)node;
-                var component = componentNode->Component;
-                if (component == null || component->UldManager.NodeList == null)
-                {
-                    continue;
-                }
-
-                var iconNode = component->UldManager.SearchNodeById(SLOT_ICON_NODE_ID);
-                if (iconNode == null || iconNode->Type != NodeType.Image || !iconNode->IsVisible())
-                {
-                    continue;
-                }
-
-                var timerNode = component->UldManager.SearchNodeById(SLOT_TIMER_NODE_ID);
-                var shownSeconds = float.NaN;
-                if (timerNode != null && timerNode->Type == NodeType.Text && timerNode->IsVisible())
-                {
-                    var textNode = (AtkTextNode*)timerNode;
-                    // 游戏固定将本地玩家施加在目标上的状态倒计时渲染为绿色，借此避免误标同职业队友的相同图标。
-                    if (textNode->TextColor.G <= textNode->TextColor.R ||
-                        textNode->TextColor.G <= textNode->TextColor.B)
-                    {
-                        continue;
-                    }
-
-                    shownSeconds = TryReadTextTimer(textNode);
-                }
-
-                var slotIconID = TryReadImageIconID((AtkImageNode*)iconNode);
-                if (slotIconID == 0)
-                {
-                    continue;
-                }
-
-                var matchedIndex = FindBestMarkIndex(marks, slotIconID, shownSeconds);
-                if (matchedIndex < 0)
-                {
-                    continue;
-                }
-
-                if (!TryGetIconScreenRect(componentNode, iconNode, viewportPos, out var min, out var max))
-                {
-                    continue;
-                }
-
-                usedMarks.Add(matchedIndex);
-                statusRects.Add(new(min, max, marks[matchedIndex].IsUrgent));
-                if (usedMarks.Count >= marks.Count)
-                {
-                    break;
-                }
-            }
-        }
-
-        private int FindBestMarkIndex
-        (
-            IReadOnlyList<TargetStatusHighlight> marks,
-            uint                                 slotIconID,
-            float                                shownSeconds
-        )
-        {
-            var bestIndex = -1;
-            var bestCost = float.PositiveInfinity;
-            var hasShown = !float.IsNaN(shownSeconds);
-
-            for (var index = 0; index < marks.Count; index++)
-            {
-                if (usedMarks.Contains(index))
-                {
-                    continue;
-                }
-
-                var mark = marks[index];
-                float cost;
-                if (mark.IconID == slotIconID)
-                {
-                    cost = 0f;
-                }
-                else if (slotIconID >= mark.BaseIconID && slotIconID < mark.BaseIconID + mark.IconSpan)
-                {
-                    cost = 100f;
-                }
-                else
-                {
-                    continue;
-                }
-
-                if (hasShown)
-                {
-                    cost += MathF.Abs(mark.RemainingSeconds - shownSeconds);
-                }
-
-                if (cost < bestCost)
-                {
-                    bestCost  = cost;
-                    bestIndex = index;
-                }
-            }
-
-            return bestIndex;
-        }
-
-        private static void DrawStatusIconBorder
-        (
-            ImDrawListPtr      drawList,
-            ResolvedStatusRect rect,
-            Settings           config,
-            float              pulse
-        )
-        {
-            var scale = MathF.Max(0.75f, (rect.Max.X - rect.Min.X) / 24f);
-            var rounding = 3f * scale;
-
-            if (!rect.IsUrgent)
-            {
-                var activeColor = OmniTheme.Color(config.TargetStatusActiveColor);
-                var pad = new Vector2(1f * scale);
-                drawList.AddRect(rect.Min - pad, rect.Max + pad, activeColor, rounding, ImDrawFlags.None, 1.5f * scale);
-                return;
-            }
-
-            var baseColor = config.TargetStatusUrgentColor;
-            var outerPad = new Vector2((2.0f + pulse * 2.5f) * scale);
-            var haloColor = OmniTheme.Color(baseColor with
-            {
-                W = Math.Clamp(baseColor.W * (0.28f + 0.34f * pulse), 0f, 1f)
-            });
-            var borderColor = OmniTheme.Color(baseColor with
-            {
-                W = Math.Clamp(baseColor.W * (0.72f + 0.28f * pulse), 0f, 1f)
-            });
-            var fillColor = OmniTheme.Color(baseColor with
-            {
-                W = Math.Clamp(baseColor.W * (0.08f + 0.14f * pulse), 0f, 1f)
-            });
-
-            drawList.AddRectFilled(rect.Min, rect.Max, fillColor, rounding);
-            drawList.AddRect(rect.Min - outerPad, rect.Max + outerPad, haloColor, rounding + 1.5f * scale, ImDrawFlags.None, 2.5f * scale);
-            drawList.AddRect(rect.Min - new Vector2(1f * scale), rect.Max + new Vector2(1f * scale), borderColor, rounding, ImDrawFlags.None, 2.2f * scale);
-        }
-
-        private bool DrawFloatingAlert
+        private bool DrawFloatingWindow
         (
             DotReminder                      module,
             Settings                         config,
             IReadOnlyList<FloatingAlertItem> alerts,
-            float                            pulse,
-            bool                             isPreviewMode
+            IReadOnlyList<PartyDotItem>      partyDots,
+            float                            dt,
+            bool                             isUnlocked
         )
         {
             var offsetChanged = false;
             var viewport = ImGui.GetMainViewport();
             var viewportCenter = viewport.Pos + viewport.Size * 0.5f;
-            var scale = Math.Clamp(config.FloatingAlertScale, MIN_FLOATING_ALERT_SCALE, MAX_FLOATING_ALERT_SCALE);
-            var iconPixels = MathF.Round(BASE_FLOATING_ICON_SIZE * scale * ImGuiHelpers.GlobalScale);
-            var iconSize = new Vector2(iconPixels);
-            var itemGap = MathF.Round(10f * scale * ImGuiHelpers.GlobalScale);
-            var labelHeight = MathF.Round(18f * scale * ImGuiHelpers.GlobalScale);
+            var scale = Math.Clamp(config.FloatingAlertScale, MIN_FLOATING_ALERT_SCALE, MAX_FLOATING_ALERT_SCALE) * ImGuiHelpers.GlobalScale;
 
-            var showPreviewSample = isPreviewMode && alerts.Count == 0;
-            var displayCount = showPreviewSample ? 1 : alerts.Count;
-            var padding = isPreviewMode ? new Vector2(12f, 10f) * ImGuiHelpers.GlobalScale : new Vector2(6f, 6f) * ImGuiHelpers.GlobalScale;
-            var estimatedContentWidth = displayCount * iconSize.X + Math.Max(0, displayCount - 1) * itemGap;
-            var estimatedContentHeight = iconSize.Y + labelHeight + (isPreviewMode ? ImGui.GetTextLineHeightWithSpacing() : 0f);
-            var estimatedSize = new Vector2(estimatedContentWidth, estimatedContentHeight) + padding * 2f;
-            var referenceSize = lastFloatingSize.X > 1f && lastFloatingSize.Y > 1f ? lastFloatingSize : estimatedSize;
+            var mainSize = MeasureMainContent(config, alerts, scale);
+            var partySize = MeasurePartyStrip(partyDots, scale);
+            var partyGap = partyDots.Count > 0 && alerts.Count > 0 ? 10f * scale : 0f;
+            var contentWidth = MathF.Max(mainSize.X, partySize.X);
+            var contentHeight = mainSize.Y + partyGap + partySize.Y;
+            if (contentWidth < 60f * scale)
+            {
+                contentWidth = 180f * scale;
+            }
+
+            if (contentHeight < 40f * scale)
+            {
+                contentHeight = 56f * scale;
+            }
+
+            var pad = new Vector2(10f, 10f) * scale;
+            var dragFooter = isUnlocked ? 16f * scale : 0f;
+            var windowSize = new Vector2(contentWidth, contentHeight + dragFooter) + pad * 2f;
+            var referenceSize = lastWindowSize.X > 1f && lastWindowSize.Y > 1f ? lastWindowSize : windowSize;
 
             var desiredPos = ClampToViewport(
                 viewportCenter + config.FloatingAlertOffset - referenceSize * 0.5f,
                 referenceSize,
                 viewport);
 
-            if (isPreviewMode && (!wasUnlocked || syncUnlockedPosition))
+            if (isUnlocked && (!wasUnlocked || syncUnlockedPosition))
             {
                 ImGui.SetNextWindowPos(desiredPos, ImGuiCond.Always);
                 syncUnlockedPosition = false;
             }
-            else if (!isPreviewMode)
+            else if (!isUnlocked)
             {
                 ImGui.SetNextWindowPos(desiredPos, ImGuiCond.Always);
             }
 
-            wasUnlocked = isPreviewMode;
+            wasUnlocked = isUnlocked;
+            ImGui.SetNextWindowSize(windowSize, ImGuiCond.Always);
 
             var flags =
                 ImGuiWindowFlags.NoDecoration |
                 ImGuiWindowFlags.NoSavedSettings |
                 ImGuiWindowFlags.NoFocusOnAppearing |
                 ImGuiWindowFlags.NoNav |
-                ImGuiWindowFlags.AlwaysAutoResize;
-            if (!isPreviewMode)
+                ImGuiWindowFlags.NoScrollbar |
+                ImGuiWindowFlags.NoScrollWithMouse |
+                ImGuiWindowFlags.NoBackground;
+            if (!isUnlocked)
             {
-                flags |= ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoBackground;
+                flags |= ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoInputs;
             }
 
             ImGuiHelpers.ForceNextWindowMainViewport();
             ImGui.SetNextWindowViewport(viewport.ID);
-            using var paddingScope = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, padding);
-            using var bgScope = ImRaii.PushColor(
-                ImGuiCol.WindowBg,
-                isPreviewMode ? new Vector4(0.08f, 0.09f, 0.12f, 0.82f) : Vector4.Zero);
-            using var borderScope = ImRaii.PushColor(
-                ImGuiCol.Border,
-                isPreviewMode ? config.TargetStatusUrgentColor with { W = 0.85f } : Vector4.Zero);
-            using var borderSizeScope = ImRaii.PushStyle(ImGuiStyleVar.WindowBorderSize, isPreviewMode ? 1.5f : 0f);
-            using var roundingScope = ImRaii.PushStyle(ImGuiStyleVar.WindowRounding, 8f * ImGuiHelpers.GlobalScale);
+            using var paddingScope = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, Vector2.Zero);
 
-            var opened = ImGui.Begin("##omniDotReminderFloatingAlert", flags);
+            var opened = ImGui.Begin("##omniDotReminderTimeline", flags);
             try
             {
                 if (!opened)
@@ -355,59 +198,43 @@ public sealed partial class DotReminder
                     return false;
                 }
 
+                var winPos = ImGui.GetWindowPos();
                 var drawList = ImGui.GetWindowDrawList();
-                var urgentBase = config.TargetStatusUrgentColor;
+                var origin = winPos + pad;
 
-                if (showPreviewSample)
+                if (alerts.Count > 0)
                 {
-                    DrawAlertSlot(
-                        module,
-                        drawList,
-                        new(PREVIEW_SAMPLE_ACTION_ID, PREVIEW_SAMPLE_STATUS_ID, RuleAlertKind.Expiring, config.DefaultThresholdSeconds, false),
-                        iconSize,
-                        labelHeight,
-                        urgentBase,
-                        pulse);
-                }
-                else
-                {
-                    for (var index = 0; index < alerts.Count; index++)
+                    var mainOffsetX = (contentWidth - mainSize.X) * 0.5f;
+                    var mainOrigin = new Vector2(origin.X + mainOffsetX, origin.Y);
+                    if (config.LayoutStyle == AlertLayoutStyle.Detailed)
                     {
-                        if (index > 0)
-                        {
-                            ImGui.SameLine(0f, itemGap);
-                        }
-
-                        DrawAlertSlot(
-                            module,
-                            drawList,
-                            alerts[index],
-                            iconSize,
-                            labelHeight,
-                            urgentBase,
-                            pulse);
+                        DrawDetailedLayout(module, drawList, mainOrigin, mainSize.X, alerts, scale, dt);
+                    }
+                    else
+                    {
+                        DrawCompactLayout(module, drawList, mainOrigin, mainSize, alerts, config.CompactVertical, scale, dt);
                     }
                 }
 
-                if (isPreviewMode)
+                if (partyDots.Count > 0)
                 {
-                    var hint = OmniLoc.Get(module, "Feature.DotReminder.Preview.DragHint");
-                    var hintWidth = OmniTextMeasurements.Measure(hint).X;
-                    var availX = ImGui.GetContentRegionAvail().X;
-                    if (availX > hintWidth)
-                    {
-                        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + (availX - hintWidth) * 0.5f);
-                    }
-
-                    using var hintColor = ImRaii.PushColor(ImGuiCol.Text, OmniTheme.Tokens.Warning);
-                    ImGui.TextUnformatted(hint);
+                    var partyOrigin = new Vector2(
+                        origin.X + (contentWidth - partySize.X) * 0.5f,
+                        origin.Y + mainSize.Y + partyGap);
+                    DrawPartyStrip(module, drawList, partyOrigin, partyDots, scale);
                 }
 
-                var currentPos = ImGui.GetWindowPos();
+                if (isUnlocked)
+                {
+                    DrawUnlockFrame(module, drawList, winPos, windowSize, scale);
+                }
+
+                PruneStaleAnimations(dt);
+
                 var currentSize = ImGui.GetWindowSize();
-                lastFloatingSize = currentSize;
+                lastWindowSize = currentSize;
 
-                if (isPreviewMode)
+                if (isUnlocked)
                 {
                     if (ImGui.IsWindowFocused() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
                     {
@@ -416,7 +243,7 @@ public sealed partial class DotReminder
                     else if (wasDraggingFloating && !ImGui.IsMouseDown(ImGuiMouseButton.Left))
                     {
                         wasDraggingFloating = false;
-                        var currentOffset = currentPos + currentSize * 0.5f - viewportCenter;
+                        var currentOffset = winPos + currentSize * 0.5f - viewportCenter;
                         if (Vector2.DistanceSquared(currentOffset, config.FloatingAlertOffset) > 1f)
                         {
                             config.FloatingAlertOffset = currentOffset;
@@ -437,65 +264,801 @@ public sealed partial class DotReminder
             return offsetChanged;
         }
 
-        private static void DrawAlertSlot
+        private static Vector2 MeasureMainContent
         (
-            DotReminder       module,
-            ImDrawListPtr     drawList,
-            FloatingAlertItem alert,
-            Vector2           iconSize,
-            float             labelHeight,
-            Vector4           urgentColor,
-            float             pulse
+            Settings                         config,
+            IReadOnlyList<FloatingAlertItem> alerts,
+            float                            scale
         )
         {
-            using var group = ImRaii.Group();
-            var iconPos = ImGui.GetCursorScreenPos();
-            var iconID = ResolveActionIconID(alert.ActionID);
-            ImGui.Dummy(new Vector2(iconSize.X, iconSize.Y + labelHeight));
-
-            var glowPad = new Vector2(2f + pulse * 3f);
-            var halo = OmniTheme.Color(urgentColor with
+            if (alerts.Count == 0)
             {
-                W = Math.Clamp(urgentColor.W * (0.30f + 0.38f * pulse), 0f, 1f)
-            });
-            var border = OmniTheme.Color(urgentColor with
-            {
-                W = Math.Clamp(urgentColor.W * (0.78f + 0.22f * pulse), 0f, 1f)
-            });
-
-            drawList.AddRect(iconPos - glowPad, iconPos + iconSize + glowPad, halo, 7f, ImDrawFlags.None, 3f);
-            FramedGameIcon.Draw(drawList, iconID, iconPos, iconSize, active: true, drawFrame: true);
-            drawList.AddRect(iconPos - Vector2.One, iconPos + iconSize + Vector2.One, border, 5f, ImDrawFlags.None, 2.2f);
-
-            if (alert.IsFocusTarget)
-            {
-                var badge = OmniLoc.Get(module, "Feature.DotReminder.Badge.Focus");
-                var badgeFontSize = MathF.Max(11f, iconSize.Y * 0.24f);
-                var badgeSize = OmniTextMeasurements.Measure(badge) * (badgeFontSize / ImGui.GetFontSize());
-                var badgePad = new Vector2(4f, 1f);
-                var badgeMin = new Vector2(iconPos.X + (iconSize.X - badgeSize.X) * 0.5f - badgePad.X, iconPos.Y - badgeSize.Y * 0.35f);
-                var badgeMax = badgeMin + badgeSize + badgePad * 2f;
-                drawList.AddRectFilled(badgeMin, badgeMax, OmniTheme.Color(new Vector4(0.10f, 0.12f, 0.18f, 0.92f)), 4f);
-                drawList.AddRect(badgeMin, badgeMax, border, 4f, ImDrawFlags.None, 1f);
-                DrawOutlinedText(drawList, badge, badgeMin + badgePad, OmniTheme.Color(Vector4.One), badgeFontSize);
+                return Vector2.Zero;
             }
 
-            var labelText = alert.AlertKind switch
+            if (config.LayoutStyle == AlertLayoutStyle.Detailed)
             {
-                RuleAlertKind.Expiring => OmniNumberFormatter.FormatSeconds(MathF.Max(0.1f, alert.RemainingSeconds), "F1"),
-                RuleAlertKind.Expired => OmniLoc.Get(module, "Feature.DotReminder.Status.Expired"),
-                _ => OmniLoc.Get(module, "Feature.DotReminder.Status.Missing")
+                var width = DETAILED_CARD_WIDTH * scale;
+                var gap = DETAILED_ROW_GAP * scale;
+                var totalH = 0f;
+                for (var index = 0; index < alerts.Count; index++)
+                {
+                    var expanded = IsDetailedExpanded(alerts[index], index);
+                    totalH += (expanded ? DETAILED_EXPANDED_HEIGHT : DETAILED_COMPACT_HEIGHT) * scale;
+                    if (index > 0)
+                    {
+                        totalH += gap;
+                    }
+                }
+
+                return new Vector2(width, totalH);
+            }
+
+            var leadSize = COMPACT_LEAD_ICON * scale;
+            var miniSize = COMPACT_MINI_ICON * scale;
+            var tailCount = Math.Max(0, alerts.Count - 1);
+            var leadLabelH = 18f * scale;
+            var leadTopPad = 14f * scale;
+
+            if (!config.CompactVertical)
+            {
+                var connectorW = tailCount > 0 ? 18f * scale : 0f;
+                var miniGap = 9f * scale;
+                var tailW = tailCount > 0 ? tailCount * miniSize + (tailCount - 1) * miniGap : 0f;
+                var width = leadSize + connectorW + tailW + 12f * scale;
+                var height = leadTopPad + leadSize + leadLabelH + 4f * scale;
+                return new Vector2(width, height);
+            }
+            else
+            {
+                var connectorH = tailCount > 0 ? 16f * scale : 0f;
+                var miniGap = 10f * scale;
+                var miniRowH = miniSize + 6f * scale;
+                var tailH = tailCount > 0 ? tailCount * miniRowH + (tailCount - 1) * miniGap : 0f;
+                var width = MathF.Max(leadSize + 24f * scale, miniSize + 24f * scale);
+                var height = leadTopPad + leadSize + leadLabelH + connectorH + tailH + 4f * scale;
+                return new Vector2(width, height);
+            }
+        }
+
+        private static Vector2 MeasurePartyStrip
+        (
+            IReadOnlyList<PartyDotItem> partyDots,
+            float                       scale
+        )
+        {
+            if (partyDots.Count == 0)
+            {
+                return Vector2.Zero;
+            }
+
+            var chipW = PARTY_CHIP_WIDTH * scale;
+            var chipH = PARTY_CHIP_HEIGHT * scale;
+            var gap = PARTY_CHIP_GAP * scale;
+            var cols = Math.Min(partyDots.Count, MAX_PARTY_CHIPS_PER_ROW);
+            var rows = (partyDots.Count + MAX_PARTY_CHIPS_PER_ROW - 1) / MAX_PARTY_CHIPS_PER_ROW;
+            var width = cols * chipW + Math.Max(0, cols - 1) * gap;
+            var height = rows * chipH + Math.Max(0, rows - 1) * gap;
+            return new Vector2(width, height);
+        }
+
+        private void DrawDetailedLayout
+        (
+            DotReminder                      module,
+            ImDrawListPtr                    drawList,
+            Vector2                          origin,
+            float                            cardWidth,
+            IReadOnlyList<FloatingAlertItem> alerts,
+            float                            scale,
+            float                            dt
+        )
+        {
+            var gap = DETAILED_ROW_GAP * scale;
+            var smooth = 1f - MathF.Exp(-SPRING_SPEED * dt);
+            var pulse = 0.5f + 0.5f * MathF.Sin((float)(elapsedSeconds * Math.Tau * PULSE_FREQUENCY_HZ));
+            var curY = 0f;
+
+            for (var index = 0; index < alerts.Count; index++)
+            {
+                var item = alerts[index];
+                var expanded = IsDetailedExpanded(item, index);
+                var targetH = (expanded ? DETAILED_EXPANDED_HEIGHT : DETAILED_COMPACT_HEIGHT) * scale;
+                var targetRel = new Vector2(0f, curY);
+                curY += targetH + gap;
+
+                var anim = StepSlotAnim($"D:{item.Key}", targetRel, targetH, smooth);
+                var pos = origin + anim.Pos;
+                var rowH = anim.Size;
+                var max = new Vector2(pos.X + cardWidth, pos.Y + rowH);
+                var rounding = 7f * scale;
+                var accent = ResolveStateColor(item.AlertKind, item.RemainingSeconds, item.ThresholdSeconds);
+                var alpha = item.AlertKind == RuleAlertKind.ActiveHealthy && index > 0 ? 0.80f : 1.0f;
+
+                var bgColor = item.AlertKind switch
+                {
+                    RuleAlertKind.Expired or RuleAlertKind.Missing => new Vector4(0.22f, 0.06f, 0.09f, (0.86f + pulse * 0.08f) * alpha),
+                    RuleAlertKind.Expiring                         => new Vector4(0.16f, 0.12f, 0.07f, 0.88f * alpha),
+                    RuleAlertKind.Refreshed                        => new Vector4(0.06f, 0.17f, 0.13f, 0.90f),
+                    _                                              => new Vector4(0.06f, 0.08f, 0.12f, 0.84f * alpha)
+                };
+                drawList.AddRectFilled(pos, max, OmniTheme.Color(bgColor), rounding);
+
+                // 左侧状态竖条与续毒 45° 青翠扫光裁剪在圆角卡片内。
+                drawList.PushClipRect(pos, max, true);
+                var barColor = accent with { W = (item.AlertKind == RuleAlertKind.ActiveHealthy ? 0.48f : 0.96f) * alpha };
+                drawList.AddRectFilled(pos, new Vector2(pos.X + 3.5f * scale, max.Y), OmniTheme.Color(barColor));
+
+                if (item.AlertKind == RuleAlertKind.Refreshed)
+                {
+                    var p = EaseOutCubic(item.RefreshProgress);
+                    var sweepX = Lerp(pos.X - 48f * scale, max.X + 48f * scale, p);
+                    var sweepW = 34f * scale;
+                    var slant = 14f * scale;
+                    var glintAlpha = (1f - p) * 0.44f;
+                    var glintCol = OmniTheme.Color(ColorEmerald with { W = glintAlpha });
+                    drawList.AddQuadFilled(
+                        new Vector2(sweepX - sweepW * 0.5f + slant, pos.Y),
+                        new Vector2(sweepX + sweepW * 0.5f + slant, pos.Y),
+                        new Vector2(sweepX + sweepW * 0.5f - slant, max.Y),
+                        new Vector2(sweepX - sweepW * 0.5f - slant, max.Y),
+                        glintCol);
+                }
+
+                drawList.PopClipRect();
+
+                var borderAlpha = item.AlertKind == RuleAlertKind.ActiveHealthy
+                    ? 0.14f * alpha
+                    : (0.58f + pulse * 0.36f) * alpha;
+                var borderThick = item.AlertKind == RuleAlertKind.ActiveHealthy ? 1f : 1.5f * scale;
+                drawList.AddRect(pos, max, OmniTheme.Color(accent with { W = borderAlpha }), rounding, ImDrawFlags.None, borderThick);
+
+                var pad = 5.5f * scale;
+                var iconPixels = MathF.Max(16f, rowH - pad * 2f);
+                var iconPos = new Vector2(pos.X + pad + 4f * scale, pos.Y + pad);
+                var iconSize = new Vector2(iconPixels);
+                var iconID = ResolveActionIconID(item.ActionID);
+                FramedGameIcon.Draw(
+                    drawList,
+                    iconID,
+                    iconPos,
+                    iconSize,
+                    dimmed: item.AlertKind is RuleAlertKind.Expired or RuleAlertKind.Missing,
+                    active: false,
+                    drawFrame: true);
+
+                var textLeft = iconPos.X + iconPixels + 8f * scale;
+                var textRight = max.X - 9f * scale;
+                var titleText = BuildDetailedTitle(module, item);
+                var valueText = BuildValueReadout(module, item);
+                var valueColor = OmniTheme.Color(accent with { W = alpha });
+                var titleColor = OmniTheme.Color(new Vector4(0.93f, 0.95f, 0.99f, alpha));
+
+                if (expanded)
+                {
+                    var titleFont = MathF.Max(11f, 12.5f * scale);
+                    var valueFont = MathF.Max(12f, 13.5f * scale);
+                    var valWidth = MeasureScaledText(valueText, valueFont).X;
+                    var maxTitleW = MathF.Max(32f * scale, textRight - textLeft - valWidth - 8f * scale);
+                    var clippedTitle = TrimToWidth(titleText, titleFont, maxTitleW);
+                    var topMidY = pos.Y + rowH * 0.34f;
+                    DrawOutlinedText(drawList, clippedTitle, new Vector2(textLeft, topMidY - titleFont * 0.5f), titleColor, titleFont);
+                    DrawOutlinedText(drawList, valueText, new Vector2(textRight - valWidth, topMidY - valueFont * 0.5f), valueColor, valueFont);
+
+                    var barH = MathF.Max(3.5f, 4.5f * scale);
+                    var barMin = new Vector2(textLeft, pos.Y + rowH * 0.74f - barH * 0.5f);
+                    var barMax = new Vector2(textRight, barMin.Y + barH);
+                    var barRounding = barH * 0.5f;
+                    drawList.AddRectFilled(barMin, barMax, OmniTheme.Color(new Vector4(1f, 1f, 1f, 0.11f)), barRounding);
+
+                    var ratio = ComputeProgressRatio(item);
+                    if (ratio > 0.01f)
+                    {
+                        var fillW = MathF.Max(barH, (barMax.X - barMin.X) * ratio);
+                        drawList.AddRectFilled(
+                            barMin,
+                            new Vector2(barMin.X + fillW, barMax.Y),
+                            OmniTheme.Color(accent with { W = 0.95f * alpha }),
+                            barRounding);
+                    }
+                    else if (item.AlertKind is RuleAlertKind.Expired or RuleAlertKind.Missing)
+                    {
+                        drawList.AddRectFilled(
+                            barMin,
+                            barMax,
+                            OmniTheme.Color(ColorCrimson with { W = 0.24f + pulse * 0.34f }),
+                            barRounding);
+                    }
+                }
+                else
+                {
+                    var titleFont = MathF.Max(10.5f, 11.5f * scale);
+                    var valueFont = MathF.Max(11f, 12f * scale);
+                    var valWidth = MeasureScaledText(valueText, valueFont).X;
+                    var maxTitleW = MathF.Max(28f * scale, textRight - textLeft - valWidth - 8f * scale);
+                    var clippedTitle = TrimToWidth(titleText, titleFont, maxTitleW);
+                    var midY = pos.Y + rowH * 0.5f;
+                    DrawOutlinedText(drawList, clippedTitle, new Vector2(textLeft, midY - titleFont * 0.5f), titleColor, titleFont);
+                    DrawOutlinedText(drawList, valueText, new Vector2(textRight - valWidth, midY - valueFont * 0.5f), OmniTheme.Color(new Vector4(0.68f, 0.80f, 0.94f, alpha)), valueFont);
+                }
+            }
+        }
+
+        private void DrawCompactLayout
+        (
+            DotReminder                      module,
+            ImDrawListPtr                    drawList,
+            Vector2                          origin,
+            Vector2                          areaSize,
+            IReadOnlyList<FloatingAlertItem> alerts,
+            bool                             vertical,
+            float                            scale,
+            float                            dt
+        )
+        {
+            var leadSize = COMPACT_LEAD_ICON * scale;
+            var miniSize = COMPACT_MINI_ICON * scale;
+            var leadTopPad = 14f * scale;
+            var smooth = 1f - MathF.Exp(-SPRING_SPEED * dt);
+            var pulse = 0.5f + 0.5f * MathF.Sin((float)(elapsedSeconds * Math.Tau * PULSE_FREQUENCY_HZ));
+
+            Vector2 leadCenter;
+            if (!vertical)
+            {
+                leadCenter = new Vector2(origin.X + 6f * scale + leadSize * 0.5f, origin.Y + leadTopPad + leadSize * 0.5f);
+            }
+            else
+            {
+                leadCenter = new Vector2(origin.X + areaSize.X * 0.5f, origin.Y + leadTopPad + leadSize * 0.5f);
+            }
+
+            if (alerts.Count > 1)
+            {
+                var arrowCol = OmniTheme.Color(new Vector4(1f, 1f, 1f, 0.28f));
+                if (!vertical)
+                {
+                    var ax = leadCenter.X + leadSize * 0.5f + 9f * scale;
+                    var ay = leadCenter.Y;
+                    drawList.AddLine(new Vector2(ax + 3f * scale, ay - 4f * scale), new Vector2(ax - 1f * scale, ay), arrowCol, 1.4f * scale);
+                    drawList.AddLine(new Vector2(ax - 1f * scale, ay), new Vector2(ax + 3f * scale, ay + 4f * scale), arrowCol, 1.4f * scale);
+                }
+                else
+                {
+                    var ax = leadCenter.X;
+                    var ay = leadCenter.Y + leadSize * 0.5f + 24f * scale;
+                    drawList.AddLine(new Vector2(ax - 4f * scale, ay + 3f * scale), new Vector2(ax, ay - 1f * scale), arrowCol, 1.4f * scale);
+                    drawList.AddLine(new Vector2(ax, ay - 1f * scale), new Vector2(ax + 4f * scale, ay + 3f * scale), arrowCol, 1.4f * scale);
+                }
+            }
+
+            // 逆序绘制确保最急 #0 主焦图标始终处于最顶层。
+            for (var index = alerts.Count - 1; index >= 0; index--)
+            {
+                var item = alerts[index];
+                var isLead = index == 0;
+                var targetSize = isLead ? leadSize : miniSize;
+                Vector2 targetCenter;
+                if (isLead)
+                {
+                    targetCenter = leadCenter;
+                }
+                else if (!vertical)
+                {
+                    var miniStartX = leadCenter.X + leadSize * 0.5f + 18f * scale + miniSize * 0.5f;
+                    targetCenter = new Vector2(miniStartX + (index - 1) * (miniSize + 9f * scale), leadCenter.Y + 3f * scale);
+                }
+                else
+                {
+                    var miniStartY = leadCenter.Y + leadSize * 0.5f + 34f * scale + miniSize * 0.5f;
+                    targetCenter = new Vector2(leadCenter.X, miniStartY + (index - 1) * (miniSize + 16f * scale));
+                }
+
+                var anim = StepSlotAnim($"C:{item.Key}", targetCenter - origin, targetSize, smooth);
+                var center = origin + anim.Pos;
+                var sz = anim.Size;
+                var iconPos = center - new Vector2(sz * 0.5f);
+                var iconSize = new Vector2(sz);
+                var accent = ResolveStateColor(item.AlertKind, item.RemainingSeconds, item.ThresholdSeconds);
+                var iconID = ResolveActionIconID(item.ActionID);
+
+                if (isLead)
+                {
+                    if (item.AlertKind != RuleAlertKind.ActiveHealthy)
+                    {
+                        var haloRadius = sz * (0.68f + pulse * 0.08f);
+                        drawList.AddCircleFilled(center, haloRadius, OmniTheme.Color(accent with { W = 0.14f + pulse * 0.08f }), 28);
+                    }
+
+                    if (item.AlertKind == RuleAlertKind.Refreshed)
+                    {
+                        var p = EaseOutCubic(item.RefreshProgress);
+                        drawList.AddCircle(
+                            center,
+                            sz * 0.55f + p * 22f * scale,
+                            OmniTheme.Color(ColorEmerald with { W = (1f - p) * 0.90f }),
+                            28,
+                            MathF.Max(1.2f, 2.5f * (1f - p * 0.5f) * scale));
+                    }
+
+                    FramedGameIcon.Draw(
+                        drawList,
+                        iconID,
+                        iconPos,
+                        iconSize,
+                        dimmed: item.AlertKind is RuleAlertKind.Expired or RuleAlertKind.Missing,
+                        active: false,
+                        drawFrame: true);
+
+                    var framePad = new Vector2(2.5f * scale);
+                    var frameAlpha = item.AlertKind == RuleAlertKind.ActiveHealthy ? 0.38f : 0.68f + pulse * 0.32f;
+                    var frameThick = item.AlertKind == RuleAlertKind.ActiveHealthy ? 1.5f * scale : 2.5f * scale;
+                    drawList.AddRect(iconPos - framePad, iconPos + iconSize + framePad, OmniTheme.Color(accent with { W = frameAlpha }), 7f * scale, ImDrawFlags.None, frameThick);
+
+                    if (item.IsFocusTarget || !string.IsNullOrEmpty(item.TargetName))
+                    {
+                        var topTag = item.IsFocusTarget
+                            ? OmniLoc.Get(module, "Feature.DotReminder.Badge.Focus")
+                            : item.TargetName;
+                        var tagFont = MathF.Max(10f, 10.5f * scale);
+                        var tagSize = MeasureScaledText(topTag, tagFont);
+                        DrawOutlinedText(
+                            drawList,
+                            topTag,
+                            new Vector2(center.X - tagSize.X * 0.5f, iconPos.Y - tagSize.Y - 3f * scale),
+                            OmniTheme.Color(new Vector4(0.88f, 0.92f, 1f, 0.96f)),
+                            tagFont);
+                    }
+
+                    var readout = BuildValueReadout(module, item);
+                    var font = MathF.Max(12f, 13.5f * scale);
+                    var rSize = MeasureScaledText(readout, font);
+                    DrawOutlinedText(
+                        drawList,
+                        readout,
+                        new Vector2(center.X - rSize.X * 0.5f, iconPos.Y + sz + 4f * scale),
+                        OmniTheme.Color(accent),
+                        font);
+                }
+                else
+                {
+                    FramedGameIcon.Draw(
+                        drawList,
+                        iconID,
+                        iconPos,
+                        iconSize,
+                        dimmed: item.AlertKind is RuleAlertKind.Expired or RuleAlertKind.Missing,
+                        active: false,
+                        drawFrame: true);
+
+                    if (item.AlertKind is RuleAlertKind.Expiring or RuleAlertKind.Expired or RuleAlertKind.Missing)
+                    {
+                        var pad = new Vector2(1.8f * scale);
+                        drawList.AddRect(iconPos - pad, iconPos + iconSize + pad, OmniTheme.Color(accent with { W = 0.85f }), 5f * scale, ImDrawFlags.None, 1.8f * scale);
+                    }
+
+                    var barMin = new Vector2(iconPos.X, iconPos.Y + sz + 2.5f * scale);
+                    var barMax = new Vector2(iconPos.X + sz, barMin.Y + 3f * scale);
+                    drawList.AddRectFilled(barMin, barMax, OmniTheme.Color(new Vector4(1f, 1f, 1f, 0.14f)), 1.5f * scale);
+                    var ratio = ComputeProgressRatio(item);
+                    if (ratio > 0.02f)
+                    {
+                        drawList.AddRectFilled(barMin, new Vector2(barMin.X + sz * ratio, barMax.Y), OmniTheme.Color(accent with { W = 0.92f }), 1.5f * scale);
+                    }
+
+                    var miniText = item.AlertKind switch
+                    {
+                        RuleAlertKind.Expired   => OmniLoc.Get(module, "Feature.DotReminder.Status.Expired"),
+                        RuleAlertKind.Missing   => OmniLoc.Get(module, "Feature.DotReminder.Status.Missing"),
+                        RuleAlertKind.Refreshed => "✓",
+                        RuleAlertKind.Expiring  => item.RemainingSeconds.ToString("F1", System.Globalization.CultureInfo.InvariantCulture),
+                        _                       => ((int)MathF.Ceiling(item.RemainingSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    };
+                    var miniFont = MathF.Max(10.5f, sz * 0.36f);
+                    var miniSizeText = MeasureScaledText(miniText, miniFont);
+                    var miniCol = item.AlertKind == RuleAlertKind.ActiveHealthy
+                        ? OmniTheme.Color(new Vector4(0.95f, 0.97f, 1f, 0.96f))
+                        : OmniTheme.Color(accent);
+                    DrawOutlinedText(
+                        drawList,
+                        miniText,
+                        new Vector2(center.X - miniSizeText.X * 0.5f, center.Y - miniSizeText.Y * 0.5f),
+                        miniCol,
+                        miniFont);
+                }
+            }
+        }
+
+        private void DrawPartyStrip
+        (
+            DotReminder                 module,
+            ImDrawListPtr               drawList,
+            Vector2                     origin,
+            IReadOnlyList<PartyDotItem> partyDots,
+            float                       scale
+        )
+        {
+            var chipW = PARTY_CHIP_WIDTH * scale;
+            var chipH = PARTY_CHIP_HEIGHT * scale;
+            var gap = PARTY_CHIP_GAP * scale;
+            var font = MathF.Max(10f, 11f * scale);
+            var iconS = MathF.Max(12f, chipH - 8f * scale);
+
+            for (var index = 0; index < partyDots.Count; index++)
+            {
+                var colIdx = index % MAX_PARTY_CHIPS_PER_ROW;
+                var rowIdx = index / MAX_PARTY_CHIPS_PER_ROW;
+                var pos = new Vector2(origin.X + colIdx * (chipW + gap), origin.Y + rowIdx * (chipH + gap));
+                var max = pos + new Vector2(chipW, chipH);
+                var item = partyDots[index];
+
+                var accent = item.IsOffTarget
+                    ? new Vector4(0.55f, 0.62f, 0.74f, 0.85f)
+                    : ResolveStateColor(item.AlertKind, item.RemainingSeconds, DEFAULT_THRESHOLD_SECONDS);
+                var urgent = !item.IsOffTarget && item.AlertKind is RuleAlertKind.Expired or RuleAlertKind.Expiring;
+
+                var bg = urgent
+                    ? new Vector4(0.20f, 0.07f, 0.11f, 0.88f)
+                    : new Vector4(0.06f, 0.08f, 0.12f, 0.80f);
+                drawList.AddRectFilled(pos, max, OmniTheme.Color(bg), 6f * scale);
+                drawList.AddRect(pos, max, OmniTheme.Color(accent with { W = urgent ? 0.80f : 0.28f }), 6f * scale, ImDrawFlags.None, 1.1f);
+
+                var jobPos = new Vector2(pos.X + 5f * scale, pos.Y + (chipH - iconS) * 0.5f);
+                FramedGameIcon.Draw(drawList, CLASS_JOB_ICON_BASE + item.ClassJobID, jobPos, new Vector2(iconS), drawFrame: false);
+
+                var skillPos = new Vector2(jobPos.X + iconS + 3f * scale, jobPos.Y);
+                FramedGameIcon.Draw(drawList, ResolveActionIconID(item.ActionID), skillPos, new Vector2(iconS), drawFrame: false);
+
+                var namePos = new Vector2(skillPos.X + iconS + 5f * scale, pos.Y + (chipH - font) * 0.5f);
+                var timerText = item.IsOffTarget
+                    ? OmniLoc.Get(module, "Feature.DotReminder.Status.OffTarget")
+                    : item.AlertKind switch
+                    {
+                        RuleAlertKind.Refreshed => OmniLoc.Get(module, "Feature.DotReminder.Status.Refreshed"),
+                        RuleAlertKind.Expired   => $"{OmniLoc.Get(module, "Feature.DotReminder.Status.Expired")}+{OmniNumberFormatter.FormatSeconds(item.ExpiredElapsedSeconds, "F1")}",
+                        RuleAlertKind.Expiring  => OmniNumberFormatter.FormatSeconds(MathF.Max(0.1f, item.RemainingSeconds), "F1"),
+                        _                       => OmniNumberFormatter.FormatSeconds(MathF.Ceiling(item.RemainingSeconds), "F0")
+                    };
+                var timerW = MeasureScaledText(timerText, font).X;
+                var maxNameW = MathF.Max(20f * scale, max.X - 6f * scale - timerW - namePos.X - 4f * scale);
+                var nameText = TrimToWidth(item.MemberName, font, maxNameW);
+                DrawOutlinedText(drawList, nameText, namePos, OmniTheme.Color(new Vector4(0.86f, 0.90f, 0.97f, 0.95f)), font);
+                DrawOutlinedText(drawList, timerText, new Vector2(max.X - 6f * scale - timerW, namePos.Y), OmniTheme.Color(accent), font);
+            }
+        }
+
+        private static void DrawUnlockFrame
+        (
+            DotReminder   module,
+            ImDrawListPtr drawList,
+            Vector2       winPos,
+            Vector2       winSize,
+            float         scale
+        )
+        {
+            var max = winPos + winSize;
+            var col = OmniTheme.Color(ColorCyan with { W = 0.72f });
+            drawList.AddRect(winPos + Vector2.One, max - Vector2.One, col, 8f * scale, ImDrawFlags.None, 1.4f);
+
+            var label = OmniLoc.Get(module, "Feature.DotReminder.Preview.DragShort");
+            var font = MathF.Max(10f, 10.5f * scale);
+            var textSize = MeasureScaledText(label, font);
+            var pos = new Vector2(winPos.X + (winSize.X - textSize.X) * 0.5f, max.Y - textSize.Y - 3f * scale);
+            DrawOutlinedText(drawList, label, pos, OmniTheme.Color(ColorCyan with { W = 0.92f }), font);
+        }
+
+        private SpringSlotState StepSlotAnim
+        (
+            string  key,
+            Vector2 targetPos,
+            float   targetSize,
+            float   smooth
+        )
+        {
+            if (!animSlots.TryGetValue(key, out var slot))
+            {
+                slot = new SpringSlotState
+                {
+                    Pos  = targetPos,
+                    Size = targetSize
+                };
+            }
+            else
+            {
+                slot.Pos  = Vector2.Lerp(slot.Pos, targetPos, smooth);
+                slot.Size = Lerp(slot.Size, targetSize, smooth);
+            }
+
+            slot.AgeSeconds = 0f;
+            animSlots[key]  = slot;
+            return slot;
+        }
+
+        private void PruneStaleAnimations(float dt)
+        {
+            if (animSlots.Count == 0)
+            {
+                return;
+            }
+
+            staleAnimKeys.Clear();
+            foreach (var (key, value) in animSlots)
+            {
+                var updated = value;
+                updated.AgeSeconds += dt;
+                if (updated.AgeSeconds > 2.5f)
+                {
+                    staleAnimKeys.Add(key);
+                }
+                else
+                {
+                    animSlots[key] = updated;
+                }
+            }
+
+            for (var index = 0; index < staleAnimKeys.Count; index++)
+            {
+                animSlots.Remove(staleAnimKeys[index]);
+            }
+        }
+
+        private void InitializePreviewSimulation()
+        {
+            previewSkills =
+            [
+                new("prev:1", PREVIEW_ACTION_1, PREVIEW_STATUS_1, 30f, 2.8f, 3.0f, autoRefreshBeforeBreak: true),
+                new("prev:2", PREVIEW_ACTION_2, PREVIEW_STATUS_2, 45f, 6.2f, 3.0f, autoRefreshBeforeBreak: false),
+                new("prev:3", PREVIEW_ACTION_3, PREVIEW_STATUS_3, 45f, 16.5f, 3.0f, autoRefreshBeforeBreak: true)
+            ];
+            previewMates =
+            [
+                new(1001, 40, ACTION_EUKRASIAN_DOSIS_III, "H2", 30f, 2.5f),
+                new(1002, 23, 7407, "D3", 45f, 11.4f)
+            ];
+        }
+
+        private void StepPreviewSimulation
+        (
+            float    dt,
+            Settings config
+        )
+        {
+            if (previewSkills is null || previewMates is null)
+            {
+                InitializePreviewSimulation();
+            }
+
+            previewAlerts.Clear();
+            for (var index = 0; index < previewSkills!.Length; index++)
+            {
+                ref var sk = ref previewSkills[index];
+                if (sk.RefreshedRemaining > 0f)
+                {
+                    sk.RefreshedRemaining = MathF.Max(0f, sk.RefreshedRemaining - dt);
+                }
+                else if (sk.Remaining > 0f)
+                {
+                    sk.Remaining = MathF.Max(0f, sk.Remaining - dt);
+                    if (sk.AutoRefreshBeforeBreak && sk.Remaining <= 0.35f)
+                    {
+                        sk.Remaining          = sk.Duration;
+                        sk.ExpiredElapsed     = 0f;
+                        sk.RefreshedRemaining = REFRESH_FEEDBACK_SECONDS;
+                    }
+                }
+                else
+                {
+                    sk.ExpiredElapsed += dt;
+                    if (sk.ExpiredElapsed >= 2.4f)
+                    {
+                        sk.Remaining          = sk.Duration;
+                        sk.ExpiredElapsed     = 0f;
+                        sk.RefreshedRemaining = REFRESH_FEEDBACK_SECONDS;
+                    }
+                }
+
+                var state = sk.RefreshedRemaining > 0f
+                    ? RuleAlertKind.Refreshed
+                    : sk.Remaining <= 0f
+                        ? RuleAlertKind.Expired
+                        : sk.Remaining <= sk.Threshold
+                            ? RuleAlertKind.Expiring
+                            : RuleAlertKind.ActiveHealthy;
+
+                if (!config.AlwaysShowTimelineInCombat && state == RuleAlertKind.ActiveHealthy)
+                {
+                    continue;
+                }
+
+                var refreshProg = sk.RefreshedRemaining > 0f
+                    ? Math.Clamp(1f - sk.RefreshedRemaining / REFRESH_FEEDBACK_SECONDS, 0f, 1f)
+                    : 0f;
+
+                previewAlerts.Add(new(
+                    sk.Key,
+                    sk.ActionID,
+                    sk.StatusID,
+                    ResolveAlertObjectName(sk.ActionID, sk.StatusID),
+                    string.Empty,
+                    state,
+                    sk.Remaining,
+                    sk.Threshold,
+                    sk.Duration,
+                    sk.ExpiredElapsed,
+                    refreshProg,
+                    false));
+            }
+
+            if (previewAlerts.Count == 0 && previewSkills.Length > 0)
+            {
+                ref var first = ref previewSkills[0];
+                first.Remaining      = 2.6f;
+                first.ExpiredElapsed = 0f;
+                previewAlerts.Add(new(
+                    first.Key,
+                    first.ActionID,
+                    first.StatusID,
+                    ResolveAlertObjectName(first.ActionID, first.StatusID),
+                    string.Empty,
+                    RuleAlertKind.Expiring,
+                    first.Remaining,
+                    first.Threshold,
+                    first.Duration,
+                    0f,
+                    0f,
+                    false));
+            }
+
+            previewAlerts.Sort(static (left, right) => ComputeAlertSortKey(left).CompareTo(ComputeAlertSortKey(right)));
+
+            previewParty.Clear();
+            if (config.MonitorPartyDots)
+            {
+                for (var index = 0; index < previewMates!.Length; index++)
+                {
+                    ref var mate = ref previewMates[index];
+                    if (mate.RefreshedRemaining > 0f)
+                    {
+                        mate.RefreshedRemaining = MathF.Max(0f, mate.RefreshedRemaining - dt);
+                    }
+                    else if (mate.Remaining > 0f)
+                    {
+                        mate.Remaining = MathF.Max(0f, mate.Remaining - dt);
+                    }
+                    else
+                    {
+                        mate.ExpiredElapsed += dt;
+                        if (mate.ExpiredElapsed >= 2.8f)
+                        {
+                            mate.Remaining          = mate.Duration;
+                            mate.ExpiredElapsed     = 0f;
+                            mate.RefreshedRemaining = REFRESH_FEEDBACK_SECONDS;
+                        }
+                    }
+
+                    var state = mate.RefreshedRemaining > 0f
+                        ? RuleAlertKind.Refreshed
+                        : mate.Remaining <= 0f
+                            ? RuleAlertKind.Expired
+                            : mate.Remaining <= DEFAULT_THRESHOLD_SECONDS
+                                ? RuleAlertKind.Expiring
+                                : RuleAlertKind.ActiveHealthy;
+
+                    if (!config.PartyAlwaysShow && state == RuleAlertKind.ActiveHealthy)
+                    {
+                        continue;
+                    }
+
+                    previewParty.Add(new(
+                        mate.EntityID,
+                        mate.ClassJobID,
+                        mate.ActionID,
+                        mate.Name,
+                        state,
+                        mate.Remaining,
+                        mate.ExpiredElapsed,
+                        false));
+                }
+
+                previewParty.Sort(ComparePartyDots);
+            }
+        }
+
+        private static bool IsDetailedExpanded
+        (
+            FloatingAlertItem item,
+            int               rank
+        ) =>
+            rank == 0 || item.AlertKind != RuleAlertKind.ActiveHealthy;
+
+        private static string BuildDetailedTitle
+        (
+            DotReminder       module,
+            FloatingAlertItem item
+        )
+        {
+            if (item.IsFocusTarget)
+            {
+                var focus = OmniLoc.Get(module, "Feature.DotReminder.Badge.Focus");
+                return string.IsNullOrEmpty(item.TargetName)
+                    ? $"[{focus}] {item.Label}"
+                    : $"{item.Label} · {focus}";
+            }
+
+            return string.IsNullOrEmpty(item.TargetName)
+                ? item.Label
+                : $"{item.Label} · {item.TargetName}";
+        }
+
+        private static string BuildValueReadout
+        (
+            DotReminder       module,
+            FloatingAlertItem item
+        ) =>
+            item.AlertKind switch
+            {
+                RuleAlertKind.Expiring  => OmniNumberFormatter.FormatSeconds(MathF.Max(0.1f, item.RemainingSeconds), "F1"),
+                RuleAlertKind.Expired   => item.ExpiredElapsedSeconds >= 0.1f
+                    ? $"{OmniLoc.Get(module, "Feature.DotReminder.Status.Expired")} +{OmniNumberFormatter.FormatSeconds(item.ExpiredElapsedSeconds, "F1")}"
+                    : OmniLoc.Get(module, "Feature.DotReminder.Status.Expired"),
+                RuleAlertKind.Missing   => OmniLoc.Get(module, "Feature.DotReminder.Status.Missing"),
+                RuleAlertKind.Refreshed => $"{OmniLoc.Get(module, "Feature.DotReminder.Status.Refreshed")} ✓",
+                _                       => OmniNumberFormatter.FormatSeconds(MathF.Ceiling(item.RemainingSeconds), "F0")
             };
 
-            var textFontSize = MathF.Max(13f, labelHeight * 0.92f);
-            var textSize = OmniTextMeasurements.Measure(labelText) * (textFontSize / ImGui.GetFontSize());
-            var textPos = new Vector2(
-                iconPos.X + (iconSize.X - textSize.X) * 0.5f,
-                iconPos.Y + iconSize.Y + MathF.Max(0f, (labelHeight - textSize.Y) * 0.5f));
-            var textColor = alert.AlertKind == RuleAlertKind.Expiring
-                ? OmniTheme.Color(new Vector4(1f, 0.92f, 0.45f, 1f))
-                : OmniTheme.Color(urgentColor);
-            DrawOutlinedText(drawList, labelText, textPos, textColor, textFontSize);
+        private static float ComputeProgressRatio(FloatingAlertItem item) =>
+            item.AlertKind switch
+            {
+                RuleAlertKind.Refreshed => 1f,
+                RuleAlertKind.Expired or RuleAlertKind.Missing => 0f,
+                RuleAlertKind.Expiring => Math.Clamp(item.RemainingSeconds / MathF.Max(0.1f, item.ThresholdSeconds), 0f, 1f),
+                _ => Math.Clamp(item.RemainingSeconds / MathF.Max(1f, item.MaxDurationSeconds), 0f, 1f)
+            };
+
+        private static Vector4 ResolveStateColor
+        (
+            RuleAlertKind kind,
+            float         remainingSeconds,
+            float         thresholdSeconds
+        ) =>
+            kind switch
+            {
+                RuleAlertKind.Refreshed => ColorEmerald,
+                RuleAlertKind.Expired or RuleAlertKind.Missing => ColorCrimson,
+                RuleAlertKind.Expiring => Vector4.Lerp(
+                    ColorGold,
+                    ColorEmber,
+                    Math.Clamp((thresholdSeconds - remainingSeconds) / MathF.Max(0.5f, thresholdSeconds * 0.72f), 0f, 1f)),
+                _ => ColorCyan
+            };
+
+        private static Vector2 MeasureScaledText
+        (
+            string text,
+            float  fontSize
+        ) =>
+            OmniTextMeasurements.Measure(text) * (fontSize / MathF.Max(1f, ImGui.GetFontSize()));
+
+        private static string TrimToWidth
+        (
+            string text,
+            float  fontSize,
+            float  maxWidth
+        )
+        {
+            if (string.IsNullOrEmpty(text) || MeasureScaledText(text, fontSize).X <= maxWidth)
+            {
+                return text;
+            }
+
+            for (var len = text.Length - 1; len > 1; len--)
+            {
+                var candidate = text[..len] + "…";
+                if (MeasureScaledText(candidate, fontSize).X <= maxWidth)
+                {
+                    return candidate;
+                }
+            }
+
+            return text[..1] + "…";
         }
 
         private static void DrawOutlinedText
@@ -507,7 +1070,7 @@ public sealed partial class DotReminder
             float         fontSize
         )
         {
-            var outline = OmniTheme.Color(KnownColor.Black.ToVector4() with { W = 0.95f });
+            var outline = OmniTheme.Color(KnownColor.Black.ToVector4() with { W = 0.94f });
             var font = ImGui.GetFont();
             const float OFFSET = 1.2f;
             drawList.AddText(font, fontSize, position + new Vector2(-OFFSET, 0f), outline, text);
@@ -515,74 +1078,6 @@ public sealed partial class DotReminder
             drawList.AddText(font, fontSize, position + new Vector2(0f, -OFFSET), outline, text);
             drawList.AddText(font, fontSize, position + new Vector2(0f, OFFSET), outline, text);
             drawList.AddText(font, fontSize, position, color, text);
-        }
-
-        private static bool TryGetIconScreenRect
-        (
-            AtkComponentNode* slotNode,
-            AtkResNode*       iconNode,
-            Vector2           viewportPos,
-            out Vector2       min,
-            out Vector2       max
-        )
-        {
-            min = Vector2.Zero;
-            max = Vector2.Zero;
-
-            var slotPos = slotNode->AtkResNode.GetPosition();
-            var slotScale = slotNode->AtkResNode.GetScale();
-            var iconPos = iconNode->GetPosition();
-            var iconScale = iconNode->GetScale();
-            var size = new Vector2(iconNode->Width, iconNode->Height) * slotScale * iconScale;
-            if (!float.IsFinite(size.X) || !float.IsFinite(size.Y) || size.X <= 1f || size.Y <= 1f)
-            {
-                return false;
-            }
-
-            min = viewportPos + slotPos + iconPos * slotScale;
-            max = min + size;
-            return float.IsFinite(min.X) && float.IsFinite(min.Y);
-        }
-
-        private static uint TryReadImageIconID(AtkImageNode* imageNode)
-        {
-            if (imageNode == null ||
-                imageNode->PartsList == null ||
-                imageNode->PartsList->Parts == null ||
-                imageNode->PartId >= imageNode->PartsList->PartCount)
-            {
-                return 0;
-            }
-
-            var asset = imageNode->PartsList->Parts[imageNode->PartId].UldAsset;
-            if (asset == null ||
-                asset->AtkTexture.TextureType != TextureType.Resource ||
-                asset->AtkTexture.Resource == null)
-            {
-                return 0;
-            }
-
-            var resource = asset->AtkTexture.Resource;
-            if (resource->IconId != 0 && resource->IconId != uint.MaxValue)
-            {
-                return resource->IconId % ICON_HIGH_RES_OFFSET;
-            }
-
-            return resource->TexFileResourceHandle == null
-                ? 0
-                : StatusOrder.ParseIconIDFromPath(resource->TexFileResourceHandle->ResourceHandle.FileName.ToString());
-        }
-
-        private static float TryReadTextTimer(AtkTextNode* textNode)
-        {
-            var pointer = textNode->NodeText.StringPtr;
-            if (!pointer.HasValue || *pointer.Value == 0)
-            {
-                return float.NaN;
-            }
-
-            var text = MemoryHelper.ReadSeStringNullTerminated((nint)pointer.Value).TextValue;
-            return StatusOrder.ParseTimer(text);
         }
 
         private static uint ResolveActionIconID(uint actionID) =>
@@ -602,41 +1097,90 @@ public sealed partial class DotReminder
             return Vector2.Clamp(position, min, max);
         }
 
-        private static bool IsAddonVisible(AtkUnitBase* addon) =>
-            addon != null &&
-            addon->IsVisible &&
-            addon->UldManager.LoadedState == AtkLoadState.Loaded &&
-            addon->UldManager.NodeList != null &&
-            addon->RootNode != null &&
-            addon->RootNode->IsVisible() &&
-            (addon->VisibilityFlags & 5) == 0;
+        private static float Lerp(float a, float b, float t) => a + (b - a) * t;
 
-        private readonly record struct ResolvedStatusRect
+        private static float EaseOutCubic(float t)
+        {
+            var inv = 1f - Math.Clamp(t, 0f, 1f);
+            return 1f - inv * inv * inv;
+        }
+
+        private struct SpringSlotState
+        {
+            public Vector2 Pos;
+            public float   Size;
+            public float   AgeSeconds;
+        }
+
+        private struct PreviewSkillState
         (
-            Vector2 Min,
-            Vector2 Max,
-            bool    IsUrgent
-        );
+            string key,
+            uint   actionID,
+            uint   statusID,
+            float  duration,
+            float  remaining,
+            float  threshold,
+            bool   autoRefreshBeforeBreak
+        )
+        {
+            public readonly string Key                    = key;
+            public readonly uint   ActionID               = actionID;
+            public readonly uint   StatusID               = statusID;
+            public readonly float  Duration               = duration;
+            public readonly float  Threshold              = threshold;
+            public readonly bool   AutoRefreshBeforeBreak = autoRefreshBeforeBreak;
+            public          float  Remaining              = remaining;
+            public          float  ExpiredElapsed;
+            public          float  RefreshedRemaining;
+        }
+
+        private struct PreviewPartyState
+        (
+            uint   entityID,
+            uint   classJobID,
+            uint   actionID,
+            string name,
+            float  duration,
+            float  remaining
+        )
+        {
+            public readonly uint   EntityID   = entityID;
+            public readonly uint   ClassJobID = classJobID;
+            public readonly uint   ActionID   = actionID;
+            public readonly string Name       = name;
+            public readonly float  Duration   = duration;
+            public          float  Remaining  = remaining;
+            public          float  ExpiredElapsed;
+            public          float  RefreshedRemaining;
+        }
 
         #region 常量
 
-        // 稳定状态槽位 NodeId 均据 TargetInfo.uld / TargetInfoBuffDebuff.uld / FocusTargetInfo.uld 核实。
-        private const string TARGET_INFO_ADDON_NAME    = "_TargetInfo";
-        private const string TARGET_BUFF_ADDON_NAME    = "_TargetInfoBuffDebuff";
-        private const string FOCUS_TARGET_ADDON_NAME   = "_FocusTargetInfo";
-        private const uint   TARGET_INFO_FIRST_SLOT_ID = 24;
-        private const uint   TARGET_INFO_LAST_SLOT_ID  = 53;
-        private const uint   TARGET_BUFF_FIRST_SLOT_ID = 3;
-        private const uint   TARGET_BUFF_LAST_SLOT_ID  = 32;
-        private const uint   FOCUS_FIRST_SLOT_ID       = 13;
-        private const uint   FOCUS_LAST_SLOT_ID        = 17;
-        private const uint   SLOT_TIMER_NODE_ID        = 2;
-        private const uint   SLOT_ICON_NODE_ID         = 3;
-        private const uint   ICON_HIGH_RES_OFFSET      = 1_000_000;
-        private const float  BASE_FLOATING_ICON_SIZE   = 52f;
-        private const double PULSE_FREQUENCY_HZ        = 2.2d;
-        private const uint   PREVIEW_SAMPLE_ACTION_ID  = 16532;
-        private const uint   PREVIEW_SAMPLE_STATUS_ID  = 1871;
+        private const float  DETAILED_CARD_WIDTH      = 252f;
+        private const float  DETAILED_EXPANDED_HEIGHT = 46f;
+        private const float  DETAILED_COMPACT_HEIGHT  = 32f;
+        private const float  DETAILED_ROW_GAP         = 7f;
+        private const float  COMPACT_LEAD_ICON        = 54f;
+        private const float  COMPACT_MINI_ICON        = 34f;
+        private const float  PARTY_CHIP_WIDTH         = 132f;
+        private const float  PARTY_CHIP_HEIGHT        = 24f;
+        private const float  PARTY_CHIP_GAP           = 6f;
+        private const int    MAX_PARTY_CHIPS_PER_ROW  = 3;
+        private const uint   CLASS_JOB_ICON_BASE      = 62100u;
+        private const float  SPRING_SPEED             = 12f;
+        private const double PULSE_FREQUENCY_HZ       = 2.2d;
+        private const uint   PREVIEW_ACTION_1         = 16532;
+        private const uint   PREVIEW_STATUS_1         = 1871;
+        private const uint   PREVIEW_ACTION_2         = 7406;
+        private const uint   PREVIEW_STATUS_2         = 1200;
+        private const uint   PREVIEW_ACTION_3         = 7407;
+        private const uint   PREVIEW_STATUS_3         = 1201;
+
+        private static readonly Vector4 ColorGold    = new(0.96f, 0.77f, 0.33f, 1.0f);
+        private static readonly Vector4 ColorEmber   = new(1.00f, 0.44f, 0.27f, 1.0f);
+        private static readonly Vector4 ColorCrimson = new(0.96f, 0.26f, 0.33f, 1.0f);
+        private static readonly Vector4 ColorEmerald = new(0.20f, 0.88f, 0.63f, 1.0f);
+        private static readonly Vector4 ColorCyan    = new(0.36f, 0.78f, 1.00f, 1.0f);
 
         #endregion
     }

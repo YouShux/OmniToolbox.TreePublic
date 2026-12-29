@@ -22,26 +22,31 @@ public sealed partial class DotReminder
         byte           unlockLevel,
         uint[]         statusIDs,
         uint[]         actionIDs,
+        float          referenceDurationSeconds,
         PresetBehavior behavior = PresetBehavior.Standard,
         uint           refreshActionID = 0,
         byte           refreshUnlockLevel = 0,
         float          defaultLeadBonusSeconds = 0f
     )
     {
-        public string         ID                      { get; } = id;
-        public uint           DisplayJobID            { get; } = displayJobID;
-        public uint[]         ClassJobIDs             { get; } = classJobIDs;
-        public byte           UnlockLevel             { get; } = unlockLevel;
-        public uint[]         StatusIDs               { get; } = statusIDs;
-        public uint[]         ActionIDs               { get; } = actionIDs;
-        public PresetBehavior Behavior                { get; } = behavior;
-        public uint           RefreshActionID         { get; } = refreshActionID;
-        public byte           RefreshUnlockLevel      { get; } = refreshUnlockLevel;
-        public float          DefaultLeadBonusSeconds { get; } = defaultLeadBonusSeconds;
+        public string         ID                       { get; } = id;
+        public uint           DisplayJobID             { get; } = displayJobID;
+        public uint[]         ClassJobIDs              { get; } = classJobIDs;
+        public byte           UnlockLevel              { get; } = unlockLevel;
+        public uint[]         StatusIDs                { get; } = statusIDs;
+        public uint[]         ActionIDs                { get; } = actionIDs;
+        public float          ReferenceDurationSeconds { get; } = referenceDurationSeconds;
+        public PresetBehavior Behavior                 { get; } = behavior;
+        public uint           RefreshActionID          { get; } = refreshActionID;
+        public byte           RefreshUnlockLevel       { get; } = refreshUnlockLevel;
+        public float          DefaultLeadBonusSeconds  { get; } = defaultLeadBonusSeconds;
 
         public uint DisplayStatusID => StatusIDs[^1];
 
         public uint DisplayActionID => Behavior == PresetBehavior.Eukrasia ? ACTION_EUKRASIAN_DOSIS_III : ActionIDs[^1];
+
+        public float DefaultThresholdSeconds =>
+            Math.Clamp(DEFAULT_THRESHOLD_SECONDS + DefaultLeadBonusSeconds, MIN_THRESHOLD_SECONDS, MAX_THRESHOLD_SECONDS);
 
         public bool MatchesJob(uint classJobID)
         {
@@ -70,8 +75,7 @@ public sealed partial class DotReminder
         }
 
         public float ResolveThreshold(Settings settings) =>
-            settings.GetPresetThresholdOverride(ID) ??
-            Math.Clamp(settings.DefaultThresholdSeconds + DefaultLeadBonusSeconds, MIN_THRESHOLD_SECONDS, MAX_THRESHOLD_SECONDS);
+            settings.GetPresetThresholdOverride(ID) ?? DefaultThresholdSeconds;
     }
 
     internal enum RuleAlertKind : byte
@@ -80,7 +84,8 @@ public sealed partial class DotReminder
         ActiveHealthy,
         Expiring,
         Expired,
-        Missing
+        Missing,
+        Refreshed
     }
 
     internal static RuleAlertKind EvaluateDotState
@@ -145,21 +150,21 @@ public sealed partial class DotReminder
         return bestID != 0 ? bestID : candidateActionIDs[^1];
     }
 
-    // 7.x PvE 续毒预设，全部职业/状态/技能 ID 均按当前国服客户端 EXD 实测核对。
+    // 7.x PvE 续毒预设，全部职业/状态/技能 ID 与基础持续秒数均按当前国服客户端 EXD 核对。
     internal static readonly PresetDefinition[] BuiltinPresets =
     [
-        new("WHM.Aero", 24, [6, 24], 4, [143, 144, 1871], [121, 132, 16532]),
-        new("SCH.Bio", 28, [28], 2, [179, 189, 1895], [17864, 17865, 16540]),
-        new("AST.Combust", 33, [33], 4, [838, 843, 1881], [3599, 3608, 16554]),
-        new("SGE.EukrasianDosis", 40, [40], 30, [2614, 2615, 2616, 3897], [24290, 24293, 24308, 24314, 37032], PresetBehavior.Eukrasia),
-        new("BRD.Venom", 23, [5, 23], 6, [124, 1200], [100, 7406], PresetBehavior.BardIronJaws, 3560, 56),
-        new("BRD.Wind", 23, [5, 23], 30, [129, 1201], [113, 7407], PresetBehavior.BardIronJaws, 3560, 56),
-        new("DRG.Chaos", 22, [4, 22], 50, [118, 2719], [88, 25772], PresetBehavior.DragoonCombo, defaultLeadBonusSeconds: 5.0f),
-        new("SAM.Higanbana", 34, [34], 30, [1228], [7489, 7867]),
-        new("BLM.Thunder", 25, [7, 25], 6, [161, 162, 163, 1210, 3871, 3872], [144, 7447, 153, 7420, 36986, 36987]),
-        new("RPR.DeathsDesign", 39, [39], 10, [2586], [24378, 24379]),
-        new("BLU.Bleeding", 36, [36], 1, [1714], [11386, 23290]),
-        new("BLU.BreathOfMagic", 36, [36], 1, [3712], [34567])
+        new("WHM.Aero", 24, [6, 24], 4, [143, 144, 1871], [121, 132, 16532], 30f),
+        new("SCH.Bio", 28, [28], 2, [179, 189, 1895], [17864, 17865, 16540], 30f),
+        new("AST.Combust", 33, [33], 4, [838, 843, 1881], [3599, 3608, 16554], 30f),
+        new("SGE.EukrasianDosis", 40, [40], 30, [2614, 2615, 2616, 3897], [24290, 24293, 24308, 24314, 37032], 30f, PresetBehavior.Eukrasia),
+        new("BRD.Venom", 23, [5, 23], 6, [124, 1200], [100, 7406], 45f, PresetBehavior.BardIronJaws, 3560, 56),
+        new("BRD.Wind", 23, [5, 23], 30, [129, 1201], [113, 7407], 45f, PresetBehavior.BardIronJaws, 3560, 56),
+        new("DRG.Chaos", 22, [4, 22], 50, [118, 2719], [88, 25772], 24f, PresetBehavior.DragoonCombo, defaultLeadBonusSeconds: 5.0f),
+        new("SAM.Higanbana", 34, [34], 30, [1228], [7489, 7867], 60f),
+        new("BLM.Thunder", 25, [7, 25], 6, [161, 162, 163, 1210, 3871, 3872], [144, 7447, 153, 7420, 36986, 36987], 30f),
+        new("RPR.DeathsDesign", 39, [39], 10, [2586], [24378, 24379], 30f),
+        new("BLU.Bleeding", 36, [36], 1, [1714], [11386, 23290], 30f),
+        new("BLU.BreathOfMagic", 36, [36], 1, [3712], [34567], 60f)
     ];
 
     #region 常量

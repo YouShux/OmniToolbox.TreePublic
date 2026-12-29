@@ -23,6 +23,7 @@
   <ItemGroup>
     <EmbeddedResource Include="System\FrameOptimization\Shaders\fsr31_cs50.bin" LogicalName="OmniToolbox.FrameOptimization.fsr31_cs50.bin" />
     <EmbeddedResource Include="Automation\AutoGather\GatherWorldLocations.json.gz" LogicalName="OmniToolbox.AutoGather.GatherWorldLocations.json.gz" />
+    <EmbeddedResource Include="Combat\WaymarkManager\BuiltinWaymarks.json.gz" LogicalName="OmniToolbox.WaymarkManager.BuiltinWaymarks.json.gz" />
   </ItemGroup>
 
   <ItemGroup>

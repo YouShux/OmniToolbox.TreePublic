@@ -2,29 +2,31 @@ namespace OmniToolbox.TreePublic;
 
 public sealed partial class DotReminder
 {
+    public enum AlertLayoutStyle : byte
+    {
+        Detailed = 0,
+        Compact  = 1
+    }
+
     public sealed class Settings
     {
-        public float DefaultThresholdSeconds { get; set; } = DEFAULT_THRESHOLD_SECONDS;
+        public int MinTargetHPPercent { get; set; } = DEFAULT_MIN_TARGET_HP_PERCENT;
+
+        public bool TrackOffTargetEnemies { get; set; } = true;
 
         public bool KeepHighlightAfterExpire { get; set; } = true;
 
         public bool RemindWhenMissing { get; set; }
 
-        public bool TrackFocusTarget { get; set; } = true;
-
-        public int MinTargetHPPercent { get; set; } = DEFAULT_MIN_TARGET_HP_PERCENT;
-
         public bool HighlightHotbarAction { get; set; } = true;
 
-        public bool HighlightTargetStatus { get; set; } = true;
-
-        public bool AlwaysMarkOwnDotOnTarget { get; set; }
-
-        public Vector4 TargetStatusUrgentColor { get; set; } = DefaultTargetStatusUrgentColor;
-
-        public Vector4 TargetStatusActiveColor { get; set; } = DefaultTargetStatusActiveColor;
-
         public bool ShowFloatingAlert { get; set; } = true;
+
+        public AlertLayoutStyle LayoutStyle { get; set; } = AlertLayoutStyle.Detailed;
+
+        public bool CompactVertical { get; set; }
+
+        public bool AlwaysShowTimelineInCombat { get; set; } = true;
 
         public bool LockFloatingAlert { get; set; } = true;
 
@@ -36,7 +38,9 @@ public sealed partial class DotReminder
 
         public int SoundEffectID { get; set; } = DEFAULT_SOUND_EFFECT_ID;
 
-        public bool ShowGimmickBanner { get; set; }
+        public bool MonitorPartyDots { get; set; }
+
+        public bool PartyAlwaysShow { get; set; }
 
         public Dictionary<string, PresetRuleOverride> PresetOverrides { get; set; } = [];
 
@@ -44,10 +48,14 @@ public sealed partial class DotReminder
 
         public void Normalize()
         {
-            DefaultThresholdSeconds = ClampThreshold(DefaultThresholdSeconds);
-            MinTargetHPPercent      = Math.Clamp(MinTargetHPPercent, MIN_TARGET_HP_PERCENT, MAX_TARGET_HP_PERCENT);
-            FloatingAlertScale      = Math.Clamp(FloatingAlertScale, MIN_FLOATING_ALERT_SCALE, MAX_FLOATING_ALERT_SCALE);
-            SoundEffectID           = Math.Clamp(SoundEffectID, MIN_SOUND_EFFECT_ID, MAX_SOUND_EFFECT_ID);
+            MinTargetHPPercent = Math.Clamp(MinTargetHPPercent, MIN_TARGET_HP_PERCENT, MAX_TARGET_HP_PERCENT);
+            FloatingAlertScale = Math.Clamp(FloatingAlertScale, MIN_FLOATING_ALERT_SCALE, MAX_FLOATING_ALERT_SCALE);
+            SoundEffectID      = Math.Clamp(SoundEffectID, MIN_SOUND_EFFECT_ID, MAX_SOUND_EFFECT_ID);
+            if (!Enum.IsDefined(LayoutStyle))
+            {
+                LayoutStyle = AlertLayoutStyle.Detailed;
+            }
+
             if (!float.IsFinite(FloatingAlertOffset.X) || !float.IsFinite(FloatingAlertOffset.Y))
             {
                 FloatingAlertOffset = DefaultFloatingAlertOffset;
@@ -96,23 +104,22 @@ public sealed partial class DotReminder
 
         public void ResetToDefaults()
         {
-            DefaultThresholdSeconds  = DEFAULT_THRESHOLD_SECONDS;
-            KeepHighlightAfterExpire = true;
-            RemindWhenMissing        = false;
-            TrackFocusTarget         = true;
-            MinTargetHPPercent       = DEFAULT_MIN_TARGET_HP_PERCENT;
-            HighlightHotbarAction    = true;
-            HighlightTargetStatus    = true;
-            AlwaysMarkOwnDotOnTarget = false;
-            TargetStatusUrgentColor  = DefaultTargetStatusUrgentColor;
-            TargetStatusActiveColor  = DefaultTargetStatusActiveColor;
-            ShowFloatingAlert        = true;
-            LockFloatingAlert        = true;
-            FloatingAlertOffset      = DefaultFloatingAlertOffset;
-            FloatingAlertScale       = DEFAULT_FLOATING_ALERT_SCALE;
-            PlaySoundAlert           = false;
-            SoundEffectID            = DEFAULT_SOUND_EFFECT_ID;
-            ShowGimmickBanner        = false;
+            MinTargetHPPercent         = DEFAULT_MIN_TARGET_HP_PERCENT;
+            TrackOffTargetEnemies      = true;
+            KeepHighlightAfterExpire   = true;
+            RemindWhenMissing          = false;
+            HighlightHotbarAction      = true;
+            ShowFloatingAlert          = true;
+            LayoutStyle                = AlertLayoutStyle.Detailed;
+            CompactVertical            = false;
+            AlwaysShowTimelineInCombat = true;
+            LockFloatingAlert          = true;
+            FloatingAlertOffset        = DefaultFloatingAlertOffset;
+            FloatingAlertScale         = DEFAULT_FLOATING_ALERT_SCALE;
+            PlaySoundAlert             = false;
+            SoundEffectID              = DEFAULT_SOUND_EFFECT_ID;
+            MonitorPartyDots           = false;
+            PartyAlwaysShow            = false;
             PresetOverrides.Clear();
             CustomRules.Clear();
         }
@@ -146,16 +153,14 @@ public sealed partial class DotReminder
     internal const int   MIN_TARGET_HP_PERCENT         = 0;
     internal const int   MAX_TARGET_HP_PERCENT         = 50;
     internal const int   DEFAULT_MIN_TARGET_HP_PERCENT = 3;
-    internal const float MIN_FLOATING_ALERT_SCALE      = 0.5f;
-    internal const float MAX_FLOATING_ALERT_SCALE      = 2.5f;
+    internal const float MIN_FLOATING_ALERT_SCALE      = 0.6f;
+    internal const float MAX_FLOATING_ALERT_SCALE      = 2.2f;
     internal const float DEFAULT_FLOATING_ALERT_SCALE  = 1.0f;
     internal const int   MIN_SOUND_EFFECT_ID           = 1;
     internal const int   MAX_SOUND_EFFECT_ID           = 16;
     internal const int   DEFAULT_SOUND_EFFECT_ID       = 6;
 
-    internal static readonly Vector2 DefaultFloatingAlertOffset     = new(0f, 140f);
-    internal static readonly Vector4 DefaultTargetStatusUrgentColor = new(1.0f, 0.30f, 0.20f, 1.0f);
-    internal static readonly Vector4 DefaultTargetStatusActiveColor = new(0.32f, 0.88f, 0.55f, 0.90f);
+    internal static readonly Vector2 DefaultFloatingAlertOffset = new(0f, 140f);
 
     #endregion
 }
