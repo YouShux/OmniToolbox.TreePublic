@@ -12,9 +12,10 @@ namespace OmniToolbox.TreePublic;
 
 public sealed partial class AutoCraft
 {
-    private const string PANEL_WINDOW_ID       = "###OmniAutoCraftPanel";
-    private const float  PANEL_WIDTH           = 304f;
-    private const long   CONSUMABLE_REFRESH_MS = 1_000;
+    private const string PANEL_WINDOW_ID         = "###OmniAutoCraftPanel";
+    private const string PANEL_PREVIEW_IMAGE_URL = "https://raw.githubusercontent.com/YouShux/OmniToolbox.Common/main/Assets/previews/Automation/AutoCraft-1.png";
+    private const float  PANEL_WIDTH             = 304f;
+    private const long   CONSUMABLE_REFRESH_MS   = 1_000;
 
     private static readonly string HQSymbol = ((char)SeIconChar.HighQuality).ToString();
 
@@ -45,7 +46,7 @@ public sealed partial class AutoCraft
         using (var table = OmniControls.SettingsTable(
                    "##autoCraftToggleSettings",
                    [
-                       OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(showPanelLabel), OmniControls.HelpIconSize()]),
+                       OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(showPanelLabel), OmniControls.HelpIconSize(), OmniControls.HelpIconSize()]),
                        OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(autoTakeoverLabel), OmniControls.HelpIconSize()])
                    ],
                    ["##acShowPanel", "##acAutoTakeover"],
@@ -57,15 +58,14 @@ public sealed partial class AutoCraft
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
                 var showPanel = config.ShowRecipeNotePanel;
-                if (OmniControls.CheckboxWithHelp(
-                        $"{showPanelLabel}##autoCraftShowPanel",
-                        ref showPanel,
-                        OmniLoc.Get(this, "Feature.AutoCraft.ShowPanel.Help"),
-                        showPanelLabel))
+                if (OmniControls.Checkbox($"{showPanelLabel}##autoCraftShowPanel", ref showPanel))
                 {
                     config.ShowRecipeNotePanel = showPanel;
                     changed                    = true;
                 }
+                OmniControls.PreviewImageIcon(PANEL_PREVIEW_IMAGE_URL, referenceText: showPanelLabel);
+                ImGui.SameLine(0f, OmniTheme.Scale(6f));
+                OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoCraft.ShowPanel.Help"), referenceText: showPanelLabel);
 
                 ImGui.TableNextColumn();
                 var autoTakeover = config.AutoTakeoverManualCraft;
