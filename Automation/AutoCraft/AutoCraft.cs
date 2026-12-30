@@ -20,6 +20,7 @@ public sealed partial class AutoCraft : OmniModuleBase, IModuleAutomation, IAuto
         public bool                  AutoTakeoverManualCraft { get; set; }
         public CraftGoal             DefaultGoal             { get; set; } = CraftGoal.Best;
         public CraftSpecialistPolicy SpecialistPolicy        { get; set; } = CraftSpecialistPolicy.ExpertOnly;
+        public int                   ActionDelayMs           { get; set; } = OmniCraftDefaults.DEFAULT_ACTION_DELAY_MS;
         public uint                  FoodItemID              { get; set; }
         public bool                  FoodIsHQ                { get; set; } = true;
         public uint                  PotionItemID            { get; set; }
@@ -59,6 +60,8 @@ public sealed partial class AutoCraft : OmniModuleBase, IModuleAutomation, IAuto
             ["Feature.AutoCraft.Specialist.ExpertOnly.Short"] = "Feature.AutoCraft.Specialist.ExpertOnly.Short",
             ["Feature.AutoCraft.Specialist.Always.Short"]     = "Feature.AutoCraft.Specialist.Always.Short",
             ["Feature.AutoCraft.Specialist.Never.Short"]      = "Feature.AutoCraft.Specialist.Never.Short",
+            ["Feature.AutoCraft.ActionDelay"]                 = "Feature.AutoCraft.ActionDelay",
+            ["Feature.AutoCraft.ActionDelay.Help"]            = "Feature.AutoCraft.ActionDelay.Help",
             ["Feature.AutoCraft.StrategySection"]         = "Feature.AutoCraft.StrategySection",
             ["Feature.AutoCraft.Food"]                    = "Feature.AutoCraft.Food",
             ["Feature.AutoCraft.Food.Help"]               = "Feature.AutoCraft.Food.Help",
@@ -159,6 +162,7 @@ public sealed partial class AutoCraft : OmniModuleBase, IModuleAutomation, IAuto
         config.AutoTakeoverManualCraft = defaults.AutoTakeoverManualCraft;
         config.DefaultGoal             = defaults.DefaultGoal;
         config.SpecialistPolicy        = defaults.SpecialistPolicy;
+        config.ActionDelayMs           = defaults.ActionDelayMs;
         config.FoodItemID              = defaults.FoodItemID;
         config.FoodIsHQ                = defaults.FoodIsHQ;
         config.PotionItemID            = defaults.PotionItemID;
@@ -249,6 +253,10 @@ public sealed partial class AutoCraft : OmniModuleBase, IModuleAutomation, IAuto
         defaults.DefaultGoal             = config.DefaultGoal;
         defaults.HQMaterialPolicy        = CraftHQMaterialPolicy.AutoMinimal;
         defaults.SpecialistPolicy        = config.SpecialistPolicy;
+        defaults.ActionDelayMs           = Math.Clamp(
+            config.ActionDelayMs,
+            OmniCraftDefaults.MIN_ACTION_DELAY_MS,
+            OmniCraftDefaults.MAX_ACTION_DELAY_MS);
         defaults.FoodItemID              = config.FoodItemID;
         defaults.FoodIsHQ                = config.FoodIsHQ;
         defaults.PotionItemID            = config.PotionItemID;

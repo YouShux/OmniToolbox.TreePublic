@@ -441,7 +441,8 @@ public sealed partial class AutoCraft
             OmniLoc.Get(this, "Feature.AutoCraft.Food"),
             OmniLoc.Get(this, "Feature.AutoCraft.Potion"),
             OmniLoc.Get(this, "Feature.AutoCraft.Goal"),
-            OmniLoc.Get(this, "Feature.AutoCraft.Specialist"));
+            OmniLoc.Get(this, "Feature.AutoCraft.Specialist"),
+            OmniLoc.Get(this, "Feature.AutoCraft.ActionDelay"));
         var minSegW = MathF.Max(
             MeasureSegmentedMinWidth(GetGoalShortLabels()),
             MeasureSegmentedMinWidth(GetSpecialistShortLabels()));
@@ -454,7 +455,8 @@ public sealed partial class AutoCraft
     {
         var leftLabelW = MeasurePolicyLabelWidth(
             OmniLoc.Get(this, "Feature.AutoCraft.Food"),
-            OmniLoc.Get(this, "Feature.AutoCraft.Goal"));
+            OmniLoc.Get(this, "Feature.AutoCraft.Goal"),
+            OmniLoc.Get(this, "Feature.AutoCraft.ActionDelay"));
         var rightLabelW = MeasurePolicyLabelWidth(
             OmniLoc.Get(this, "Feature.AutoCraft.Potion"),
             OmniLoc.Get(this, "Feature.AutoCraft.Specialist"));
@@ -512,10 +514,12 @@ public sealed partial class AutoCraft
         var goalHelp = OmniLoc.Get(this, "Feature.AutoCraft.Goal.Help");
         var specLabel = OmniLoc.Get(this, "Feature.AutoCraft.Specialist");
         var specHelp = OmniLoc.Get(this, "Feature.AutoCraft.Specialist.Help");
+        var delayLabel = OmniLoc.Get(this, "Feature.AutoCraft.ActionDelay");
+        var delayHelp = OmniLoc.Get(this, "Feature.AutoCraft.ActionDelay.Help");
 
         if (twoPerRow)
         {
-            var leftLabelW = MeasurePolicyLabelWidth(foodLabel, goalLabel);
+            var leftLabelW = MeasurePolicyLabelWidth(foodLabel, goalLabel, delayLabel);
             var rightLabelW = MeasurePolicyLabelWidth(potionLabel, specLabel);
             var pairGap = OmniTheme.Scale(14f);
 
@@ -553,10 +557,16 @@ public sealed partial class AutoCraft
             DrawPolicyLabelWithHelp(specLabel, specHelp);
             ImGui.TableNextColumn();
             changed |= DrawSpecialistSegmented("##acSpecSeg", compact);
+
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            DrawPolicyLabelWithHelp(delayLabel, delayHelp);
+            ImGui.TableNextColumn();
+            changed |= DrawActionDelaySlider("##acActionDelay");
             return changed;
         }
 
-        var labelW = MeasurePolicyLabelWidth(foodLabel, potionLabel, goalLabel, specLabel);
+        var labelW = MeasurePolicyLabelWidth(foodLabel, potionLabel, goalLabel, specLabel, delayLabel);
 
         using (var table = ImRaii.Table(
                    tableID,
@@ -592,9 +602,40 @@ public sealed partial class AutoCraft
             DrawPolicyLabelWithHelp(specLabel, specHelp);
             ImGui.TableNextColumn();
             changed |= DrawSpecialistSegmented("##acSpecSeg", compact);
+
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            DrawPolicyLabelWithHelp(delayLabel, delayHelp);
+            ImGui.TableNextColumn();
+            changed |= DrawActionDelaySlider("##acActionDelay");
         }
 
         return changed;
+    }
+
+    private bool DrawActionDelaySlider(string id)
+    {
+        var delay = Math.Clamp(
+            config.ActionDelayMs,
+            OmniCraftDefaults.MIN_ACTION_DELAY_MS,
+            OmniCraftDefaults.MAX_ACTION_DELAY_MS);
+        var width = MathF.Max(1f, ImGui.GetContentRegionAvail().X);
+        if (OmniControls.SliderInt(
+                id,
+                ref delay,
+                OmniCraftDefaults.MIN_ACTION_DELAY_MS,
+                OmniCraftDefaults.MAX_ACTION_DELAY_MS,
+                OmniNumberFormatter.MillisecondsFormat("%d"),
+                width))
+        {
+            config.ActionDelayMs = Math.Clamp(
+                delay,
+                OmniCraftDefaults.MIN_ACTION_DELAY_MS,
+                OmniCraftDefaults.MAX_ACTION_DELAY_MS);
+            SyncDefaults();
+        }
+
+        return ImGui.IsItemDeactivatedAfterEdit();
     }
 
     private bool DrawGoalSegmented(string id, bool compact)
