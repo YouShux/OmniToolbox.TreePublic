@@ -14,7 +14,7 @@ namespace OmniToolbox.TreePublic;
 
 /// <summary>
 ///     树树妙妙屋公开模块（无需验证即可使用）：
-///     按需配置物品百科前置插件（Navex / Artisan / AutoHook），
+///     按需配置物品百科前置插件（Navex / AutoHook），
 ///     行为与「一键切换寻路插件」一致：补齐库链、清理冲突/旧版或损坏实例、按最新版安装更新并启用。
 /// </summary>
 [ModuleApiVersion(1)]
@@ -97,7 +97,6 @@ public sealed class ItemAtlasPluginSetup
     internal bool IsPluginRequired(string internalName) => internalName.ToLowerInvariant() switch
     {
         "navex" => config.RequireNavex,
-        "artisan" => config.RequireArtisan,
         "autohook" => config.RequireAutoHook,
         _ => false
     };
@@ -109,9 +108,6 @@ public sealed class ItemAtlasPluginSetup
         {
             case "navex":
                 if (config.RequireNavex != required) { config.RequireNavex = required; changed = true; }
-                break;
-            case "artisan":
-                if (config.RequireArtisan != required) { config.RequireArtisan = required; changed = true; }
                 break;
             case "autohook":
                 if (config.RequireAutoHook != required) { config.RequireAutoHook = required; changed = true; }
@@ -192,7 +188,6 @@ public sealed class ItemAtlasPluginSetup
         config.RequireVoidNPCShop           = false;
         config.RequireAutoStore             = false;
         config.RequireNavex                 = true;
-        config.RequireArtisan               = true;
         config.RequireAutoHook              = true;
         return true;
     }
@@ -357,7 +352,6 @@ public sealed class ItemAtlasPluginSetup
         public bool RequireVoidNPCShop          = false;
         public bool RequireAutoStore            = false;
         public bool RequireNavex                = true;
-        public bool RequireArtisan              = true;
         public bool RequireAutoHook             = true;
     }
 }

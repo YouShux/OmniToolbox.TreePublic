@@ -13,9 +13,10 @@ public sealed partial class BackgroundPowerSaver
         public PowerSaveMode Mode                   = PowerSaveMode.Disable3DRender;
         public int           TargetFPS              = DEFAULT_TARGET_FPS;
         public int           ForegroundTargetFPS    = DEFAULT_FOREGROUND_TARGET_FPS;
-        public int           BackgroundDelaySeconds = DEFAULT_BACKGROUND_DELAY_SECONDS;
-        public bool          PauseDuringLoading     = true;
-        public bool          ShowBlackScreenNotice  = true;
+        public int           BackgroundDelaySeconds      = DEFAULT_BACKGROUND_DELAY_SECONDS;
+        public bool          PauseDuringLoading          = true;
+        public bool          ClearExpiredEffectsOnResume = true;
+        public bool          ShowBlackScreenNotice       = true;
         public bool          ShowDtrBar             = true;
         public bool          ShowMicroHud;
         public bool          LockMicroHud;
@@ -51,9 +52,10 @@ public sealed partial class BackgroundPowerSaver
             Mode                   = PowerSaveMode.Disable3DRender;
             TargetFPS              = DEFAULT_TARGET_FPS;
             ForegroundTargetFPS    = DEFAULT_FOREGROUND_TARGET_FPS;
-            BackgroundDelaySeconds = DEFAULT_BACKGROUND_DELAY_SECONDS;
-            PauseDuringLoading     = true;
-            ShowBlackScreenNotice  = true;
+            BackgroundDelaySeconds      = DEFAULT_BACKGROUND_DELAY_SECONDS;
+            PauseDuringLoading          = true;
+            ClearExpiredEffectsOnResume = true;
+            ShowBlackScreenNotice       = true;
             ShowDtrBar             = true;
             ShowMicroHud           = false;
             LockMicroHud           = false;

@@ -49,7 +49,6 @@ internal sealed class DalamudItemAtlasPluginBridge
     internal static readonly ItemAtlasPluginSpec[] ManagedSpecs =
     [
         new(NavexNavigation.INTERNAL_NAME, "Navex", "https://plugins.atmoomen.top/pluginmaster.json", "AtmoOmen 源", DetectLegacyVnavmeshCN: true),
-        new("Artisan", "Artisan", "https://love.puni.sh/ment.json", "Puni.sh 源"),
         new("AutoHook", "AutoHook", "https://love.puni.sh/ment.json", "Puni.sh 源")
     ];
 

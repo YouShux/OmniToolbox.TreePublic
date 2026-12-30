@@ -97,43 +97,43 @@ public sealed partial class BackgroundPowerSaver
         Vector2 helpSize
     )
     {
+        var changed = false;
+        changed |= DrawToggleOptionsRow(helpSpacing, helpSize);
+        changed |= DrawFrameRateSlidersRow(helpSpacing, helpSize);
+        return changed;
+    }
+
+    private bool DrawToggleOptionsRow
+    (
+        float   helpSpacing,
+        Vector2 helpSize
+    )
+    {
         var loadingLabel = Text("PauseDuringLoading");
+        var clearEffectsLabel = Text("ClearExpiredEffectsOnResume");
         var noticeLabel = Text("ShowBlackScreenNotice");
         var dtrLabel = Text("ShowDtrBar");
-        var fgFPSLabel = Text("ForegroundTargetFPS");
-        var fpsLabel = Text("TargetFPS");
-        var delayLabel = Text("BackgroundDelay");
-        var sliderWidth = OmniTheme.Scale(140f);
-        var controlHeight = ImGui.GetFrameHeight();
 
         var loadingSize = OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(loadingLabel), helpSize], helpSpacing);
+        var clearEffectsSize = OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(clearEffectsLabel), helpSize], helpSpacing);
         var noticeSize = OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(noticeLabel), helpSize], helpSpacing);
         var dtrSize = OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(dtrLabel), helpSize], helpSpacing);
-        var fgFPSSize = OmniControls.MeasureGroup(
-            [OmniTextMeasurements.Measure(fgFPSLabel), new Vector2(sliderWidth, controlHeight), helpSize],
-            helpSpacing);
-        var fpsSize = OmniControls.MeasureGroup(
-            [OmniTextMeasurements.Measure(fpsLabel), new Vector2(sliderWidth, controlHeight), helpSize],
-            helpSpacing);
-        var delaySize = OmniControls.MeasureGroup(
-            [OmniTextMeasurements.Measure(delayLabel), new Vector2(sliderWidth, controlHeight), helpSize],
-            helpSpacing);
 
         using var table = OmniControls.SettingsTable(
-            "##bgPowerSaverOptions",
-            [loadingSize, noticeSize, dtrSize, fgFPSSize, fpsSize, delaySize],
-            ["##loading", "##notice", "##dtrBar", "##foregroundTargetFPS", "##targetFPS", "##backgroundDelay"],
+            "##bgPowerSaverToggles",
+            [loadingSize, clearEffectsSize, noticeSize, dtrSize],
+            ["##loading", "##clearEffects", "##notice", "##dtrBar"],
             flags: ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX,
-            columnsPerRow: 3);
+            columnsPerRow: 4);
         if (!table)
         {
             return false;
         }
 
         var changed = false;
+        var disable3DOnly = config.Mode != PowerSaveMode.Disable3DRender;
         ImGui.TableNextRow();
 
-        // 1. 过图加载时临时放宽
         ImGui.TableNextColumn();
         using (ImRaii.Group())
         {
@@ -142,9 +142,17 @@ public sealed partial class BackgroundPowerSaver
             OmniControls.HelpIcon(Text("PauseDuringLoading.Help"), referenceText: loadingLabel);
         }
 
-        // 2. 黑屏时显示省电提示条（仅极速省电模式可切换）
         ImGui.TableNextColumn();
-        using (ImRaii.Disabled(config.Mode != PowerSaveMode.Disable3DRender))
+        using (ImRaii.Disabled(disable3DOnly))
+        using (ImRaii.Group())
+        {
+            changed |= OmniControls.Checkbox(clearEffectsLabel, ref config.ClearExpiredEffectsOnResume);
+            ImGui.SameLine(0f, helpSpacing);
+            OmniControls.HelpIcon(Text("ClearExpiredEffectsOnResume.Help"), referenceText: clearEffectsLabel);
+        }
+
+        ImGui.TableNextColumn();
+        using (ImRaii.Disabled(disable3DOnly))
         using (ImRaii.Group())
         {
             changed |= OmniControls.Checkbox(noticeLabel, ref config.ShowBlackScreenNotice);
@@ -152,7 +160,6 @@ public sealed partial class BackgroundPowerSaver
             OmniControls.HelpIcon(Text("ShowBlackScreenNotice.Help"), referenceText: noticeLabel);
         }
 
-        // 3. 显示 DTR 信息栏
         ImGui.TableNextColumn();
         using (ImRaii.Group())
         {
@@ -166,7 +173,45 @@ public sealed partial class BackgroundPowerSaver
             OmniControls.HelpIcon(Text("ShowDtrBar.Help"), referenceText: dtrLabel);
         }
 
-        // 4. 前台帧率限制（0 到当前显示器刷新率，默认 0 = 不限制，最右 = 无限制）
+        return changed;
+    }
+
+    private bool DrawFrameRateSlidersRow
+    (
+        float   helpSpacing,
+        Vector2 helpSize
+    )
+    {
+        var fgFPSLabel = Text("ForegroundTargetFPS");
+        var fpsLabel = Text("TargetFPS");
+        var delayLabel = Text("BackgroundDelay");
+        var sliderWidth = OmniTheme.Scale(140f);
+        var controlHeight = ImGui.GetFrameHeight();
+
+        var fgFPSSize = OmniControls.MeasureGroup(
+            [OmniTextMeasurements.Measure(fgFPSLabel), new Vector2(sliderWidth, controlHeight), helpSize],
+            helpSpacing);
+        var fpsSize = OmniControls.MeasureGroup(
+            [OmniTextMeasurements.Measure(fpsLabel), new Vector2(sliderWidth, controlHeight), helpSize],
+            helpSpacing);
+        var delaySize = OmniControls.MeasureGroup(
+            [OmniTextMeasurements.Measure(delayLabel), new Vector2(sliderWidth, controlHeight), helpSize],
+            helpSpacing);
+
+        using var table = OmniControls.SettingsTable(
+            "##bgPowerSaverSliders",
+            [fgFPSSize, fpsSize, delaySize],
+            ["##foregroundTargetFPS", "##targetFPS", "##backgroundDelay"],
+            flags: ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX,
+            columnsPerRow: 3);
+        if (!table)
+        {
+            return false;
+        }
+
+        var changed = false;
+        ImGui.TableNextRow();
+
         ImGui.TableNextColumn();
         using (ImRaii.Group())
         {
@@ -180,7 +225,6 @@ public sealed partial class BackgroundPowerSaver
             OmniControls.HelpIcon(Text("ForegroundTargetFPS.Help"), referenceText: fgFPSLabel);
         }
 
-        // 5. 后台帧率限制（15-40 FPS 滑块，默认 30 FPS；选择建议收纳在帮助图标中）
         ImGui.TableNextColumn();
         using (ImRaii.Group())
         {
@@ -200,7 +244,6 @@ public sealed partial class BackgroundPowerSaver
             OmniControls.HelpIcon(Text("TargetFPS.Help"), referenceText: fpsLabel);
         }
 
-        // 6. 后台触发延迟（0-60 秒滑块，默认 15 秒；0 = 立即生效）
         ImGui.TableNextColumn();
         using (ImRaii.Group())
         {

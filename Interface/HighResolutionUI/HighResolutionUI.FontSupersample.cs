@@ -72,6 +72,9 @@ public sealed unsafe partial class HighResolutionUI
     [ThreadStatic]
     private static int fontSupersampleSuspendDepth;
 
+    [ThreadStatic]
+    private static bool fontSupersamplePromotedInCall;
+
     private FontRendererLayout fontRendererLayout = FontRendererLayout.Default7x;
     private bool               fontSupersampleChineseArch;
     private byte               suspendedFontRendererReadyMask;
@@ -114,8 +117,7 @@ public sealed unsafe partial class HighResolutionUI
         }
 
         // 高档字库（36px 48/36 = 1.3333）与小档字库（14px 19/14 = 1.3571、12px 17/12 = 1.4167）行高比不同，
-        // 测量阶段若直接升档会导致 GetTextDrawSize 截断少 1px（如 SelectString 高度 231→230、215→214），
-        // 进而在依赖原版布局尺寸的窗口或第三方模块中触发高度失配与文本溢出；仅在测量调用期间挂起升档。
+        // 测量宽度须跟随实际绘制所用的升档字库以保持行内图标与选区对齐，高度则在触发升档时取原生档位下限避免截断少 1px。
         if (AtkTextNodeGetTextDrawSizeHook is null)
         {
             var drawSizeAddr = AtkTextNode.Addresses.GetTextDrawSize.Value;
@@ -185,27 +187,84 @@ public sealed unsafe partial class HighResolutionUI
         byte         considerScale
     )
     {
-        fontSupersampleSuspendDepth++;
+        if (!IsEnabled || pendingFontCacheRefresh || fontSupersampleSuspendDepth > 0 || node == null)
+        {
+            AtkTextNodeGetTextDrawSizeHook!.Original(node, outWidth, outHeight, text, start, end, considerScale);
+            return;
+        }
+
+        var previousPromoted = fontSupersamplePromotedInCall;
+        fontSupersamplePromotedInCall = false;
         try
         {
             AtkTextNodeGetTextDrawSizeHook!.Original(node, outWidth, outHeight, text, start, end, considerScale);
+            if (!fontSupersamplePromotedInCall || outHeight == null)
+            {
+                return;
+            }
+
+            ushort nativeWidth = 0;
+            ushort nativeHeight = 0;
+            fontSupersampleSuspendDepth++;
+            try
+            {
+                AtkTextNodeGetTextDrawSizeHook.Original(node, &nativeWidth, &nativeHeight, text, start, end, considerScale);
+            }
+            finally
+            {
+                fontSupersampleSuspendDepth--;
+            }
+
+            if (nativeHeight > *outHeight)
+            {
+                *outHeight = nativeHeight;
+            }
         }
         finally
         {
-            fontSupersampleSuspendDepth--;
+            fontSupersamplePromotedInCall = previousPromoted;
         }
     }
 
     private void AtkTextNodeResizeNodeForCurrentTextDetour(AtkTextNode* node)
     {
-        fontSupersampleSuspendDepth++;
+        if (!IsEnabled || pendingFontCacheRefresh || fontSupersampleSuspendDepth > 0 || node == null)
+        {
+            AtkTextNodeResizeNodeForCurrentTextHook!.Original(node);
+            return;
+        }
+
+        var previousPromoted = fontSupersamplePromotedInCall;
+        fontSupersamplePromotedInCall = false;
         try
         {
             AtkTextNodeResizeNodeForCurrentTextHook!.Original(node);
+            if (!fontSupersamplePromotedInCall)
+            {
+                return;
+            }
+
+            var supersampledWidth = node->AtkResNode.Width;
+            var supersampledHeight = node->AtkResNode.Height;
+            fontSupersampleSuspendDepth++;
+            try
+            {
+                AtkTextNodeResizeNodeForCurrentTextHook.Original(node);
+            }
+            finally
+            {
+                fontSupersampleSuspendDepth--;
+            }
+
+            node->AtkResNode.Width = supersampledWidth;
+            if (supersampledHeight > node->AtkResNode.Height)
+            {
+                node->AtkResNode.Height = supersampledHeight;
+            }
         }
         finally
         {
-            fontSupersampleSuspendDepth--;
+            fontSupersamplePromotedInCall = previousPromoted;
         }
     }
 
@@ -240,6 +299,7 @@ public sealed unsafe partial class HighResolutionUI
                 {
                     *(byte**)(fontRenderer + layout.CachedFontOff) = targetFont;
                     *(float*)(fontRenderer + layout.CachedSizeOff) = effectiveSize;
+                    fontSupersamplePromotedInCall = true;
                     return (nint)targetFont;
                 }
             }

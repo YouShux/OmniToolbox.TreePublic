@@ -1,13 +1,12 @@
 using System.Globalization;
-using OmniToolbox.Game.IPC;
+using OmniToolbox.Game.Crafting;
+using OmniToolbox.Game.Crafting.SirenCraft;
 
 namespace OmniToolbox.TreePublic;
 
 public sealed partial class AutoIshgardRestoration
 {
-    private ArtisanIPC.StopRequestState artisanStopState;
-
-    private bool artisanStartedByModule;
+    private bool craftStartedByModule;
 
     private int craftCycleStartingItemCount;
 
@@ -26,59 +25,57 @@ public sealed partial class AutoIshgardRestoration
             return;
         }
 
-        if (!ArtisanIPC.IsAvailable())
+        if (!OmniCraftService.IsAvailable)
         {
             FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ArtisanUnavailable"));
             return;
         }
 
-        if (ArtisanIPC.IsBusy())
+        if (OmniCraftService.IsBusy)
         {
             FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ArtisanBusy"));
             return;
         }
 
-        if (!artisanStopState.CaptureAndClear())
-        {
-            FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ArtisanUnavailable"));
-            return;
-        }
-
         craftCycleStartingItemCount = snapshot.ItemCount;
-        if (!ArtisanIPC.TryCraftItem((ushort)recipe.RecipeID, 9999))
+        var craftRequest = new OmniCraftRequest
+        {
+            RecipeID                  = recipe.RecipeID,
+            Count                     = 9999,
+            Goal                      = CraftGoal.Best,
+            RequireHQ                 = false,
+            HQMaterialPolicy          = CraftHQMaterialPolicy.AutoMinimal,
+            SpecialistPolicy          = CraftSpecialistPolicy.ExpertOnly,
+            Owner                     = nameof(AutoIshgardRestoration),
+            ShouldStopBeforeNextCraft = () => ShouldStop(ReadInventory(recipe.ItemID), ReadSkybuildersScrips(), out _)
+        };
+        if (!OmniCraftService.TryStart(craftRequest, out _))
         {
             FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ArtisanUnavailable"));
             return;
         }
 
-        artisanStartedByModule = true;
+        craftStartedByModule = true;
         EnterPhase(AutomationPhase.WaitArtisanStart);
         status = string.Format(CultureInfo.InvariantCulture, OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ArtisanStarting"), reason, recipe.ItemName);
     }
 
     private void RequestArtisanStop()
     {
-        if (!artisanStartedByModule)
+        if (!craftStartedByModule)
         {
             return;
         }
 
-        artisanStopState.RequestStop();
+        OmniCraftService.RequestStop();
     }
 
-    private void CompleteArtisanCycle()
-    {
-        artisanStartedByModule = false;
-        artisanStopState.Restore();
-    }
+    private void CompleteArtisanCycle() =>
+        craftStartedByModule = false;
 
     private void StopOwnedArtisan()
     {
         RequestArtisanStop();
-        artisanStartedByModule = false;
-        if (!ArtisanIPC.IsBusyOrUnknown())
-        {
-            artisanStopState.Restore();
-        }
+        craftStartedByModule = false;
     }
 }

@@ -1,6 +1,6 @@
 using System.Globalization;
 using Dalamud.Plugin.Services;
-using OmniToolbox.Game.IPC;
+using OmniToolbox.Game.Crafting;
 
 namespace OmniToolbox.TreePublic;
 
@@ -69,13 +69,13 @@ public sealed partial class AutoIshgardRestoration
             return;
         }
 
-        if (!ArtisanIPC.IsAvailable())
+        if (!OmniCraftService.IsAvailable)
         {
             Fail(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ArtisanUnavailable"));
             return;
         }
 
-        if (ArtisanIPC.IsBusy())
+        if (OmniCraftService.IsBusy)
         {
             Fail(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.ArtisanBusy"));
             return;
@@ -217,7 +217,7 @@ public sealed partial class AutoIshgardRestoration
             EnterPhase(AutomationPhase.WaitArtisanStop);
             status = string.Format(CultureInfo.InvariantCulture, OmniLoc.Get(this, "Feature.AutoIshgardRestoration.WaitingForArtisanStop"), reason);
         }
-        else if (ArtisanIPC.IsBusy())
+        else if (OmniCraftService.IsBusy)
         {
             EnterPhase(AutomationPhase.Crafting);
             status = string.Format(CultureInfo.InvariantCulture, OmniLoc.Get(this, "Feature.AutoIshgardRestoration.ArtisanCrafting"), recipe.ItemName);
@@ -241,7 +241,7 @@ public sealed partial class AutoIshgardRestoration
             EnterPhase(AutomationPhase.WaitArtisanStop);
             status = string.Format(CultureInfo.InvariantCulture, OmniLoc.Get(this, "Feature.AutoIshgardRestoration.WaitingForArtisanStop"), reason);
         }
-        else if (ArtisanIPC.TryGetIsBusy(out var isBusy) && !isBusy)
+        else if (!OmniCraftService.IsBusy)
         {
             CompleteArtisanCycle();
             if (snapshot.ItemCount > craftCycleStartingItemCount)
@@ -253,7 +253,7 @@ public sealed partial class AutoIshgardRestoration
 
     private void DriveWaitArtisanStop()
     {
-        if (ArtisanIPC.TryGetIsBusy(out var isBusy) && !isBusy)
+        if (!OmniCraftService.IsBusy)
         {
             CompleteArtisanCycle();
             BeginSubmission(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.ArtisanStopped"));

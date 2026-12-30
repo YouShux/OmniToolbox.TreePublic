@@ -52,6 +52,8 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             ["Feature.BackgroundPowerSaver.BackgroundDelay.Immediate"] = "Feature.BackgroundPowerSaver.BackgroundDelay.Immediate",
             ["Feature.BackgroundPowerSaver.PauseDuringLoading"] = "Feature.BackgroundPowerSaver.PauseDuringLoading",
             ["Feature.BackgroundPowerSaver.PauseDuringLoading.Help"] = "Feature.BackgroundPowerSaver.PauseDuringLoading.Help",
+            ["Feature.BackgroundPowerSaver.ClearExpiredEffectsOnResume"] = "Feature.BackgroundPowerSaver.ClearExpiredEffectsOnResume",
+            ["Feature.BackgroundPowerSaver.ClearExpiredEffectsOnResume.Help"] = "Feature.BackgroundPowerSaver.ClearExpiredEffectsOnResume.Help",
             ["Feature.BackgroundPowerSaver.ShowBlackScreenNotice"] = "Feature.BackgroundPowerSaver.ShowBlackScreenNotice",
             ["Feature.BackgroundPowerSaver.ShowBlackScreenNotice.Help"] = "Feature.BackgroundPowerSaver.ShowBlackScreenNotice.Help",
             ["Feature.BackgroundPowerSaver.ShowDtrBar"] = "Feature.BackgroundPowerSaver.ShowDtrBar",
@@ -133,6 +135,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         backgroundEnteredTick         = null;
         nextRefreshRateCheckTick      = 0L;
         lastToneSyncState             = default;
+        ResetResumeEffectCleanupState();
         _ = GetMonitorRefreshHz();
 
         activation.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= OnDraw);
@@ -186,6 +189,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             ReleaseSharedRenderData();
             RenderManagerRenderHook = null;
             lastToneSyncState       = default;
+            ResetResumeEffectCleanupState();
             frameWaitHandle?.Dispose();
             frameWaitHandle            = null;
             backgroundEnteredTick      = null;
@@ -201,6 +205,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         backgroundEnteredTick      = null;
         RenderManagerRenderHook    = null;
         lastToneSyncState          = default;
+        ResetResumeEffectCleanupState();
 
         DisposeDtrEntry();
         telemetry?.Dispose();
@@ -794,6 +799,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             manager->Is3DRenderingDisabled = true;
         }
 
+        suppressed3DStartTick ??= Environment.TickCount64;
         MarkRenderDisableFrameProcessed();
         is3DRenderSuppressed = true;
     }
@@ -804,6 +810,8 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         {
             return;
         }
+
+        var suppressedSeconds = ConsumeSuppressedDurationSeconds();
 
         if (renderDisableRequests is not null && hasRenderDisableRequest)
         {
@@ -818,6 +826,19 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             if (manager != null && manager->Is3DRenderingDisabled)
             {
                 manager->Is3DRenderingDisabled = false;
+            }
+
+            if (config.ClearExpiredEffectsOnResume && ShouldRunResumeEffectCleanup(suppressedSeconds))
+            {
+                if (RenderManagerRenderHook is { IsEnabled: true })
+                {
+                    pendingResumeEffectCleanup     = true;
+                    pendingResumeSuppressedSeconds = suppressedSeconds;
+                }
+                else
+                {
+                    ClearExpiredEffectsAfterResume(suppressedSeconds);
+                }
             }
         }
 
@@ -845,6 +866,17 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         if (manager == null || !manager->Is3DRenderingDisabled || manager->InitializationFlags != uint.MaxValue)
         {
             lastToneSyncState = default;
+            if (manager != null && !manager->Is3DRenderingDisabled && manager->InitializationFlags == uint.MaxValue && pendingResumeEffectCleanup)
+            {
+                var elapsedSeconds = pendingResumeSuppressedSeconds;
+                pendingResumeEffectCleanup     = false;
+                pendingResumeSuppressedSeconds = 0f;
+                if (config.ClearExpiredEffectsOnResume)
+                {
+                    ClearExpiredEffectsAfterResume(elapsedSeconds);
+                }
+            }
+
             hook.Original(manager);
             return;
         }
