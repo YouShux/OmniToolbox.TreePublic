@@ -445,7 +445,7 @@ public sealed partial class AutoCraft
         var minSegW = MathF.Max(
             MeasureSegmentedMinWidth(GetGoalShortLabels()),
             MeasureSegmentedMinWidth(GetSpecialistShortLabels()));
-        var policyRowW = labelW + MathF.Max(OmniTheme.Scale(148f), minSegW);
+        var policyRowW = labelW + ImGui.GetStyle().CellPadding.X * 2f + MathF.Max(OmniTheme.Scale(148f), minSegW);
 
         return MathF.Max(MathF.Max(actionRowW, takeoverW), policyRowW);
     }
@@ -477,11 +477,18 @@ public sealed partial class AutoCraft
 
     private static float MeasureSegmentedMinWidth(ReadOnlySpan<string> labels)
     {
+        if (labels.Length == 0)
+            return 0f;
+
+        // 对齐 OmniControls.DrawOutlinedButton 实际最小宽度（文本宽 + 2*FramePadding.X 向上取整），
+        // 避免按钮在窄栏被撑宽后触发 WrapControl 折行。
+        var padX = MathF.Max(OmniTheme.Scale(14f), ImGui.GetStyle().FramePadding.X * 2f);
+        var gap = OmniTheme.Scale(4f);
         var maxItemW = 0f;
         for (var i = 0; i < labels.Length; i++)
-            maxItemW = MathF.Max(maxItemW, OmniTextMeasurements.Measure(labels[i]).X);
+            maxItemW = MathF.Max(maxItemW, MathF.Ceiling(OmniTextMeasurements.Measure(labels[i]).X + padX));
 
-        return (maxItemW + OmniTheme.Scale(12f)) * labels.Length + OmniTheme.Scale(8f);
+        return maxItemW * labels.Length + gap * (labels.Length - 1);
     }
 
     private static void DrawPolicyLabelWithHelp(string label, string helpText)
@@ -649,26 +656,26 @@ public sealed partial class AutoCraft
         var gap = OmniTheme.Scale(4f);
         var totalW = MathF.Max(1f, width);
         var segW = MathF.Floor(MathF.Max(1f, (totalW - gap * (count - 1)) / count));
-        var usedW = 0f;
+        var rowStart = ImGui.GetCursorScreenPos();
+        var xOffset = 0f;
 
         var changed = false;
         using var scope = ImRaii.PushId(id);
         for (var i = 0; i < count; i++)
         {
-            if (i > 0)
-                ImGui.SameLine(0f, gap);
-
             var itemW = i == count - 1
-                ? MathF.Max(1f, totalW - usedW)
+                ? MathF.Max(1f, totalW - xOffset)
                 : segW;
-            usedW += itemW + gap;
 
+            ImGui.SetCursorScreenPos(new Vector2(rowStart.X + xOffset, rowStart.Y));
             var selected = EqualityComparer<T>.Default.Equals(current, values[i]);
             if (OmniControls.SmallButton($"{labels[i]}##seg_{i}", selected, new Vector2(itemW, height)) && !selected)
             {
                 current = values[i];
                 changed = true;
             }
+
+            xOffset += MathF.Max(itemW, ImGui.GetItemRectSize().X) + gap;
         }
 
         return changed;
