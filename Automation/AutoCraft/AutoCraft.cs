@@ -19,7 +19,6 @@ public sealed partial class AutoCraft : OmniModuleBase, IModuleAutomation, IAuto
         public bool                  ShowRecipeNotePanel     { get; set; } = true;
         public bool                  AutoTakeoverManualCraft { get; set; }
         public CraftGoal             DefaultGoal             { get; set; } = CraftGoal.Best;
-        public CraftHQMaterialPolicy HQMaterialPolicy        { get; set; } = CraftHQMaterialPolicy.AutoMinimal;
         public CraftSpecialistPolicy SpecialistPolicy        { get; set; } = CraftSpecialistPolicy.ExpertOnly;
         public uint                  FoodItemID              { get; set; }
         public bool                  FoodIsHQ                { get; set; } = true;
@@ -45,21 +44,27 @@ public sealed partial class AutoCraft : OmniModuleBase, IModuleAutomation, IAuto
             ["Feature.AutoCraft.AutoTakeover"]            = "Feature.AutoCraft.AutoTakeover",
             ["Feature.AutoCraft.AutoTakeover.Help"]       = "Feature.AutoCraft.AutoTakeover.Help",
             ["Feature.AutoCraft.Goal"]                    = "Feature.AutoCraft.Goal",
+            ["Feature.AutoCraft.Goal.Help"]               = "Feature.AutoCraft.Goal.Help",
             ["Feature.AutoCraft.Goal.Best"]               = "Feature.AutoCraft.Goal.Best",
             ["Feature.AutoCraft.Goal.Top"]                = "Feature.AutoCraft.Goal.Top",
             ["Feature.AutoCraft.Goal.Finish"]             = "Feature.AutoCraft.Goal.Finish",
-            ["Feature.AutoCraft.HQPolicy"]                = "Feature.AutoCraft.HQPolicy",
-            ["Feature.AutoCraft.HQPolicy.AutoMinimal"]    = "Feature.AutoCraft.HQPolicy.AutoMinimal",
-            ["Feature.AutoCraft.HQPolicy.PreferNQ"]       = "Feature.AutoCraft.HQPolicy.PreferNQ",
-            ["Feature.AutoCraft.HQPolicy.MaximizeHQ"]     = "Feature.AutoCraft.HQPolicy.MaximizeHQ",
+            ["Feature.AutoCraft.Goal.Best.Short"]         = "Feature.AutoCraft.Goal.Best.Short",
+            ["Feature.AutoCraft.Goal.Top.Short"]          = "Feature.AutoCraft.Goal.Top.Short",
+            ["Feature.AutoCraft.Goal.Finish.Short"]       = "Feature.AutoCraft.Goal.Finish.Short",
             ["Feature.AutoCraft.Specialist"]              = "Feature.AutoCraft.Specialist",
+            ["Feature.AutoCraft.Specialist.Help"]         = "Feature.AutoCraft.Specialist.Help",
             ["Feature.AutoCraft.Specialist.ExpertOnly"]   = "Feature.AutoCraft.Specialist.ExpertOnly",
             ["Feature.AutoCraft.Specialist.Always"]       = "Feature.AutoCraft.Specialist.Always",
             ["Feature.AutoCraft.Specialist.Never"]        = "Feature.AutoCraft.Specialist.Never",
+            ["Feature.AutoCraft.Specialist.ExpertOnly.Short"] = "Feature.AutoCraft.Specialist.ExpertOnly.Short",
+            ["Feature.AutoCraft.Specialist.Always.Short"]     = "Feature.AutoCraft.Specialist.Always.Short",
+            ["Feature.AutoCraft.Specialist.Never.Short"]      = "Feature.AutoCraft.Specialist.Never.Short",
+            ["Feature.AutoCraft.StrategySection"]         = "Feature.AutoCraft.StrategySection",
             ["Feature.AutoCraft.Food"]                    = "Feature.AutoCraft.Food",
+            ["Feature.AutoCraft.Food.Help"]               = "Feature.AutoCraft.Food.Help",
             ["Feature.AutoCraft.Potion"]                  = "Feature.AutoCraft.Potion",
+            ["Feature.AutoCraft.Potion.Help"]             = "Feature.AutoCraft.Potion.Help",
             ["Feature.AutoCraft.ConsumableNone"]          = "Feature.AutoCraft.ConsumableNone",
-            ["Feature.AutoCraft.MissingMaterials"]        = "Feature.AutoCraft.MissingMaterials",
             ["Feature.AutoCraft.CraftableCount"]          = "Feature.AutoCraft.CraftableCount",
             ["Feature.AutoCraft.PreviewChance"]           = "Feature.AutoCraft.PreviewChance",
             ["Feature.AutoCraft.PreviewStatsLow"]         = "Feature.AutoCraft.PreviewStatsLow",
@@ -151,7 +156,6 @@ public sealed partial class AutoCraft : OmniModuleBase, IModuleAutomation, IAuto
         config.ShowRecipeNotePanel     = defaults.ShowRecipeNotePanel;
         config.AutoTakeoverManualCraft = defaults.AutoTakeoverManualCraft;
         config.DefaultGoal             = defaults.DefaultGoal;
-        config.HQMaterialPolicy        = defaults.HQMaterialPolicy;
         config.SpecialistPolicy        = defaults.SpecialistPolicy;
         config.FoodItemID              = defaults.FoodItemID;
         config.FoodIsHQ                = defaults.FoodIsHQ;
@@ -241,7 +245,7 @@ public sealed partial class AutoCraft : OmniModuleBase, IModuleAutomation, IAuto
     {
         var defaults = OmniCraftService.Defaults;
         defaults.DefaultGoal             = config.DefaultGoal;
-        defaults.HQMaterialPolicy        = config.HQMaterialPolicy;
+        defaults.HQMaterialPolicy        = CraftHQMaterialPolicy.AutoMinimal;
         defaults.SpecialistPolicy        = config.SpecialistPolicy;
         defaults.FoodItemID              = config.FoodItemID;
         defaults.FoodIsHQ                = config.FoodIsHQ;
