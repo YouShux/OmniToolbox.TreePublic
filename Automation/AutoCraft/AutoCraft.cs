@@ -75,6 +75,8 @@ public sealed partial class AutoCraft : OmniModuleBase, IModuleAutomation, IAuto
             ["Feature.AutoCraft.NoRecipeSelected"]        = "Feature.AutoCraft.NoRecipeSelected",
             ["Feature.AutoCraft.StatusRunning"]           = "Feature.AutoCraft.StatusRunning",
             ["Feature.AutoCraft.StatusManualTakeover"]    = "Feature.AutoCraft.StatusManualTakeover",
+            ["Feature.AutoCraft.PanelStatusRunning"]      = "Feature.AutoCraft.PanelStatusRunning",
+            ["Feature.AutoCraft.PanelStatusManualTakeover"] = "Feature.AutoCraft.PanelStatusManualTakeover",
             ["Feature.AutoCraft.StatusStopping"]          = "Feature.AutoCraft.StatusStopping",
             ["Feature.AutoCraft.ResultSummary"]           = "Feature.AutoCraft.ResultSummary",
             ["Feature.AutoCraft.ResultFailed"]            = "Feature.AutoCraft.ResultFailed"
@@ -283,6 +285,31 @@ public sealed partial class AutoCraft : OmniModuleBase, IModuleAutomation, IAuto
             snap.CompletedCount,
             snap.TargetCount,
             Math.Clamp((int)MathF.Round(snap.LastChance * 100f), 0, 100));
+    }
+
+    private string FormatPanelStatus(OmniCraftSnapshot snap)
+    {
+        if (!snap.IsBusy)
+            return string.Empty;
+        if (snap.IsStopping)
+            return OmniLoc.Get(this, "Feature.AutoCraft.StatusStopping");
+
+        var pct = Math.Clamp((int)MathF.Round(snap.LastChance * 100f), 0, 100);
+        if (snap.IsManualTakeover)
+        {
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                OmniLoc.Get(this, "Feature.AutoCraft.PanelStatusManualTakeover"),
+                snap.CurrentStep,
+                pct);
+        }
+
+        return string.Format(
+            CultureInfo.InvariantCulture,
+            OmniLoc.Get(this, "Feature.AutoCraft.PanelStatusRunning"),
+            snap.CompletedCount,
+            snap.TargetCount,
+            pct);
     }
 
     private static bool TryParseStartArguments

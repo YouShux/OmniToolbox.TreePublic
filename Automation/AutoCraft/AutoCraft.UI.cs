@@ -13,7 +13,7 @@ namespace OmniToolbox.TreePublic;
 public sealed partial class AutoCraft
 {
     private const string PANEL_WINDOW_ID       = "###OmniAutoCraftPanel";
-    private const float  PANEL_WIDTH           = 288f;
+    private const float  PANEL_WIDTH           = 304f;
     private const long   CONSUMABLE_REFRESH_MS = 1_000;
 
     private static readonly string HQSymbol = ((char)SeIconChar.HighQuality).ToString();
@@ -201,15 +201,14 @@ public sealed partial class AutoCraft
             DrawRecipeHeader(note, snapshot, contentWidth);
         }
 
-        OmniControls.VerticalGap(OmniTheme.Scale(4f));
+        OmniControls.VerticalGap(OmniTheme.Scale(6f));
         var autoTakeoverLabel = OmniLoc.Get(this, "Feature.AutoCraft.AutoTakeover");
         var takeover = config.AutoTakeoverManualCraft;
-        if (DrawToggleRow(
-                "##panelAutoTakeover",
-                autoTakeoverLabel,
-                OmniLoc.Get(this, "Feature.AutoCraft.AutoTakeover.Help"),
+        if (OmniControls.CheckboxWithHelp(
+                $"{autoTakeoverLabel}##panelAutoTakeover",
                 ref takeover,
-                contentWidth))
+                OmniLoc.Get(this, "Feature.AutoCraft.AutoTakeover.Help"),
+                autoTakeoverLabel))
         {
             config.AutoTakeoverManualCraft = takeover;
             OmniCraftService.SetManualTakeoverEnabled(takeover);
@@ -218,19 +217,17 @@ public sealed partial class AutoCraft
 
         if (note.RecipeID != 0)
         {
-            OmniControls.VerticalGap(OmniTheme.Scale(4f));
+            OmniControls.VerticalGap(OmniTheme.Scale(6f));
             DrawActionDeck(note, snapshot, contentWidth, prereqFailure is not null);
         }
 
         OmniControls.VerticalGap(OmniTheme.Scale(6f));
-        ImGui.Separator();
-        OmniControls.VerticalGap(OmniTheme.Scale(4f));
 
         // 策略设置折叠栏统一收纳食物、药品、品质目标与能工巧匠图纸。
         var strategyLabel = OmniLoc.Get(this, "Feature.AutoCraft.StrategySection");
         if (OmniControls.CollapsingHeader($"{strategyLabel}##acStrategyDrawer"))
         {
-            OmniControls.VerticalGap(OmniTheme.Scale(4f));
+            OmniControls.VerticalGap(OmniTheme.Scale(6f));
             changed |= DrawPolicySelectors("##panelPolicyTable", twoPerRow: false, compact: true);
         }
 
@@ -250,33 +247,49 @@ public sealed partial class AutoCraft
         float                  contentWidth
     )
     {
-        var iconSize = OmniTheme.Scale(30f);
-        var gap = OmniTheme.Scale(8f);
-        var startPos = ImGui.GetCursorScreenPos();
-        var textWidth = contentWidth;
+        var lineH = ImGui.GetTextLineHeight();
+        var lineGap = OmniTheme.Scale(3f);
+        var textBlockH = lineH * 2f + lineGap;
+        var iconSize = MathF.Round(MathF.Max(OmniTheme.Scale(42f), textBlockH));
+        var padX = OmniTheme.Scale(8f);
+        var padY = OmniTheme.Scale(7f);
+        var gap = OmniTheme.Scale(9f);
+        var cardH = MathF.Ceiling(MathF.Max(iconSize, textBlockH) + padY * 2f);
+        var cardPos = ImGui.GetCursorScreenPos();
+        var cardSize = new Vector2(MathF.Max(1f, contentWidth), cardH);
+        var drawList = ImGui.GetWindowDrawList();
+
+        OmniControls.DrawCardBackground(cardPos, cardSize, active: false, hoverProgress: 0f, framedBorder: true);
+
+        var isCraftingHQ = snapshot.IsBusy
+            ? snapshot.TargetHQ
+            : note.CanHQ && config.DefaultGoal != CraftGoal.Finish;
+
+        var textX = cardPos.X + padX;
+        var textWidth = MathF.Max(1f, cardSize.X - padX * 2f);
         if (note.IconID != 0)
         {
-            ImGui.Dummy(new Vector2(iconSize, iconSize));
-            FramedGameIcon.Draw(note.IconID, startPos, new Vector2(iconSize), itemID: note.ResultItemID);
-            ImGui.SameLine(0f, gap);
-            textWidth = MathF.Max(1f, contentWidth - iconSize - gap);
+            var iconPos = new Vector2(cardPos.X + padX, MathF.Round(cardPos.Y + (cardH - iconSize) * 0.5f));
+            FramedGameIcon.Draw(drawList, note.IconID, iconPos, new Vector2(iconSize), itemHQ: isCraftingHQ, itemID: note.ResultItemID);
+            textX     = iconPos.X + iconSize + gap;
+            textWidth = MathF.Max(1f, cardPos.X + cardSize.X - padX - textX);
         }
 
-        ImGui.BeginGroup();
         var title = string.IsNullOrEmpty(note.ItemName) ? $"#{note.RecipeID}" : note.ItemName;
-        DrawSingleLineClippedText(title, textWidth, OmniTheme.Tokens.Text);
-
+        string subText;
+        Vector4 subColor;
         if (snapshot.IsBusy)
         {
-            DrawSingleLineClippedText(FormatAutomationState(), textWidth, OmniTheme.ControlAccent);
+            subText  = FormatPanelStatus(snapshot);
+            subColor = snapshot.IsStopping ? OmniTheme.Tokens.Warning : OmniTheme.ControlAccent;
         }
         else
         {
-            var subText = string.Format(
+            subText = string.Format(
                 CultureInfo.InvariantCulture,
                 OmniLoc.Get(this, "Feature.AutoCraft.CraftableCount"),
                 note.MaxCraftable);
-            var subColor = note.MaxCraftable > 0
+            subColor = note.MaxCraftable > 0
                 ? OmniTheme.Tokens.Text with { W = 0.72f }
                 : OmniTheme.Tokens.Warning;
 
@@ -305,11 +318,34 @@ public sealed partial class AutoCraft
                     subColor = pct >= 95 ? OmniTheme.Tokens.Success : (pct >= 70 ? OmniTheme.Tokens.Warning : OmniTheme.Tokens.Error);
                 }
             }
-
-            DrawSingleLineClippedText(subText, textWidth, subColor);
         }
 
-        ImGui.EndGroup();
+        var titleClipped = EllipsizeText(title, textWidth);
+        var subClipped = EllipsizeText(subText, textWidth);
+        var titleY = MathF.Round(cardPos.Y + (cardH - textBlockH) * 0.5f);
+        var subY = MathF.Round(titleY + lineH + lineGap);
+
+        drawList.AddText(new Vector2(textX, titleY), OmniTheme.Color(OmniTheme.Tokens.Text), titleClipped);
+        drawList.AddText(new Vector2(textX, subY), OmniTheme.Color(subColor), subClipped);
+
+        var titleTruncated = !string.Equals(titleClipped, title, StringComparison.Ordinal);
+        var subTruncated = !string.Equals(subClipped, subText, StringComparison.Ordinal);
+
+        ImGui.SetCursorScreenPos(cardPos);
+        ImGui.Dummy(cardSize);
+        if ((titleTruncated || subTruncated) && ImGui.IsItemHovered())
+        {
+            OmniControls.HelpTooltip(() =>
+            {
+                if (titleTruncated)
+                    ImGui.TextUnformatted(title);
+                if (subTruncated)
+                {
+                    using (ImRaii.PushColor(ImGuiCol.Text, subColor))
+                        ImGui.TextUnformatted(subText);
+                }
+            });
+        }
     }
 
     private void DrawActionDeck
@@ -327,9 +363,8 @@ public sealed partial class AutoCraft
         {
             if (!snapshot.IsManualTakeover && snapshot.TargetCount > 1)
             {
-                var ratio = Math.Clamp(snapshot.CompletedCount / (float)snapshot.TargetCount, 0f, 1f);
-                DrawSlimProgressBar(contentWidth, ratio);
-                OmniControls.VerticalGap(OmniTheme.Scale(4f));
+                DrawOmniProgressRow(contentWidth, snapshot.CompletedCount, snapshot.TargetCount);
+                OmniControls.VerticalGap(OmniTheme.Scale(6f));
             }
 
             var stopLabel = OmniLoc.Get(this, "Feature.AutoCraft.CraftStop");
@@ -399,9 +434,8 @@ public sealed partial class AutoCraft
             note.MaxCraftable);
         var actionRowW = steppedTotalW + gap + OmniControls.CompactButtonSize(allLabel).X;
 
-        var takeoverW = OmniTextMeasurements.Measure(OmniLoc.Get(this, "Feature.AutoCraft.AutoTakeover")).X +
-                        OmniTheme.Scale(4f) + OmniControls.HelpIconSize().X +
-                        OmniTheme.Scale(12f) + OmniTheme.Scale(34f);
+        var takeoverLabel = OmniLoc.Get(this, "Feature.AutoCraft.AutoTakeover");
+        var takeoverW = OmniControls.MeasureCheckbox(takeoverLabel).X + OmniTheme.Scale(4f) + OmniControls.HelpIconSize().X;
 
         var labelW = MeasurePolicyLabelWidth(
             OmniLoc.Get(this, "Feature.AutoCraft.Food"),
@@ -612,159 +646,32 @@ public sealed partial class AutoCraft
             return false;
 
         var height = MathF.Max(OmniTheme.SmallButtonSize().Y, ImGui.GetFrameHeight());
-        var pos = ImGui.GetCursorScreenPos();
-        var size = new Vector2(MathF.Max(1f, width), height);
-        var drawList = ImGui.GetWindowDrawList();
-        var radius = OmniTheme.Scale(OmniTheme.Tokens.ButtonRadius);
-        var border = OmniTheme.BorderThickness();
-        var inset = OmniTheme.Scale(2f);
-        var segGap = OmniTheme.Scale(2f);
-
-        drawList.AddRectFilled(
-            pos,
-            pos + size,
-            OmniTheme.Color(OmniTheme.InputBackground),
-            radius,
-            ImDrawFlags.RoundCornersAll);
-        drawList.AddRect(
-            pos,
-            pos + size,
-            OmniTheme.Color(OmniTheme.Tokens.Border),
-            radius,
-            ImDrawFlags.RoundCornersAll,
-            border);
-
-        var innerW = MathF.Max(1f, size.X - inset * 2f - segGap * (count - 1));
-        var segW = innerW / count;
-        var segH = MathF.Max(1f, size.Y - inset * 2f);
-        var innerRadius = MathF.Max(1f, radius - inset * 0.5f);
+        var gap = OmniTheme.Scale(4f);
+        var totalW = MathF.Max(1f, width);
+        var segW = MathF.Floor(MathF.Max(1f, (totalW - gap * (count - 1)) / count));
+        var usedW = 0f;
 
         var changed = false;
         using var scope = ImRaii.PushId(id);
         for (var i = 0; i < count; i++)
         {
-            var segMin = new Vector2(pos.X + inset + i * (segW + segGap), pos.Y + inset);
-            var segMax = new Vector2(
-                i == count - 1 ? pos.X + size.X - inset : segMin.X + segW,
-                segMin.Y + segH);
-            var segSize = segMax - segMin;
+            if (i > 0)
+                ImGui.SameLine(0f, gap);
 
-            ImGui.SetCursorScreenPos(segMin);
-            var clicked = ImGui.InvisibleButton($"##seg_{i}", segSize);
-            var hovered = ImGui.IsItemHovered();
-            var active = ImGui.IsItemActive();
+            var itemW = i == count - 1
+                ? MathF.Max(1f, totalW - usedW)
+                : segW;
+            usedW += itemW + gap;
+
             var selected = EqualityComparer<T>.Default.Equals(current, values[i]);
-
-            if (selected)
-            {
-                drawList.AddRectFilled(
-                    segMin,
-                    segMax,
-                    OmniTheme.Color(OmniTheme.SelectedButtonFill),
-                    innerRadius,
-                    ImDrawFlags.RoundCornersAll);
-                drawList.AddRect(
-                    segMin,
-                    segMax,
-                    OmniTheme.Color(OmniTheme.SelectedBorderColor),
-                    innerRadius,
-                    ImDrawFlags.RoundCornersAll,
-                    border);
-            }
-            else if (active || hovered)
-            {
-                drawList.AddRectFilled(
-                    segMin,
-                    segMax,
-                    OmniTheme.Color(active ? OmniTheme.ActiveBackground : OmniTheme.HoverBackground),
-                    innerRadius,
-                    ImDrawFlags.RoundCornersAll);
-            }
-
-            var text = labels[i];
-            var textSize = OmniTextMeasurements.Measure(text);
-            var textPos = new Vector2(
-                segMin.X + MathF.Max(0f, (segSize.X - textSize.X) * 0.5f),
-                segMin.Y + MathF.Max(0f, (segSize.Y - textSize.Y) * 0.5f));
-            var textColor = selected
-                ? OmniTheme.Tokens.Text
-                : OmniTheme.Tokens.Text with { W = hovered ? 0.95f : 0.72f };
-            drawList.PushClipRect(segMin, segMax, true);
-            drawList.AddText(textPos, OmniTheme.Color(textColor), text);
-            drawList.PopClipRect();
-
-            if (clicked && !selected)
+            if (OmniControls.SmallButton($"{labels[i]}##seg_{i}", selected, new Vector2(itemW, height)) && !selected)
             {
                 current = values[i];
                 changed = true;
             }
         }
 
-        ImGui.SetCursorScreenPos(pos);
-        ImGui.Dummy(size);
         return changed;
-    }
-
-    private static bool DrawToggleRow
-    (
-        string   id,
-        string   label,
-        string   helpText,
-        ref bool value,
-        float    contentWidth
-    )
-    {
-        var switchW = OmniTheme.Scale(34f);
-        var switchH = OmniTheme.Scale(18f);
-        var rowH = MathF.Max(ImGui.GetFrameHeight(), switchH);
-        var rowPos = ImGui.GetCursorScreenPos();
-
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextUnformatted(label);
-        ImGui.SameLine(0f, OmniTheme.Scale(4f));
-        OmniControls.HelpIcon(helpText, referenceText: label);
-
-        var switchPos = new Vector2(
-            rowPos.X + MathF.Max(0f, contentWidth - switchW),
-            rowPos.Y);
-        ImGui.SetCursorScreenPos(switchPos);
-        var clicked = ImGui.InvisibleButton(id, new Vector2(switchW, rowH));
-        var hovered = ImGui.IsItemHovered();
-        if (clicked)
-            value = !value;
-
-        var drawList = ImGui.GetWindowDrawList();
-        var trackPos = new Vector2(switchPos.X, rowPos.Y + MathF.Max(0f, (rowH - switchH) * 0.5f));
-        var radius = switchH * 0.5f;
-        var trackColor = value
-            ? OmniTheme.ControlAccent with { W = hovered ? 0.92f : 0.80f }
-            : (hovered ? OmniTheme.HoverBackground : OmniTheme.InputBackground);
-        var borderColor = value ? OmniTheme.SelectedBorderColor : OmniTheme.Tokens.Border;
-
-        drawList.AddRectFilled(
-            trackPos,
-            trackPos + new Vector2(switchW, switchH),
-            OmniTheme.Color(trackColor),
-            radius,
-            ImDrawFlags.RoundCornersAll);
-        drawList.AddRect(
-            trackPos,
-            trackPos + new Vector2(switchW, switchH),
-            OmniTheme.Color(borderColor),
-            radius,
-            ImDrawFlags.RoundCornersAll,
-            OmniTheme.BorderThickness());
-
-        var knobPad = OmniTheme.Scale(2.5f);
-        var knobR = MathF.Max(2f, (switchH - knobPad * 2f) * 0.5f);
-        var knobCenterX = value ? trackPos.X + switchW - knobPad - knobR : trackPos.X + knobPad + knobR;
-        var knobColor = value ? Vector4.One : OmniTheme.Tokens.Text with { W = 0.72f };
-        drawList.AddCircleFilled(
-            new Vector2(knobCenterX, trackPos.Y + switchH * 0.5f),
-            knobR,
-            OmniTheme.Color(knobColor));
-
-        return clicked;
     }
 
     private bool DrawConsumablePicker
@@ -780,6 +687,7 @@ public sealed partial class AutoCraft
 
         uint previewIconID = 0;
         var previewName = noneLabel;
+        var previewStat = string.Empty;
         var previewCount = -1;
         var previewIsHQ = false;
 
@@ -793,6 +701,7 @@ public sealed partial class AutoCraft
                 {
                     previewIconID = options[i].IconID;
                     previewName   = options[i].Name;
+                    previewStat   = options[i].StatSummary;
                     previewCount  = options[i].Count;
                     matched       = true;
                     break;
@@ -817,21 +726,16 @@ public sealed partial class AutoCraft
 
         var clicked = ImGui.InvisibleButton(id, size);
         var hovered = ImGui.IsItemHovered();
-        var active = ImGui.IsItemActive();
 
         var drawList = ImGui.GetWindowDrawList();
-        var radius = OmniTheme.Scale(OmniTheme.Tokens.ButtonRadius);
-        var fill = active
-            ? OmniTheme.ActiveBackground
-            : hovered || popupOpen
-                ? OmniTheme.HoverBackground
-                : OmniTheme.InputBackground;
-        var borderColor = popupOpen ? OmniTheme.SelectedBorderColor : OmniTheme.Tokens.Border;
+        OmniControls.DrawCardBackground(
+            pos,
+            size,
+            active: popupOpen,
+            hoverProgress: hovered || popupOpen ? 1f : 0f,
+            framedBorder: true);
 
-        drawList.AddRectFilled(pos, pos + size, OmniTheme.Color(fill), radius, ImDrawFlags.RoundCornersAll);
-        drawList.AddRect(pos, pos + size, OmniTheme.Color(borderColor), radius, ImDrawFlags.RoundCornersAll, OmniTheme.BorderThickness());
-
-        var padX = OmniTheme.Scale(6f);
+        var padX = OmniTheme.Scale(7f);
         var arrowAreaW = OmniTheme.Scale(16f);
         var rightCursor = pos.X + size.X - arrowAreaW;
         var leftCursor = pos.X + padX;
@@ -869,7 +773,6 @@ public sealed partial class AutoCraft
             drawList.AddText(new Vector2(hqX, centerY - hqSize.Y * 0.5f), OmniTheme.Color(OmniTheme.Tokens.Warning), HQSymbol);
         }
 
-        // 下拉指示三角与 OmniControls.Combo 保持一致。
         var triCenter = new Vector2(pos.X + size.X - arrowAreaW * 0.5f, centerY);
         var triHalf = OmniTheme.Scale(3.5f);
         var triColor = OmniTheme.Color(OmniTheme.Tokens.Text with { W = 0.72f });
@@ -879,38 +782,124 @@ public sealed partial class AutoCraft
             new Vector2(triCenter.X, triCenter.Y + triHalf * 0.75f),
             triColor);
 
+        if (hovered && !popupOpen && !string.Equals(displayName, previewName, StringComparison.Ordinal))
+        {
+            var tipTitle = previewIsHQ ? $"{previewName}{HQSymbol}" : previewName;
+            OmniControls.HelpTooltip(() =>
+            {
+                ImGui.TextUnformatted(tipTitle);
+                if (!string.IsNullOrEmpty(previewStat))
+                {
+                    using (ImRaii.PushColor(ImGuiCol.Text, OmniTheme.Tokens.Text with { W = 0.72f }))
+                        ImGui.TextUnformatted(previewStat);
+                }
+            });
+        }
+
         if (clicked)
             ImGui.OpenPopup(popupID);
 
-        var changed = false;
-        var popupPad = Vector2.Max(OmniTheme.Scale(OmniTheme.Tokens.WindowPadding), new Vector2(OmniTheme.Scale(6f)));
-        var popupMinW = MathF.Max(width, OmniTheme.Scale(236f));
-        var maxPopupH = OmniTheme.Scale(248f);
+        var lineH = ImGui.GetTextLineHeight();
+        var lineGap = OmniTheme.Scale(2f);
+        var twoLineH = lineH * 2f + lineGap;
+        var itemIconSize = MathF.Round(MathF.Max(OmniTheme.Scale(38f), twoLineH));
+        var rowPadX = OmniTheme.Scale(8f);
+        var rowPadY = OmniTheme.Scale(5f);
+        var rowGap = OmniTheme.Scale(4f);
+        var iconTextGap = OmniTheme.Scale(8f);
+        var textCountGap = OmniTheme.Scale(10f);
+        var noneRowH = MathF.Ceiling(MathF.Max(height, lineH + rowPadY * 2f));
+        var sepBlockH = options.Count > 0 ? MathF.Ceiling(OmniTheme.Scale(9f)) : 0f;
+
+        var frameInset = OmniTheme.ChromeFrameInset();
+        var innerPad = OmniTheme.Scale(6f);
+        var windowPad = new Vector2(frameInset + innerPad, frameInset + innerPad);
+
+        var naturalRowW = OmniTextMeasurements.Measure(noneLabel).X + rowPadX * 2f;
+        var itemsTotalH = 0f;
+        for (var i = 0; i < options.Count; i++)
+        {
+            var opt = options[i];
+            var hasStats = !string.IsNullOrEmpty(opt.StatSummary);
+            var rowH = MathF.Ceiling(hasStats
+                ? MathF.Max(itemIconSize, twoLineH) + rowPadY * 2f
+                : MathF.Max(itemIconSize, height) + rowPadY * 2f);
+            itemsTotalH += rowH;
+            if (i > 0)
+                itemsTotalH += rowGap;
+
+            var nameW = OmniTextMeasurements.Measure(opt.Name).X +
+                        (opt.IsHQ ? hqGap + OmniTextMeasurements.Measure(HQSymbol).X : 0f);
+            var statW = hasStats ? OmniTextMeasurements.Measure(opt.StatSummary).X : 0f;
+            var countW = OmniTextMeasurements.Measure($"×{opt.Count}").X;
+            var optNaturalW = rowPadX * 2f + itemIconSize + iconTextGap + MathF.Max(nameW, statW) + textCountGap + countW;
+            naturalRowW = MathF.Max(naturalRowW, optNaturalW);
+        }
+
+        var minRowW = MathF.Max(width, OmniTheme.Scale(248f));
+        var maxRowW = MathF.Max(minRowW, OmniTheme.Scale(348f));
+        var targetRowW = MathF.Ceiling(Math.Clamp(naturalRowW, minRowW, maxRowW));
+        var totalContentH = MathF.Ceiling(windowPad.Y * 2f + noneRowH + sepBlockH + itemsTotalH);
+        var maxPopupH = MathF.Ceiling(OmniTheme.Scale(280f));
+        var needsScroll = totalContentH > maxPopupH;
+        var scrollReserve = needsScroll ? ImGui.GetStyle().ScrollbarSize + OmniTheme.Scale(4f) : 0f;
+        var popupW = MathF.Ceiling(targetRowW + windowPad.X * 2f + scrollReserve);
+        var popupH = needsScroll ? maxPopupH : totalContentH;
+
         var viewport = ImGui.GetMainViewport();
-        var popupX = Math.Clamp(pos.X, viewport.WorkPos.X, MathF.Max(viewport.WorkPos.X, viewport.WorkPos.X + viewport.WorkSize.X - popupMinW));
+        var popupX = Math.Clamp(pos.X, viewport.WorkPos.X, MathF.Max(viewport.WorkPos.X, viewport.WorkPos.X + viewport.WorkSize.X - popupW));
         var belowY = pos.Y + size.Y + OmniTheme.Scale(3f);
-        var popupY = belowY + maxPopupH > viewport.WorkPos.Y + viewport.WorkSize.Y
-            ? MathF.Max(viewport.WorkPos.Y, pos.Y - MathF.Min(maxPopupH, OmniTheme.Scale(180f)))
+        var popupY = belowY + popupH > viewport.WorkPos.Y + viewport.WorkSize.Y
+            ? MathF.Max(viewport.WorkPos.Y, pos.Y - popupH - OmniTheme.Scale(3f))
             : belowY;
 
         ImGui.SetNextWindowPos(new Vector2(MathF.Round(popupX), MathF.Round(popupY)), ImGuiCond.Appearing);
-        ImGui.SetNextWindowSizeConstraints(new Vector2(popupMinW, 0f), new Vector2(MathF.Max(popupMinW, OmniTheme.Scale(340f)), maxPopupH));
+        ImGui.SetNextWindowSize(new Vector2(popupW, popupH), ImGuiCond.Always);
 
-        using var popupStyles = ImRaii.PushStyle(ImGuiStyleVar.PopupRounding, radius)
-            .Push(ImGuiStyleVar.PopupBorderSize, OmniTheme.BorderThickness())
-            .Push(ImGuiStyleVar.WindowPadding, popupPad);
-        var popupBg = Vector4.Lerp(OmniTheme.Tokens.Background, OmniTheme.Tokens.Surface, OmniTheme.Tokens.Surface.W) with { W = 1f };
-        using var popupColors = ImRaii.PushColor(ImGuiCol.PopupBg, popupBg)
-            .Push(ImGuiCol.Border, OmniTheme.Tokens.Border)
+        var popupFlags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove |
+                         ImGuiWindowFlags.NoSavedSettings |
+                         (needsScroll ? ImGuiWindowFlags.None : ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
+
+        using var popupStyles = ImRaii.PushStyle(ImGuiStyleVar.PopupBorderSize, 0f)
+            .Push(ImGuiStyleVar.WindowPadding, windowPad)
+            .Push(ImGuiStyleVar.ItemSpacing, Vector2.Zero);
+        using var popupColors = ImRaii.PushColor(ImGuiCol.PopupBg, Vector4.Zero)
+            .Push(ImGuiCol.Border, Vector4.Zero)
             .Push(ImGuiCol.BorderShadow, Vector4.Zero);
 
-        using var popup = ImRaii.Popup(popupID);
+        using var popup = ImRaii.Popup(popupID, popupFlags);
         if (!popup)
             return false;
 
+        OmniControls.DrawPopupBackground();
+
+        var changed = false;
         var rowW = MathF.Max(1f, ImGui.GetContentRegionAvail().X);
+        var pDraw = ImGui.GetWindowDrawList();
+
+        // “不指定（沿用当前）”与下方食药项共用统一行宽、左右内边距与 Omni 卡片高亮风格。
         var noneSelected = currentID == 0;
-        if (OmniControls.RoundedSelectable($"{noneLabel}##cons_none", noneSelected, ImGuiSelectableFlags.None, new Vector2(rowW, 0f), false))
+        var nonePos = ImGui.GetCursorScreenPos();
+        var noneSize = new Vector2(rowW, noneRowH);
+        var noneClicked = ImGui.InvisibleButton("##cons_none", noneSize);
+        var noneHovered = ImGui.IsItemHovered();
+        if (noneSelected || noneHovered)
+        {
+            OmniControls.DrawCardBackground(
+                nonePos,
+                noneSize,
+                active: noneSelected,
+                hoverProgress: noneHovered ? 1f : 0f,
+                framedBorder: noneSelected);
+        }
+
+        var noneDisplay = EllipsizeText(noneLabel, MathF.Max(1f, rowW - rowPadX * 2f));
+        pDraw.AddText(
+            new Vector2(nonePos.X + rowPadX, MathF.Round(nonePos.Y + (noneRowH - lineH) * 0.5f)),
+            OmniTheme.Color(noneSelected ? OmniTheme.Tokens.Text : OmniTheme.Tokens.Text with { W = 0.84f }),
+            noneDisplay);
+
+        if (noneClicked)
         {
             if (!noneSelected)
             {
@@ -923,40 +912,46 @@ public sealed partial class AutoCraft
         }
 
         if (options.Count > 0)
-            ImGui.Separator();
-
-        var itemIconSize = OmniTheme.Scale(26f);
-        var rowPadX = OmniTheme.Scale(6f);
-        var rowPadY = OmniTheme.Scale(4f);
-        var lineH = ImGui.GetTextLineHeight();
+        {
+            var sepPos = ImGui.GetCursorScreenPos();
+            var sepY = MathF.Round(sepPos.Y + sepBlockH * 0.5f);
+            pDraw.AddLine(
+                new Vector2(sepPos.X + OmniTheme.Scale(2f), sepY),
+                new Vector2(sepPos.X + rowW - OmniTheme.Scale(2f), sepY),
+                OmniTheme.Color(OmniTheme.Tokens.Border),
+                OmniTheme.BorderThickness());
+            ImGui.Dummy(new Vector2(rowW, sepBlockH));
+        }
 
         for (var i = 0; i < options.Count; i++)
         {
+            if (i > 0)
+                ImGui.Dummy(new Vector2(rowW, rowGap));
+
             var opt = options[i];
             var selected = currentID == opt.ItemID && currentHQ == opt.IsHQ;
             var hasStats = !string.IsNullOrEmpty(opt.StatSummary);
-            var rowH = hasStats
-                ? MathF.Max(itemIconSize + rowPadY * 2f, lineH * 2f + OmniTheme.Scale(2f) + rowPadY * 2f)
-                : MathF.Max(itemIconSize + rowPadY * 2f, height);
+            var rowH = MathF.Ceiling(hasStats
+                ? MathF.Max(itemIconSize, twoLineH) + rowPadY * 2f
+                : MathF.Max(itemIconSize, height) + rowPadY * 2f);
 
             var rowPos = ImGui.GetCursorScreenPos();
             var rowSize = new Vector2(rowW, rowH);
             var rowClicked = ImGui.InvisibleButton($"##cons_{opt.ItemID}_{opt.IsHQ}", rowSize);
             var rowHovered = ImGui.IsItemHovered();
-            var pDraw = ImGui.GetWindowDrawList();
 
-            if (selected)
+            if (selected || rowHovered)
             {
-                pDraw.AddRectFilled(rowPos, rowPos + rowSize, OmniTheme.Color(OmniTheme.SelectedButtonFill), radius * 0.75f);
-                pDraw.AddRect(rowPos, rowPos + rowSize, OmniTheme.Color(OmniTheme.SelectedBorderColor), radius * 0.75f, ImDrawFlags.RoundCornersAll, OmniTheme.BorderThickness());
-            }
-            else if (rowHovered)
-            {
-                pDraw.AddRectFilled(rowPos, rowPos + rowSize, OmniTheme.Color(OmniTheme.HoverBackground), radius * 0.75f);
+                OmniControls.DrawCardBackground(
+                    rowPos,
+                    rowSize,
+                    active: selected,
+                    hoverProgress: rowHovered ? 1f : 0f,
+                    framedBorder: selected);
             }
 
             var rowCenterY = rowPos.Y + rowH * 0.5f;
-            var optIconPos = new Vector2(rowPos.X + rowPadX, rowCenterY - itemIconSize * 0.5f);
+            var optIconPos = new Vector2(rowPos.X + rowPadX, MathF.Round(rowCenterY - itemIconSize * 0.5f));
             if (opt.IconID != 0)
                 FramedGameIcon.Draw(pDraw, opt.IconID, optIconPos, new Vector2(itemIconSize), itemHQ: opt.IsHQ, itemID: opt.ItemID);
 
@@ -964,37 +959,54 @@ public sealed partial class AutoCraft
             var optCountSize = OmniTextMeasurements.Measure(optCountText);
             var optCountX = rowPos.X + rowW - rowPadX - optCountSize.X;
             pDraw.AddText(
-                new Vector2(optCountX, rowCenterY - optCountSize.Y * 0.5f),
+                new Vector2(optCountX, MathF.Round(rowCenterY - optCountSize.Y * 0.5f)),
                 OmniTheme.Color(OmniTheme.Tokens.Text with { W = 0.74f }),
                 optCountText);
 
-            var textX = optIconPos.X + itemIconSize + OmniTheme.Scale(7f);
+            var textX = optIconPos.X + itemIconSize + iconTextGap;
             var optHQSize = opt.IsHQ ? OmniTextMeasurements.Measure(HQSymbol) : Vector2.Zero;
-            var maxOptNameW = MathF.Max(1f, optCountX - textX - OmniTheme.Scale(6f) - (opt.IsHQ ? optHQSize.X + hqGap : 0f));
+            var maxOptNameW = MathF.Max(1f, optCountX - textX - textCountGap - (opt.IsHQ ? optHQSize.X + hqGap : 0f));
             var optDisplayName = EllipsizeText(opt.Name, maxOptNameW);
             var optNameSize = OmniTextMeasurements.Measure(optDisplayName);
 
             var titleY = hasStats
-                ? rowPos.Y + rowPadY
-                : rowCenterY - optNameSize.Y * 0.5f;
+                ? MathF.Round(rowPos.Y + (rowH - twoLineH) * 0.5f)
+                : MathF.Round(rowCenterY - optNameSize.Y * 0.5f);
             pDraw.AddText(new Vector2(textX, titleY), OmniTheme.Color(OmniTheme.Tokens.Text), optDisplayName);
 
             if (opt.IsHQ)
             {
                 pDraw.AddText(
-                    new Vector2(textX + optNameSize.X + hqGap, titleY + (optNameSize.Y - optHQSize.Y) * 0.5f),
+                    new Vector2(textX + optNameSize.X + hqGap, MathF.Round(titleY + (optNameSize.Y - optHQSize.Y) * 0.5f)),
                     OmniTheme.Color(OmniTheme.Tokens.Warning),
                     HQSymbol);
             }
 
+            var statText = string.Empty;
             if (hasStats)
             {
-                var statMaxW = MathF.Max(1f, optCountX - textX - OmniTheme.Scale(6f));
-                var statText = EllipsizeText(opt.StatSummary, statMaxW);
+                var statMaxW = MathF.Max(1f, optCountX - textX - textCountGap);
+                statText = EllipsizeText(opt.StatSummary, statMaxW);
                 pDraw.AddText(
-                    new Vector2(textX, titleY + lineH + OmniTheme.Scale(1f)),
-                    OmniTheme.Color(OmniTheme.Tokens.Text with { W = 0.62f }),
+                    new Vector2(textX, MathF.Round(titleY + lineH + lineGap)),
+                    OmniTheme.Color(OmniTheme.Tokens.Text with { W = 0.66f }),
                     statText);
+            }
+
+            var nameTruncated = !string.Equals(optDisplayName, opt.Name, StringComparison.Ordinal);
+            var statTruncated = hasStats && !string.Equals(statText, opt.StatSummary, StringComparison.Ordinal);
+            if (rowHovered && (nameTruncated || statTruncated))
+            {
+                var fullTitle = opt.IsHQ ? $"{opt.Name}{HQSymbol}" : opt.Name;
+                OmniControls.HelpTooltip(() =>
+                {
+                    ImGui.TextUnformatted($"{fullTitle}  ×{opt.Count}");
+                    if (hasStats)
+                    {
+                        using (ImRaii.PushColor(ImGuiCol.Text, OmniTheme.Tokens.Text with { W = 0.76f }))
+                            ImGui.TextUnformatted(opt.StatSummary);
+                    }
+                });
             }
 
             if (rowClicked)
@@ -1074,24 +1086,32 @@ public sealed partial class AutoCraft
         ImGui.PopTextWrapPos();
     }
 
-    private static void DrawSlimProgressBar(float width, float ratio)
+    private static void DrawOmniProgressRow(float width, int completed, int target)
     {
-        var h = OmniTheme.Scale(4f);
+        var countText = string.Format(CultureInfo.InvariantCulture, "{0}/{1}", completed, target);
+        var countSize = OmniTextMeasurements.Measure(countText);
+        var gap = OmniTheme.Scale(8f);
+        var trackH = OmniTheme.Scale(6f);
+        var rowH = MathF.Max(countSize.Y, trackH);
+        var trackW = MathF.Max(OmniTheme.Scale(24f), width - countSize.X - gap);
         var pos = ImGui.GetCursorScreenPos();
         var drawList = ImGui.GetWindowDrawList();
-        var radius = h * 0.5f;
-        drawList.AddRectFilled(pos, pos + new Vector2(width, h), OmniTheme.Color(OmniTheme.InputBackground), radius);
-        var fillW = MathF.Max(0f, width * Math.Clamp(ratio, 0f, 1f));
-        if (fillW > 0.5f)
-            drawList.AddRectFilled(pos, pos + new Vector2(fillW, h), OmniTheme.Color(OmniTheme.ControlAccent), radius);
-        ImGui.Dummy(new Vector2(width, h));
-    }
+        var trackPos = new Vector2(pos.X, MathF.Round(pos.Y + (rowH - trackH) * 0.5f));
+        var radius = trackH * 0.5f;
 
-    private static void DrawSingleLineClippedText(string text, float maxWidth, Vector4 color)
-    {
-        var clipped = EllipsizeText(text, maxWidth);
-        using var colorScope = ImRaii.PushColor(ImGuiCol.Text, color);
-        ImGui.TextUnformatted(clipped);
+        drawList.AddRectFilled(trackPos, trackPos + new Vector2(trackW, trackH), OmniTheme.Color(OmniTheme.InputBackground), radius);
+        drawList.AddRect(trackPos, trackPos + new Vector2(trackW, trackH), OmniTheme.Color(OmniTheme.Tokens.Border), radius, ImDrawFlags.RoundCornersAll, OmniTheme.BorderThickness());
+
+        var ratio = target > 0 ? Math.Clamp(completed / (float)target, 0f, 1f) : 0f;
+        var fillW = MathF.Max(0f, trackW * ratio);
+        if (fillW > 0.5f)
+            drawList.AddRectFilled(trackPos, trackPos + new Vector2(fillW, trackH), OmniTheme.Color(OmniTheme.ControlAccent), radius);
+
+        drawList.AddText(
+            new Vector2(pos.X + trackW + gap, MathF.Round(pos.Y + (rowH - countSize.Y) * 0.5f)),
+            OmniTheme.Color(OmniTheme.Tokens.Text with { W = 0.78f }),
+            countText);
+        ImGui.Dummy(new Vector2(width, rowH));
     }
 
     private static string EllipsizeText(string text, float maxWidth)
