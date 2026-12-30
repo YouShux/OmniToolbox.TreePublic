@@ -201,10 +201,11 @@ public sealed partial class AutoCancelPartyBuff
             var iconSize = OmniTheme.StatusIconSize(MathF.Max(OmniTheme.Scale(22f), ImGui.GetFrameHeight()));
             var rowHeight = MathF.Max(ImGui.GetFrameHeight(), iconSize.Y);
             var headerHeight = MathF.Max(OmniTheme.SmallButtonSize().Y, ImGui.GetFrameHeight());
-            var tableHeight = MathF.Ceiling(
-                headerHeight + ImGui.GetStyle().CellPadding.Y * 2f +
-                (rowHeight + ImGui.GetStyle().CellPadding.Y * 2f) * Math.Clamp(totalCount, 1, 8) +
-                OmniTheme.BorderThickness() * 2f);
+            var rowStride = rowHeight + ImGui.GetStyle().CellPadding.Y * 2f;
+            var headerBlock = headerHeight + ImGui.GetStyle().CellPadding.Y * 2f + OmniTheme.BorderThickness() * 2f;
+            var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+                headerBlock + rowStride * Math.Max(totalCount, 1),
+                headerBlock + rowStride * 4f);
 
             using var table = ImRaii.Table(
                 "##autoCancelPartyBuffTable",

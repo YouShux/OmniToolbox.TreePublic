@@ -278,6 +278,9 @@ public sealed unsafe partial class HideMinimapIcons : OmniModuleBase
         var optionsPerRow = Math.Clamp((int)(availableWidth / optionOccupiedWidth), 1, 16);
         var rowCount = (displayIconIDs.Count + optionsPerRow - 1) / optionsPerRow;
         var rowHeight = rowContentHeight + style.CellPadding.Y * 2f;
+        var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+            rowHeight * Math.Max(rowCount, 1),
+            rowHeight * 4f);
         using var table = ImRaii.Table(
             "##hideMinimapIcons",
             optionsPerRow,
@@ -285,9 +288,7 @@ public sealed unsafe partial class HideMinimapIcons : OmniModuleBase
             ImGuiTableFlags.NoSavedSettings |
             ImGuiTableFlags.ScrollY |
             ImGuiTableFlags.SizingFixedFit,
-            new Vector2(
-                ImGui.GetContentRegionAvail().X,
-                rowHeight * Math.Min(rowCount, MAX_VISIBLE_ROWS)));
+            new Vector2(ImGui.GetContentRegionAvail().X, tableHeight));
         if (!table)
         {
             return false;
@@ -784,8 +785,6 @@ public sealed unsafe partial class HideMinimapIcons : OmniModuleBase
     private const string AREA_MAP_ADDON_NAME = "AreaMap";
 
     private const string TELEPORT_TOWN_ADDON_NAME = "TelepotTown";
-
-    private const int MAX_VISIBLE_ROWS = 6;
 
     private const int MAX_MARKER_DEPTH = 32;
 

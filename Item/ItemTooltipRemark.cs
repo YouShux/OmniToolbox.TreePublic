@@ -174,6 +174,11 @@ public sealed class ItemTooltipRemark : OmniModuleBase
         var rows = orderedRemarks;
         var deleteItemID = 0u;
 
+        var headerBlock = OmniTheme.SmallButtonSize().Y + cellPadding + OmniTheme.BorderThickness() * 2f;
+        var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+            headerBlock + rowHeight * Math.Max(1, rows.Length),
+            headerBlock + rowHeight * 4f);
+
         {
             using var table = OmniControls.DataTable(
                 "##itemTooltipRemarkTable",
@@ -187,10 +192,7 @@ public sealed class ItemTooltipRemark : OmniModuleBase
                 ImGuiTableFlags.ScrollY |
                 ImGuiTableFlags.SizingStretchProp |
                 ImGuiTableFlags.NoSavedSettings,
-                new Vector2(
-                    ImGui.GetContentRegionAvail().X,
-                    OmniTheme.SmallButtonSize().Y + cellPadding +
-                    rowHeight * 5 + OmniTheme.BorderThickness() * 2f), 1);
+                new Vector2(ImGui.GetContentRegionAvail().X, tableHeight), 1);
             if (!table)
             {
                 return false;

@@ -167,6 +167,11 @@ public sealed partial class AutoPartyInvite
             var enabledWidth = OmniControls.MeasureCheckbox(string.Empty).X;
             var deleteWidth = OmniControls.CompactButtonSize(
                 OmniLoc.Get("Feature.AutoPartyInvite.Trigger.Delete")).X;
+            var triggerRowCount = DigitRuns.Length + config.CustomTriggers.Count;
+            var rowStride = ImGui.GetFrameHeightWithSpacing();
+            var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+                rowStride * (Math.Max(1, triggerRowCount) + 1) + OmniTheme.BorderThickness() * 2f,
+                rowStride * 5f + OmniTheme.BorderThickness() * 2f);
             using var table = OmniControls.DataTable(
                 "##autoPartyInviteTriggers",
                 [
@@ -184,9 +189,7 @@ public sealed partial class AutoPartyInvite
                 ],
                 out _,
                 ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY,
-                new Vector2(
-                    ImGui.GetContentRegionAvail().X,
-                    ImGui.GetFrameHeightWithSpacing() * 6.35f),
+                new Vector2(ImGui.GetContentRegionAvail().X, tableHeight),
                 stretchColumn: 1);
             if (!table)
             {

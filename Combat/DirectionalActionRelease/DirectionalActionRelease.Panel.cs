@@ -27,6 +27,10 @@ public sealed partial class DirectionalActionRelease
             var checkboxSize = OmniControls.MeasureCheckbox(string.Empty);
             var rowHeight = MathF.Max(iconSize.Y, checkboxSize.Y);
             var toggleWidth = MathF.Max(checkboxSize.X, ImGui.GetFontSize() * 3f);
+            var rowStride = rowHeight + ImGui.GetStyle().CellPadding.Y * 2f;
+            var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+                rowStride * (Math.Max(1, actionIDs.Length) + 1) + OmniTheme.BorderThickness() * 2f,
+                rowStride * 5f + OmniTheme.BorderThickness() * 2f);
             using var table = OmniControls.DataTable(
                 "##directionalActions",
                 [OmniLoc.Get("Feature.DirectionalActionRelease.Camera"), OmniLoc.Get("Feature.DirectionalActionRelease.Mouse"),
@@ -34,8 +38,7 @@ public sealed partial class DirectionalActionRelease
                 [toggleWidth, toggleWidth, toggleWidth, ImGui.GetFontSize() * 8f],
                 [toggleWidth, toggleWidth, toggleWidth, ImGui.GetFontSize() * 12f], out var detailLayout,
                 ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY,
-                new Vector2(ImGui.GetContentRegionAvail().X,
-                    rowHeight * 6f + ImGui.GetStyle().ItemSpacing.Y), stretchColumn: 3);
+                new Vector2(ImGui.GetContentRegionAvail().X, tableHeight), stretchColumn: 3);
             if (!table)
             {
                 return false;

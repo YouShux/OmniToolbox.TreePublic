@@ -444,11 +444,11 @@ public sealed partial class DotReminder
             var rowHeight = MathF.Max(ImGui.GetFrameHeight(), MathF.Max(iconSize.Y, actionIconSize.Y));
             var headerHeight = MathF.Max(ImGui.GetFrameHeight(), OmniTheme.SmallButtonSize().Y);
             var totalRows = config.CustomRules.Count + BuiltinPresets.Length;
-            var visibleRows = Math.Clamp(totalRows, 1, 8);
-            var tableHeight = MathF.Ceiling(
-                headerHeight + ImGui.GetStyle().CellPadding.Y * 2f +
-                (rowHeight + ImGui.GetStyle().CellPadding.Y * 2f) * visibleRows +
-                OmniTheme.BorderThickness() * 2f);
+            var rowStride = rowHeight + ImGui.GetStyle().CellPadding.Y * 2f;
+            var headerBlock = headerHeight + ImGui.GetStyle().CellPadding.Y * 2f + OmniTheme.BorderThickness() * 2f;
+            var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+                headerBlock + rowStride * Math.Max(totalRows, 1),
+                headerBlock + rowStride * 4f);
 
             using var table = ImRaii.Table(
                 "##dotReminderRulesTable",

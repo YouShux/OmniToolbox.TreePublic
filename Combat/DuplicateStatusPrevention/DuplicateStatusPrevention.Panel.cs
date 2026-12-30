@@ -67,7 +67,9 @@ public sealed partial class DuplicateStatusPrevention
                 config.EnabledActions.Count));
 
             var rowHeight = MathF.Max(ImGui.GetFrameHeightWithSpacing(), OmniTheme.Scale(34f));
-            var visibleRows = Math.Clamp(config.EnabledActions.Count, 1, 5);
+            var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+                rowHeight * (Math.Max(config.EnabledActions.Count, 1) + 1) + ImGui.GetStyle().ItemSpacing.Y,
+                rowHeight * 5f + ImGui.GetStyle().ItemSpacing.Y);
             using var cellPadding = ImRaii.PushStyle(
                 ImGuiStyleVar.CellPadding,
                 new Vector2(ImGui.GetStyle().CellPadding.X, OmniTheme.Scale(3f)));
@@ -82,9 +84,7 @@ public sealed partial class DuplicateStatusPrevention
                 OmniTextMeasurements.Measure(OmniLoc.Get("Feature.DuplicateStatusPrevention.Column.Action")).X), ImGui.GetFontSize() * 6f],
                 [ImGui.GetFontSize() * 14f, ImGui.GetFontSize() * 10f], out var detailLayout,
                 ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchSame,
-                new Vector2(
-                    ImGui.GetContentRegionAvail().X,
-                    rowHeight * (visibleRows + 1) + ImGui.GetStyle().ItemSpacing.Y), stretchColumn: 0);
+                new Vector2(ImGui.GetContentRegionAvail().X, tableHeight), stretchColumn: 0);
             if (!table)
             {
                 return changed;

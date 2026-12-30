@@ -190,10 +190,13 @@ public sealed unsafe class AutoUseUncollectedItems : OmniModuleBase
                 OmniTextMeasurements.Measure(LuminaWrapper.GetWorldName(character.WorldID)).X + ImGui.GetTextLineHeight());
         }
 
-        var scroll = config.Characters.Count > 5;
-        var tableHeight = scroll
-            ? (rowHeight + ImGui.GetStyle().CellPadding.Y * 2f) * 6f + ImGui.GetStyle().ChildBorderSize * 2f
-            : 0f;
+        var rowStride = rowHeight + ImGui.GetStyle().CellPadding.Y * 2f;
+        var border = ImGui.GetStyle().ChildBorderSize * 2f;
+        var inlineHeight = OmniControls.AdaptiveInlineTableHeight(
+            rowStride * (config.Characters.Count + 1) + border,
+            rowStride * 5f + border,
+            out var scroll);
+        var tableHeight = scroll ? inlineHeight : 0f;
         using var table = OmniControls.DataTable(
             "##AutoUseUncollectedItemsCharacters",
             ["##enabled", nameLabel, worldLabel, actionLabel],

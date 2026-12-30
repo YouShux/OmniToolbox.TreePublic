@@ -152,11 +152,13 @@ public sealed unsafe partial class AutoLogin
         var deleteSize = OmniControls.CompactButtonSize(deleteLabel);
         var actionLabel = OmniLoc.Get(this, "Feature.AutoLogin.Column.Actions");
         var actionWidth = MathF.Max(OmniTextMeasurements.Measure(actionLabel).X, MathF.Max(addSize.X, deleteSize.X));
-        var scroll = config.Targets.Count > 5;
-        var tableHeight = scroll
-            ? (rowContentHeight + ImGui.GetStyle().CellPadding.Y * 2f) * 6f +
-              ImGui.GetStyle().ChildBorderSize * 2f
-            : 0f;
+        var rowStride = rowContentHeight + ImGui.GetStyle().CellPadding.Y * 2f;
+        var border = ImGui.GetStyle().ChildBorderSize * 2f;
+        var inlineHeight = OmniControls.AdaptiveInlineTableHeight(
+            rowStride * (config.Targets.Count + 1) + border,
+            rowStride * 5f + border,
+            out var scroll);
+        var tableHeight = scroll ? inlineHeight : 0f;
         bool addTarget;
 
         var nameWidth = ImGui.GetFontSize() * 6f;

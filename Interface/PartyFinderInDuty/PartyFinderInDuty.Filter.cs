@@ -57,10 +57,13 @@ public sealed partial class PartyFinderInDuty
         var iconSize = OmniTheme.Scale(26f);
         var rowHeight = MathF.Max(checkboxSize, MathF.Max(iconSize, ImGui.GetTextLineHeight()));
         var rowStride = rowHeight + ImGui.GetStyle().CellPadding.Y * 2f;
+        var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+            rowStride * (Math.Max(matchingDuties.Length, 1) + 1),
+            rowStride * 5f);
         using var table = ImRaii.Table("##hiddenDuties", 3,
             ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.RowBg |
             ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable,
-            new Vector2(0f, rowStride * (Math.Min(matchingDuties.Length, 8) + 1)));
+            new Vector2(0f, tableHeight));
         if (!table)
             return false;
 

@@ -132,7 +132,9 @@ public sealed unsafe partial class CustomMountRoulette
             3);
         var rowCount = (visibleMounts.Count + columnCount - 1) / columnCount;
         var rowStride = rowHeight + style.CellPadding.Y * 2f;
-        var tableHeight = rowStride * Math.Min(rowCount, 8) + OmniTheme.BorderThickness() * 2f;
+        var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+            rowStride * Math.Max(rowCount, 1) + OmniTheme.BorderThickness() * 2f,
+            rowStride * 4f + OmniTheme.BorderThickness() * 2f);
 
         using var table = ImRaii.Table(
             "##customMountRouletteTable",

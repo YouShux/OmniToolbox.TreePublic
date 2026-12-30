@@ -346,12 +346,13 @@ internal sealed partial class FloatingInfoOverlay
             var removeLabel = OmniLoc.Get("Feature.FloatingInfoOverlay.Remove");
             var removeButtonSize = OmniControls.CompactButtonSize(removeLabel);
             var rowHeight = removeButtonSize.Y + style.CellPadding.Y * 2f;
-            var tableHeight = MathF.Max(
+            var headerBlock = MathF.Max(
                                   OmniTheme.SmallButtonSize().Y,
                                   ImGui.GetTextLineHeight() + style.CellPadding.Y * 2f) +
-                              Math.Clamp(config.FilterDataIds.Count, 1, 3) *
-                              rowHeight +
                               style.ItemSpacing.Y;
+            var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+                headerBlock + Math.Max(config.FilterDataIds.Count, 1) * rowHeight,
+                headerBlock + rowHeight * 3f);
             string[] labels = [OmniLoc.Get("Feature.FloatingInfoOverlay.ShowDataId"),
                 OmniLoc.Get("Feature.FloatingInfoOverlay.DecimalId"), OmniLoc.Get("Feature.FloatingInfoOverlay.Hex"),
                 OmniLoc.Get("Feature.FloatingInfoOverlay.Action")];

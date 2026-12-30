@@ -40,10 +40,12 @@ public sealed partial class AetheryteModelReplacement
             var actionLabel = OmniLoc.Get("Feature.AetheryteModelReplacement.Actions");
             var actionWidth = MathF.Max(deleteSize.X, addSize.X) +
                               ImGui.GetStyle().CellPadding.X * 2f;
-            var visibleRows = Math.Min(5, Math.Max(1, rules.Count + 1));
-            var tableHeight = rowContentHeight * (visibleRows + 1) +
-                              ImGui.GetStyle().CellPadding.Y * (visibleRows + 2) * 2f +
-                              ImGui.GetStyle().FrameBorderSize * 2f;
+            var totalRows = Math.Max(1, rules.Count + 1);
+            var rowStride = rowContentHeight + ImGui.GetStyle().CellPadding.Y * 2f;
+            var headerBlock = rowStride + ImGui.GetStyle().FrameBorderSize * 2f;
+            var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+                headerBlock + rowStride * totalRows,
+                headerBlock + rowStride * 4f);
             using (var table = OmniControls.DataTable(
                        "##aetheryteModelReplacementSettings",
                        [string.Empty, OmniLoc.Get("Feature.AetheryteModelReplacement.Source"),

@@ -195,11 +195,13 @@ public sealed unsafe class BatchFriendRemoval : OmniModuleBase
         var rowContentHeight = MathF.Max(
             OmniTheme.CheckboxSize(),
             MathF.Max(OmniTheme.SmallButtonSize().Y, ImGui.GetFrameHeight()));
-        var scroll = friends.Length > 8;
-        var height = scroll
-            ? (rowContentHeight + ImGui.GetStyle().CellPadding.Y * 2f) * 9f +
-              ImGui.GetStyle().ChildBorderSize * 2f
-            : 0f;
+        var rowStride = rowContentHeight + ImGui.GetStyle().CellPadding.Y * 2f;
+        var border = ImGui.GetStyle().ChildBorderSize * 2f;
+        var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+            rowStride * (friends.Length + 1) + border,
+            rowStride * 5f + border,
+            out var scroll);
+        var height = scroll ? tableHeight : 0f;
         using var table = OmniControls.DataTable(
             "##BatchFriendRemovalList", ["##selection", nameLabel, worldLabel],
             [checkboxWidth, nameWidth, worldWidth], [checkboxWidth, nameWidth, worldWidth], out var detailLayout,

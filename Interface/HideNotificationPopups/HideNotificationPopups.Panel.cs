@@ -32,7 +32,9 @@ public sealed partial class HideNotificationPopups
         var rows = (displayBannerIDs.Length + columns) / columns;
         var cardHeight = MathF.Ceiling(MathF.Max(OmniTheme.Scale(88f), ImGui.GetTextLineHeightWithSpacing() * 3f));
         var rowHeight = cardHeight + style.CellPadding.Y * 2f;
-        var tableHeight = Math.Min(rows, 6) * rowHeight;
+        var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+            Math.Max(rows, 1) * rowHeight,
+            rowHeight * 3f);
         using var table = ImRaii.Table("##notificationPopups", columns,
             ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.NoSavedSettings,
             new Vector2(availableWidth, tableHeight));

@@ -373,8 +373,10 @@ public sealed class DalamudRepositoryCleanup : OmniModuleBase
         var checkboxSize = OmniControls.MeasureCheckbox(string.Empty);
         var rowContentHeight = MathF.Max(checkboxSize.Y, ImGui.GetFrameHeight());
         var rowHeight = rowContentHeight + ImGui.GetStyle().CellPadding.Y * 2f;
-        var height = Math.Min(current.Candidates.Count + 1, 8) * rowHeight +
-                     ImGui.GetStyle().ScrollbarSize + ImGui.GetStyle().ChildBorderSize * 2f;
+        var extraChrome = ImGui.GetStyle().ScrollbarSize + ImGui.GetStyle().ChildBorderSize * 2f;
+        var height = OmniControls.AdaptiveInlineTableHeight(
+            (current.Candidates.Count + 1) * rowHeight + extraChrome,
+            rowHeight * 5f + extraChrome);
 
         using var table = ImRaii.Table(
             "##repositoryCleanupCandidates",

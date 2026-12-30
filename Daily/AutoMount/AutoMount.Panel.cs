@@ -212,8 +212,14 @@ public sealed unsafe partial class AutoMount
 
             var rowCount = (visibleMounts.Count + COLUMN_COUNT - 1) / COLUMN_COUNT;
             var rowStride = rowHeight + ImGui.GetStyle().CellPadding.Y * 2f;
-            var tableHeight = MathF.Min(rowStride * Math.Min(rowCount, 8) + OmniTheme.BorderThickness() * 2f,
-                MathF.Max(rowStride, maximumSize.Y - ImGui.GetCursorPosY() - ImGui.GetStyle().WindowPadding.Y));
+            var maxPopupTableHeight = MathF.Max(
+                rowStride,
+                MathF.Floor(MathF.Min(
+                    maximumSize.Y * 0.55f,
+                    maximumSize.Y - ImGui.GetCursorPosY() - ImGui.GetStyle().WindowPadding.Y)));
+            var tableHeight = MathF.Min(
+                rowStride * rowCount + OmniTheme.BorderThickness() * 2f,
+                maxPopupTableHeight);
             using var table = ImRaii.Table("##autoMountMountTable", COLUMN_COUNT,
                 ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY |
                 ImGuiTableFlags.NoSavedSettings | ImGuiTableFlags.SizingStretchSame,

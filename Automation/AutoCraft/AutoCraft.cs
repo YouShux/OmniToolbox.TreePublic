@@ -29,8 +29,9 @@ public sealed partial class AutoCraft : OmniModuleBase, IModuleAutomation, IAuto
 
     public override ModuleInfo Info { get; } = new()
     {
-        Category = ModuleCategory.Automation,
-        Author   = "YouShu"
+        Category    = ModuleCategory.Automation,
+        Author      = "Siren，YouShu",
+        SupportUrls = ["https://github.com/extrant"]
     };
 
     public override ModuleLocalization Localization { get; } = ModuleLocalization.FromResources(

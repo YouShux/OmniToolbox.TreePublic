@@ -131,8 +131,10 @@ public sealed partial class DalamudDirectoryCleanup : OmniModuleBase
         var pathWidth = MathF.Max(minimumPathWidth, ImGui.GetContentRegionAvail().X - checkboxSize.X -
             categoryWidth - sizeWidth - dateWidth - ImGui.GetStyle().CellPadding.X * labels.Length * 2f -
             labels.Length - 1f - ImGui.GetStyle().ScrollbarSize);
-        var height = Math.Min(result.Entries.Count + 1, 10) * rowHeight +
-                     ImGui.GetStyle().ScrollbarSize + ImGui.GetStyle().ChildBorderSize * 2f;
+        var extraChrome = ImGui.GetStyle().ScrollbarSize + ImGui.GetStyle().ChildBorderSize * 2f;
+        var height = OmniControls.AdaptiveInlineTableHeight(
+            (result.Entries.Count + 1) * rowHeight + extraChrome,
+            rowHeight * 5f + extraChrome);
         using var table = OmniControls.DataTable("##cleanupPreview", labels,
             [checkboxSize.X, categoryWidth, minimumPathWidth, sizeWidth, dateWidth],
             [checkboxSize.X, categoryWidth, pathWidth, sizeWidth, dateWidth], out _,

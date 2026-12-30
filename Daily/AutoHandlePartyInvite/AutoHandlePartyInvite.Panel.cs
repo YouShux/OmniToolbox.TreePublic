@@ -76,11 +76,13 @@ public sealed partial class AutoHandlePartyInvite
                         : OmniTextMeasurements.Measure(worldName).X + ImGui.GetTextLineHeight());
             }
 
-            var scroll = rules.Count > 5;
-            var tableHeight = scroll
-                ? (rowContentHeight + ImGui.GetStyle().CellPadding.Y * 2f) * 6f +
-                  ImGui.GetStyle().ChildBorderSize * 2f
-                : 0f;
+            var rowStride = rowContentHeight + ImGui.GetStyle().CellPadding.Y * 2f;
+            var border = ImGui.GetStyle().ChildBorderSize * 2f;
+            var inlineHeight = OmniControls.AdaptiveInlineTableHeight(
+                rowStride * (rules.Count + 1) + border,
+                rowStride * 5f + border,
+                out var scroll);
+            var tableHeight = scroll ? inlineHeight : 0f;
 
             var changed = false;
             var deleteIndex = -1;

@@ -85,11 +85,13 @@ public sealed partial class AutoSortItems
                     if (categoryNames.Add(category))
                         categories.Add(category);
                 }
-            var visibleRowCount = Math.Min(6, rules.Count + categories.Count);
-            var tableHeight = OmniTheme.SmallButtonSize().Y +
-                              rowContentHeight * visibleRowCount +
-                              ImGui.GetStyle().CellPadding.Y * (visibleRowCount + 1) * 2f +
-                              ImGui.GetStyle().FrameBorderSize * 2f;
+            var totalRowCount = Math.Max(1, rules.Count + categories.Count);
+            var cellPadY = ImGui.GetStyle().CellPadding.Y * 2f;
+            var rowStride = rowContentHeight + cellPadY;
+            var headerBlock = OmniTheme.SmallButtonSize().Y + cellPadY + ImGui.GetStyle().FrameBorderSize * 2f;
+            var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+                headerBlock + rowStride * totalRowCount,
+                headerBlock + rowStride * 4f);
             using (var table = OmniControls.DataTable(
                 "##autoSortItemsRules", labels,
                 [enableColumnWidth, categoryWidth, MathF.Max(conditionWidth, orderWidth), MathF.Max(deleteSize.X, tabWidth)],

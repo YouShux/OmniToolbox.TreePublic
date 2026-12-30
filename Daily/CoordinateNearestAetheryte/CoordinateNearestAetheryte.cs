@@ -86,6 +86,9 @@ public sealed class CoordinateNearestAetheryte
         string[] labels = [string.Empty, OmniLoc.Get(this, "Feature.CoordinateNearestAetheryte.Column.Name"),
             OmniLoc.Get(this, "Feature.CoordinateNearestAetheryte.Column.Map"), OmniLoc.Get(this, "Feature.CoordinateNearestAetheryte.Column.Id")];
         var idWidth = OmniTextMeasurements.Measure(uint.MaxValue.ToString()).X;
+        var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+            rowHeight * (Math.Max(filteredRowCount, 1) + 1) + ImGui.GetStyle().ItemSpacing.Y,
+            rowHeight * 5f + ImGui.GetStyle().ItemSpacing.Y);
         using var table = OmniControls.DataTable(
             "##coordinateNearestAetheryteTable",
             labels, [OmniControls.MeasureCheckbox(string.Empty).X, OmniControls.MeasureTableHeader(labels[1], true).X, ImGui.GetFontSize() * 4f, idWidth],
@@ -94,9 +97,7 @@ public sealed class CoordinateNearestAetheryte
             ImGuiTableFlags.Borders |
             ImGuiTableFlags.RowBg |
             ImGuiTableFlags.ScrollY,
-            new Vector2(
-                ImGui.GetContentRegionAvail().X,
-                rowHeight * (Math.Min(filteredRowCount, 5) + 1) + ImGui.GetStyle().ItemSpacing.Y), stretchColumn: 1);
+            new Vector2(ImGui.GetContentRegionAvail().X, tableHeight), stretchColumn: 1);
         if (!table)
         {
             return changed;
