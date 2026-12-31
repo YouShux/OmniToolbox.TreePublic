@@ -9,6 +9,7 @@ using FFXIVClientStructs.FFXIV.Client.System.Framework;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Lumina.Excel.Sheets;
+using OmenTools.Dalamud;
 using OmenTools.Dalamud.Services.Game.Object.Abstractions.ObjectKinds;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
@@ -122,6 +123,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
     private long    respawnWaitUntil;
     private long    teleportWaitStartedAt;
     private int     teleportAttempts;
+    private int     mountAttempts;
     private int     takeoffAttempts;
     private int     navFailAttempts;
     private NavexReadyWaiter navWaiter;
@@ -347,6 +349,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
         respawnWaitUntil          = 0;
         teleportWaitStartedAt     = 0;
         teleportAttempts          = 0;
+        mountAttempts             = 0;
         takeoffAttempts           = 0;
         navFailAttempts           = 0;
         navWaiter.Reset();
@@ -387,6 +390,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
         teleportDispatched        = false;
         teleportWaitStartedAt     = 0;
         teleportAttempts          = 0;
+        mountAttempts             = 0;
         takeoffAttempts           = 0;
         navFailAttempts           = 0;
         navWaiter.Reset();
@@ -811,25 +815,17 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
             if (dist > 10f && EnsureMountedForTravel(player, now))
                 return;
 
-            if (!NavexNavigation.IsPathfindInProgress && !NavexNavigation.IsPathfindRunning)
+            var dest = ResolveFloorPoint(node.Position, 12f);
+            var fly = DalamudServices.Condition[ConditionFlag.Mounted] && NavexNavigation.IsFlightReady;
+            if (!DriveNavigationTo(dest, fly, now, 500, out var nodePlanFailed))
+                return;
+
+            if (nodePlanFailed && navFailAttempts >= 3)
             {
-                var dest = ResolveFloorPoint(node.Position, 12f);
-                var fly = DalamudServices.Condition[ConditionFlag.Mounted] && NavexNavigation.IsFlightReady;
-                if (NavexNavigation.PathfindAndMoveTo(dest, fly: fly))
-                {
-                    navFailAttempts = 0;
-                    takeoffAttempts = 0;
-                    nextActionAt    = now + 500;
-                }
-                else if (++navFailAttempts >= 5)
-                {
-                    Stop(OmniLoc.Get(this, "Feature.AutoGather.NavUnavailable"));
-                    return;
-                }
-                else
-                {
-                    nextActionAt = now + 700;
-                }
+                cooldownObjects[node.GameObjectID] = now + NODE_OBJECT_COOLDOWN_MS;
+                navFailAttempts                    = 0;
+                nextActionAt                       = now + 400;
+                return;
             }
 
             statusText = string.Format(OmniLoc.Get(this, "Feature.AutoGather.MovingToNode"), targetItemName, collected, targetDeltaQuantity);
@@ -866,22 +862,12 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
                     return;
                 if (markerDist > 12f && EnsureMountedForTravel(player, now))
                     return;
-                if (!NavexNavigation.IsPathfindInProgress && !NavexNavigation.IsPathfindRunning)
-                {
-                    var markerDest = ResolveFloorPoint(new Vector3(markerPos.X, player.Position.Y, markerPos.Y), 45f);
-                    var fly = DalamudServices.Condition[ConditionFlag.Mounted] && NavexNavigation.IsFlightReady;
-                    if (NavexNavigation.PathfindAndMoveTo(markerDest, fly: fly))
-                    {
-                        navFailAttempts = 0;
-                        takeoffAttempts = 0;
-                        nextActionAt    = now + 600;
-                    }
-                    else if (++navFailAttempts >= 5)
-                    {
-                        Stop(OmniLoc.Get(this, "Feature.AutoGather.NavUnavailable"));
-                        return;
-                    }
-                }
+
+                var markerDest = ResolveFloorPoint(new Vector3(markerPos.X, player.Position.Y, markerPos.Y), 45f);
+                var fly = DalamudServices.Condition[ConditionFlag.Mounted] && NavexNavigation.IsFlightReady;
+                if (!DriveNavigationTo(markerDest, fly, now, 600, out _))
+                    return;
+
                 statusText = string.Format(OmniLoc.Get(this, "Feature.AutoGather.MovingToNode"), targetItemName, collected, targetDeltaQuantity);
                 return;
             }
@@ -968,30 +954,80 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
         if (anchorDist > 12f && EnsureMountedForTravel(player, now))
             return;
 
-        if (!NavexNavigation.IsPathfindInProgress && !NavexNavigation.IsPathfindRunning)
+        var anchorDest = anchor.HasExactY
+            ? ResolveFloorPoint(anchor.Position, 12f)
+            : ResolveFloorPoint(anchor.Position, 45f);
+        var anchorFly = DalamudServices.Condition[ConditionFlag.Mounted] && NavexNavigation.IsFlightReady;
+        if (!DriveNavigationTo(anchorDest, anchorFly, now, 600, out var anchorPlanFailed))
+            return;
+
+        if (anchorPlanFailed && navFailAttempts >= 2 && anchorPoints.Count > 1)
         {
-            var dest = anchor.HasExactY
-                ? ResolveFloorPoint(anchor.Position, 12f)
-                : ResolveFloorPoint(anchor.Position, 45f);
-            var fly = DalamudServices.Condition[ConditionFlag.Mounted] && NavexNavigation.IsFlightReady;
-            if (NavexNavigation.PathfindAndMoveTo(dest, fly: fly))
-            {
-                navFailAttempts = 0;
-                takeoffAttempts = 0;
-                nextActionAt    = now + 600;
-            }
-            else if (++navFailAttempts >= 5)
-            {
-                Stop(OmniLoc.Get(this, "Feature.AutoGather.NavUnavailable"));
-                return;
-            }
-            else
-            {
-                nextActionAt = now + 700;
-            }
+            seenEmptyAnchors.Add(anchorIndex);
+            anchorIndex     = -1;
+            navFailAttempts = 0;
+            nextActionAt    = now + 400;
+            return;
         }
 
         statusText = string.Format(OmniLoc.Get(this, "Feature.AutoGather.MovingToNode"), targetItemName, collected, targetDeltaQuantity);
+    }
+
+    private bool DriveNavigationTo(Vector3 destination, bool fly, long now, long dispatchCooldownMs, out bool planFailed)
+    {
+        planFailed = false;
+        if (NavexNavigation.IsCustomPathRunning)
+            return true;
+
+        var planInfo = NavexNavigation.GetActiveMovePlanInfo();
+        switch (planInfo.State)
+        {
+            case NavexIPC.PlanState.Planning:
+                return true;
+            case NavexIPC.PlanState.Ready:
+                if (NavexNavigation.ExecuteActiveMovePlan())
+                {
+                    nextActionAt = now + 200;
+                    return true;
+                }
+                break;
+            case NavexIPC.PlanState.Moving:
+            case NavexIPC.PlanState.Paused:
+                navFailAttempts = 0;
+                return true;
+            case NavexIPC.PlanState.UserCanceled:
+                Stop();
+                return false;
+            case NavexIPC.PlanState.PlanFailed:
+            case NavexIPC.PlanState.StuckAborted:
+                NavexNavigation.StopPathfind();
+                planFailed = true;
+                if (++navFailAttempts >= 5)
+                {
+                    Stop(OmniLoc.Get(this, "Feature.AutoGather.NavUnavailable"));
+                    return false;
+                }
+                nextActionAt = now + 700;
+                return true;
+        }
+
+        if (NavexNavigation.PathfindAndMoveTo(destination, fly: fly))
+        {
+            mountAttempts   = 0;
+            takeoffAttempts = 0;
+            nextActionAt    = now + dispatchCooldownMs;
+            return true;
+        }
+
+        planFailed = true;
+        if (++navFailAttempts >= 5)
+        {
+            Stop(OmniLoc.Get(this, "Feature.AutoGather.NavUnavailable"));
+            return false;
+        }
+
+        nextActionAt = now + 700;
+        return true;
     }
 
     private unsafe bool EnsureNavexReady(long now)
@@ -1034,13 +1070,24 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
 
             if (autoMount.IsAvailable && autoMount.RequestMount())
             {
-                nextActionAt = now + 900;
+                mountAttempts = 0;
+                nextActionAt  = now + 900;
+                statusText    = string.Format(OmniLoc.Get(this, "Feature.AutoGather.Mounting"), targetItemName);
+                return true;
+            }
+
+            if (autoMount.IsAvailable && mountAttempts < 2)
+            {
+                mountAttempts++;
+                nextActionAt = now + 400;
                 statusText   = string.Format(OmniLoc.Get(this, "Feature.AutoGather.Mounting"), targetItemName);
                 return true;
             }
 
             return false;
         }
+
+        mountAttempts = 0;
 
         var playerState = PlayerState.Instance();
         if (playerState != null && playerState->CanFly && !condition[ConditionFlag.InFlight])

@@ -148,6 +148,14 @@ public sealed partial class BetterGlamourManagement
             CollectionSourceCategory.Submarine,
             CollectionSourceCategory.Container,
             CollectionSourceCategory.Shop,
+            CollectionSourceCategory.MonsterDrop,
+            CollectionSourceCategory.Gathering,
+            CollectionSourceCategory.Desynthesis,
+            CollectionSourceCategory.Reduction,
+            CollectionSourceCategory.RetainerVenture,
+            CollectionSourceCategory.Levequest,
+            CollectionSourceCategory.Gardening,
+            CollectionSourceCategory.WondrousTails,
             CollectionSourceCategory.Other
         ];
 

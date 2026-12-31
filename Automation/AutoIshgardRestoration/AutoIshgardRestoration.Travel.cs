@@ -109,11 +109,24 @@ public sealed partial class AutoIshgardRestoration
             return;
         }
 
-        if (!NavexNavigation.IsPathfindRunning && DateTime.UtcNow >= nextActionAt)
+        var customRunning = NavexNavigation.IsCustomPathRunning;
+        var planInfo = customRunning ? NavexIPC.PlanInfo.Invalid : NavexNavigation.GetActiveMovePlanInfo();
+        if (!customRunning)
         {
-            NavexNavigation.PathfindAndMoveTo(initialDestination, false);
-            vnavPathStartedByModule = true;
-            nextActionAt            = DateTime.UtcNow.AddSeconds(5);
+            if (planInfo.State == NavexIPC.PlanState.Ready)
+                NavexNavigation.ExecuteActiveMovePlan();
+            else if (planInfo.State == NavexIPC.PlanState.UserCanceled)
+            {
+                StopProduction();
+                return;
+            }
+            else if (planInfo.State is not (NavexIPC.PlanState.Planning or NavexIPC.PlanState.Moving or NavexIPC.PlanState.Paused) &&
+                     DateTime.UtcNow >= nextActionAt)
+            {
+                NavexNavigation.PathfindAndMoveTo(initialDestination, false);
+                vnavPathStartedByModule = true;
+                nextActionAt            = DateTime.UtcNow.AddSeconds(5);
+            }
         }
 
         status = string.Format(CultureInfo.InvariantCulture, OmniLoc.Get(this, "Feature.AutoIshgardRestoration.MovingToCraftingPoint"), FormatPosition(initialDestination));

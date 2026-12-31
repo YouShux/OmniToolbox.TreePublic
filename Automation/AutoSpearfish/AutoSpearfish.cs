@@ -6,6 +6,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
+using OmenTools.Dalamud;
 using OmenTools.Dalamud.Services.Game.Object.Abstractions.ObjectKinds;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Helpers;
@@ -109,6 +110,7 @@ public sealed class AutoSpearfish : OmniModuleBase, IModuleAutomation
     private long             lastProgressAt;
     private long             teleportWaitStartedAt;
     private int              teleportAttempts;
+    private int              mountAttempts;
     private int              takeoffAttempts;
     private int              navFailAttempts;
     private bool             teleportDispatched;
@@ -256,6 +258,7 @@ public sealed class AutoSpearfish : OmniModuleBase, IModuleAutomation
         lastProgressAt        = Environment.TickCount64;
         teleportWaitStartedAt = 0;
         teleportAttempts      = 0;
+        mountAttempts         = 0;
         takeoffAttempts       = 0;
         navFailAttempts       = 0;
         navWaiter.Reset();
@@ -279,6 +282,7 @@ public sealed class AutoSpearfish : OmniModuleBase, IModuleAutomation
         teleportDispatched    = false;
         teleportWaitStartedAt = 0;
         teleportAttempts      = 0;
+        mountAttempts         = 0;
         takeoffAttempts       = 0;
         navFailAttempts       = 0;
         navWaiter.Reset();
@@ -737,24 +741,8 @@ public sealed class AutoSpearfish : OmniModuleBase, IModuleAutomation
             if (bestDistSq > 12f * 12f && EnsureMountedIfAboveWater(player, now))
                 return;
 
-            if (!NavexNavigation.IsPathfindInProgress && !NavexNavigation.IsPathfindRunning)
-            {
-                if (NavexNavigation.PathfindAndMoveTo(nearestNode.Position, fly: true))
-                {
-                    navFailAttempts = 0;
-                    takeoffAttempts = 0;
-                    nextActionAt    = now + 500;
-                }
-                else if (++navFailAttempts >= 5)
-                {
-                    Stop(OmniLoc.Get(this, "Feature.AutoSpearfish.NavUnavailable"));
-                    return;
-                }
-                else
-                {
-                    nextActionAt = now + 700;
-                }
-            }
+            if (!DriveNavigationTo(nearestNode.Position, now, 500, out _))
+                return;
 
             statusText = string.Format(OmniLoc.Get(this, "Feature.AutoSpearfish.StatusFarming"), targetItemName, collected, targetDeltaQuantity);
             return;
@@ -790,26 +778,75 @@ public sealed class AutoSpearfish : OmniModuleBase, IModuleAutomation
         if (EnsureMountedIfAboveWater(player, now))
             return;
 
-        if (!NavexNavigation.IsPathfindInProgress && !NavexNavigation.IsPathfindRunning)
+        if (!DriveNavigationTo(anchor, now, 600, out var anchorPlanFailed))
+            return;
+
+        if (anchorPlanFailed && navFailAttempts >= 2 && anchorPoints.Count > 1)
         {
-            if (NavexNavigation.PathfindAndMoveTo(anchor, fly: true))
-            {
-                navFailAttempts = 0;
-                takeoffAttempts = 0;
-                nextActionAt    = now + 600;
-            }
-            else if (++navFailAttempts >= 5)
-            {
-                Stop(OmniLoc.Get(this, "Feature.AutoSpearfish.NavUnavailable"));
-                return;
-            }
-            else
-            {
-                nextActionAt = now + 700;
-            }
+            anchorIndex     = (anchorIndex + 1) % anchorPoints.Count;
+            navFailAttempts = 0;
+            nextActionAt    = now + 400;
+            return;
         }
 
         statusText = string.Format(OmniLoc.Get(this, "Feature.AutoSpearfish.StatusFarming"), targetItemName, collected, targetDeltaQuantity);
+    }
+
+    private bool DriveNavigationTo(Vector3 destination, long now, long dispatchCooldownMs, out bool planFailed)
+    {
+        planFailed = false;
+        if (NavexNavigation.IsCustomPathRunning)
+            return true;
+
+        var planInfo = NavexNavigation.GetActiveMovePlanInfo();
+        switch (planInfo.State)
+        {
+            case NavexIPC.PlanState.Planning:
+                return true;
+            case NavexIPC.PlanState.Ready:
+                if (NavexNavigation.ExecuteActiveMovePlan())
+                {
+                    nextActionAt = now + 200;
+                    return true;
+                }
+                break;
+            case NavexIPC.PlanState.Moving:
+            case NavexIPC.PlanState.Paused:
+                navFailAttempts = 0;
+                return true;
+            case NavexIPC.PlanState.UserCanceled:
+                Stop();
+                return false;
+            case NavexIPC.PlanState.PlanFailed:
+            case NavexIPC.PlanState.StuckAborted:
+                NavexNavigation.StopPathfind();
+                planFailed = true;
+                if (++navFailAttempts >= 5)
+                {
+                    Stop(OmniLoc.Get(this, "Feature.AutoSpearfish.NavUnavailable"));
+                    return false;
+                }
+                nextActionAt = now + 700;
+                return true;
+        }
+
+        if (NavexNavigation.PathfindAndMoveTo(destination, fly: true))
+        {
+            mountAttempts   = 0;
+            takeoffAttempts = 0;
+            nextActionAt    = now + dispatchCooldownMs;
+            return true;
+        }
+
+        planFailed = true;
+        if (++navFailAttempts >= 5)
+        {
+            Stop(OmniLoc.Get(this, "Feature.AutoSpearfish.NavUnavailable"));
+            return false;
+        }
+
+        nextActionAt = now + 700;
+        return true;
     }
 
     private bool EnsureNavexReady(long now)
@@ -847,12 +884,22 @@ public sealed class AutoSpearfish : OmniModuleBase, IModuleAutomation
 
             if (autoMount.IsAvailable && autoMount.RequestMount())
             {
-                nextActionAt = now + 900;
+                mountAttempts = 0;
+                nextActionAt  = now + 900;
+                return true;
+            }
+
+            if (autoMount.IsAvailable && mountAttempts < 2)
+            {
+                mountAttempts++;
+                nextActionAt = now + 400;
                 return true;
             }
 
             return false;
         }
+
+        mountAttempts = 0;
 
         var playerState = PlayerState.Instance();
         if (playerState != null && playerState->CanFly && !condition[ConditionFlag.InFlight])
