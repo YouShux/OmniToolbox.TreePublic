@@ -97,8 +97,6 @@ public sealed partial class FrameOptimization
         float              EffectResponsiveness,
         ReflexMode         Reflex,
         bool               AntiLag2,
-        bool               FrameCapAuto,
-        float              FrameCapFPS,
         bool               RefreshLock,
         bool               AutoGameSettings,
         bool               ManageUpscaling,
@@ -159,8 +157,6 @@ public sealed partial class FrameOptimization
         public float              EffectResponsiveness = 4.0f;
         public ReflexMode         Reflex               = ReflexMode.Boost;
         public bool               AntiLag2             = true;
-        public bool               FrameCapAuto         = true;
-        public float              FrameCapFPS;
         public bool               RefreshLock          = true;
         public bool               AutoGameSettings     = true;
         public bool               ManageUpscaling      = true;
@@ -203,8 +199,6 @@ public sealed partial class FrameOptimization
                     EffectResponsiveness: 4.0f,
                     Reflex: ReflexMode.On,
                     AntiLag2: true,
-                    FrameCapAuto: true,
-                    FrameCapFPS: 0f,
                     RefreshLock: true,
                     AutoGameSettings: true,
                     ManageUpscaling: true,
@@ -230,8 +224,6 @@ public sealed partial class FrameOptimization
                     EffectResponsiveness: 4.0f,
                     Reflex: ReflexMode.Boost,
                     AntiLag2: true,
-                    FrameCapAuto: true,
-                    FrameCapFPS: 0f,
                     RefreshLock: true,
                     AutoGameSettings: true,
                     ManageUpscaling: true,
@@ -257,8 +249,6 @@ public sealed partial class FrameOptimization
                     EffectResponsiveness: 4.0f,
                     Reflex: ReflexMode.Boost,
                     AntiLag2: true,
-                    FrameCapAuto: true,
-                    FrameCapFPS: 0f,
                     RefreshLock: true,
                     AutoGameSettings: true,
                     ManageUpscaling: true,
@@ -284,8 +274,6 @@ public sealed partial class FrameOptimization
                     EffectResponsiveness: 4.0f,
                     Reflex: ReflexMode.Boost,
                     AntiLag2: true,
-                    FrameCapAuto: true,
-                    FrameCapFPS: 0f,
                     RefreshLock: true,
                     AutoGameSettings: true,
                     ManageUpscaling: true,
@@ -311,8 +299,6 @@ public sealed partial class FrameOptimization
                     EffectResponsiveness: Math.Clamp(EffectResponsiveness, 0f, 10f),
                     Reflex: Reflex,
                     AntiLag2: true,
-                    FrameCapAuto: FrameCapAuto,
-                    FrameCapFPS: FrameCapFPS > 0f ? Math.Clamp(FrameCapFPS, 20f, 1000f) : 0f,
                     RefreshLock: true,
                     AutoGameSettings: true,
                     ManageUpscaling: true,
@@ -331,8 +317,6 @@ public sealed partial class FrameOptimization
             EffectResponsiveness = profile.EffectResponsiveness;
             Reflex               = profile.Reflex;
             AntiLag2             = profile.AntiLag2;
-            FrameCapAuto         = profile.FrameCapAuto;
-            FrameCapFPS          = profile.FrameCapFPS;
             RefreshLock          = profile.RefreshLock;
             AutoGameSettings     = profile.AutoGameSettings;
             ManageUpscaling      = profile.ManageUpscaling;
@@ -390,8 +374,6 @@ public sealed partial class FrameOptimization
             EffectResponsiveness = 4.0f;
             Reflex               = ReflexMode.Boost;
             AntiLag2             = true;
-            FrameCapAuto         = true;
-            FrameCapFPS          = 0f;
             RefreshLock          = true;
             AutoGameSettings     = true;
             ManageUpscaling      = true;

@@ -72,19 +72,22 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
 
     public sealed class Settings
     {
-        public bool                                    UseCordials             { get; set; } = true;
-        public bool                                    UseOptimalBuffs         { get; set; } = true;
-        public bool                                    UseEarlyRest            { get; set; } = true;
-        public bool                                    UseLureSkills           { get; set; } = true;
-        public bool                                    AutoConfirmCollectable  { get; set; } = true;
-        public bool                                    UseSwimbait             { get; set; } = true;
-        public bool                                    AutoResetAwareness      { get; set; } = true;
-        public bool                                    WaitForWindow           { get; set; } = true;
+        public int                                     SettingsVersion            { get; set; }
+        public bool                                    ShowFishingPanel           { get; set; } = true;
+        public Vector2?                                PanelPosition              { get; set; }
+        public bool                                    UseCordials                { get; set; } = true;
+        public bool                                    UseOptimalBuffs            { get; set; } = true;
+        public bool                                    UseEarlyRest               { get; set; } = true;
+        public bool                                    UseLureSkills              { get; set; } = true;
+        public bool                                    AutoConfirmCollectable     { get; set; } = true;
+        public bool                                    UseSwimbait                { get; set; } = true;
+        public bool                                    AutoResetAwareness         { get; set; } = true;
+        public bool                                    WaitForWindow              { get; set; } = true;
         public bool                                    AutoEatFood                { get; set; } = true;
         public bool                                    UseCollectablePrepHold     { get; set; } = true;
         public bool                                    GuideAutoDiscardNormalFish { get; set; } = true;
         public bool                                    GuideAutoDiscardBigFish    { get; set; }
-        public bool                                    AutoAssistManualFishing    { get; set; }
+        public bool                                    AutoAssistManualFishing    { get; set; } = true;
         public int                                     DefaultQuantity            { get; set; } = 10;
         public Dictionary<uint, CachedFishingPosition> CachedSpots                { get; set; } = [];
     }
@@ -98,59 +101,60 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
     public override ModuleLocalization Localization { get; } = ModuleLocalization.FromResources(
         new Dictionary<string, string>
         {
-            ["Title"]                                     = "AutoFishTitle",
-            ["Description"]                               = "AutoFishDescription",
-            ["Feature.AutoFish.UseCordials"]              = "Feature.AutoFish.UseCordials",
-            ["Feature.AutoFish.UseCordials.Help"]         = "Feature.AutoFish.UseCordials.Help",
-            ["Feature.AutoFish.UseOptimalBuffs"]          = "Feature.AutoFish.UseOptimalBuffs",
-            ["Feature.AutoFish.UseOptimalBuffs.Help"]     = "Feature.AutoFish.UseOptimalBuffs.Help",
-            ["Feature.AutoFish.UseEarlyRest"]             = "Feature.AutoFish.UseEarlyRest",
-            ["Feature.AutoFish.UseEarlyRest.Help"]        = "Feature.AutoFish.UseEarlyRest.Help",
-            ["Feature.AutoFish.UseLureSkills"]            = "Feature.AutoFish.UseLureSkills",
-            ["Feature.AutoFish.UseLureSkills.Help"]       = "Feature.AutoFish.UseLureSkills.Help",
-            ["Feature.AutoFish.AutoConfirmCollectable"]   = "Feature.AutoFish.AutoConfirmCollectable",
-            ["Feature.AutoFish.AutoConfirmCollectable.Help"] = "Feature.AutoFish.AutoConfirmCollectable.Help",
-            ["Feature.AutoFish.UseSwimbait"]              = "Feature.AutoFish.UseSwimbait",
-            ["Feature.AutoFish.UseSwimbait.Help"]         = "Feature.AutoFish.UseSwimbait.Help",
-            ["Feature.AutoFish.AutoResetAwareness"]       = "Feature.AutoFish.AutoResetAwareness",
-            ["Feature.AutoFish.AutoResetAwareness.Help"]  = "Feature.AutoFish.AutoResetAwareness.Help",
-            ["Feature.AutoFish.WaitForWindow"]            = "Feature.AutoFish.WaitForWindow",
-            ["Feature.AutoFish.WaitForWindow.Help"]       = "Feature.AutoFish.WaitForWindow.Help",
-            ["Feature.AutoFish.AutoEatFood"]              = "Feature.AutoFish.AutoEatFood",
-            ["Feature.AutoFish.AutoEatFood.Help"]         = "Feature.AutoFish.AutoEatFood.Help",
-            ["Feature.AutoFish.UseCollectablePrepHold"]       = "Feature.AutoFish.UseCollectablePrepHold",
-            ["Feature.AutoFish.UseCollectablePrepHold.Help"]  = "Feature.AutoFish.UseCollectablePrepHold.Help",
+            ["Title"]                                            = "AutoFishTitle",
+            ["Description"]                                      = "AutoFishDescription",
+            ["Feature.AutoFish.PanelTitle"]                      = "Feature.AutoFish.PanelTitle",
+            ["Feature.AutoFish.ShowPanel"]                       = "Feature.AutoFish.ShowPanel",
+            ["Feature.AutoFish.ShowPanel.Help"]                  = "Feature.AutoFish.ShowPanel.Help",
+            ["Feature.AutoFish.UseCordials"]                     = "Feature.AutoFish.UseCordials",
+            ["Feature.AutoFish.UseCordials.Help"]                = "Feature.AutoFish.UseCordials.Help",
+            ["Feature.AutoFish.AutoEatFood"]                     = "Feature.AutoFish.AutoEatFood",
+            ["Feature.AutoFish.AutoEatFood.Help"]                = "Feature.AutoFish.AutoEatFood.Help",
             ["Feature.AutoFish.GuideAutoDiscardNormalFish"]      = "Feature.AutoFish.GuideAutoDiscardNormalFish",
             ["Feature.AutoFish.GuideAutoDiscardNormalFish.Help"] = "Feature.AutoFish.GuideAutoDiscardNormalFish.Help",
             ["Feature.AutoFish.GuideAutoDiscardBigFish"]         = "Feature.AutoFish.GuideAutoDiscardBigFish",
             ["Feature.AutoFish.GuideAutoDiscardBigFish.Help"]    = "Feature.AutoFish.GuideAutoDiscardBigFish.Help",
-            ["Feature.AutoFish.AutoAssistManual"]             = "Feature.AutoFish.AutoAssistManual",
-            ["Feature.AutoFish.AutoAssistManual.Help"]    = "Feature.AutoFish.AutoAssistManual.Help",
-            ["Feature.AutoFish.CachedSpotsCount"]         = "Feature.AutoFish.CachedSpotsCount",
-            ["Feature.AutoFish.ClearSpotCache"]           = "Feature.AutoFish.ClearSpotCache",
-            ["Feature.AutoFish.StatusTraveling"]          = "Feature.AutoFish.StatusTraveling",
-            ["Feature.AutoFish.StatusFishing"]            = "Feature.AutoFish.StatusFishing",
-            ["Feature.AutoFish.StatusPredator"]           = "Feature.AutoFish.StatusPredator",
-            ["Feature.AutoFish.StatusWaitingWindow"]      = "Feature.AutoFish.StatusWaitingWindow",
-            ["Feature.AutoFish.StatusPreWindowPrep"]      = "Feature.AutoFish.StatusPreWindowPrep",
-            ["Feature.AutoFish.StatusHoldCollectable"]    = "Feature.AutoFish.StatusHoldCollectable",
-            ["Feature.AutoFish.StatusEatingFood"]         = "Feature.AutoFish.StatusEatingFood",
-            ["Feature.AutoFish.ResettingAwareness"]       = "Feature.AutoFish.ResettingAwareness",
-            ["Feature.AutoFish.GlobalAwareness"]          = "Feature.AutoFish.GlobalAwareness",
-            ["Feature.AutoFish.StatusManualAssist"]       = "Feature.AutoFish.StatusManualAssist",
-            ["Feature.AutoFish.Completed"]                = "Feature.AutoFish.Completed",
-            ["Feature.AutoFish.JobMissing"]               = "Feature.AutoFish.JobMissing",
-            ["Feature.AutoFish.NoLocation"]               = "Feature.AutoFish.NoLocation",
-            ["Feature.AutoFish.NoBait"]                   = "Feature.AutoFish.NoBait",
-            ["Feature.AutoFish.TeleportFailed"]           = "Feature.AutoFish.TeleportFailed",
-            ["Feature.AutoFish.NavUnavailable"]           = "Feature.AutoFish.NavUnavailable",
-            ["Feature.AutoFish.MountRequired"]            = "Feature.AutoFish.MountRequired",
-            ["Feature.AutoFish.Dismounting"]              = "Feature.AutoFish.Dismounting",
-            ["Feature.AutoFish.NoValidShore"]             = "Feature.AutoFish.NoValidShore",
-            ["Feature.AutoFish.LevelRequired"]            = "Feature.AutoFish.LevelRequired",
-            ["Feature.AutoFish.FolkloreMissing"]          = "Feature.AutoFish.FolkloreMissing",
-            ["Feature.AutoFish.BagFull"]                  = "Feature.AutoFish.BagFull",
-            ["Feature.AutoFish.Disabled"]                 = "Feature.AutoFish.Disabled"
+            ["Feature.AutoFish.AutoAssistManual"]                = "Feature.AutoFish.AutoAssistManual",
+            ["Feature.AutoFish.AutoAssistManual.Help"]           = "Feature.AutoFish.AutoAssistManual.Help",
+            ["Feature.AutoFish.Panel.ManualMode"]                = "Feature.AutoFish.Panel.ManualMode",
+            ["Feature.AutoFish.Panel.Bait"]                      = "Feature.AutoFish.Panel.Bait",
+            ["Feature.AutoFish.Panel.Swimbait"]                  = "Feature.AutoFish.Panel.Swimbait",
+            ["Feature.AutoFish.Panel.LastCatch"]                 = "Feature.AutoFish.Panel.LastCatch",
+            ["Feature.AutoFish.Panel.Stop"]                      = "Feature.AutoFish.Panel.Stop",
+            ["Feature.AutoFish.Panel.AssistPaused"]              = "Feature.AutoFish.Panel.AssistPaused",
+            ["Feature.AutoFish.Panel.State.PoleReady"]           = "Feature.AutoFish.Panel.State.PoleReady",
+            ["Feature.AutoFish.Panel.State.Casting"]             = "Feature.AutoFish.Panel.State.Casting",
+            ["Feature.AutoFish.Panel.State.WaitingBite"]         = "Feature.AutoFish.Panel.State.WaitingBite",
+            ["Feature.AutoFish.Panel.State.Bite"]                = "Feature.AutoFish.Panel.State.Bite",
+            ["Feature.AutoFish.Panel.State.Hooking"]             = "Feature.AutoFish.Panel.State.Hooking",
+            ["Feature.AutoFish.Panel.State.Collectable"]         = "Feature.AutoFish.Panel.State.Collectable",
+            ["Feature.AutoFish.Panel.Tug.Weak"]                  = "Feature.AutoFish.Panel.Tug.Weak",
+            ["Feature.AutoFish.Panel.Tug.Strong"]                = "Feature.AutoFish.Panel.Tug.Strong",
+            ["Feature.AutoFish.Panel.Tug.Legendary"]             = "Feature.AutoFish.Panel.Tug.Legendary",
+            ["Feature.AutoFish.Panel.GuaranteedBite"]            = "Feature.AutoFish.Panel.GuaranteedBite",
+            ["Feature.AutoFish.StatusTraveling"]                 = "Feature.AutoFish.StatusTraveling",
+            ["Feature.AutoFish.StatusFishing"]                   = "Feature.AutoFish.StatusFishing",
+            ["Feature.AutoFish.StatusPredator"]                  = "Feature.AutoFish.StatusPredator",
+            ["Feature.AutoFish.StatusWaitingWindow"]             = "Feature.AutoFish.StatusWaitingWindow",
+            ["Feature.AutoFish.StatusPreWindowPrep"]             = "Feature.AutoFish.StatusPreWindowPrep",
+            ["Feature.AutoFish.StatusHoldCollectable"]           = "Feature.AutoFish.StatusHoldCollectable",
+            ["Feature.AutoFish.StatusEatingFood"]                = "Feature.AutoFish.StatusEatingFood",
+            ["Feature.AutoFish.ResettingAwareness"]              = "Feature.AutoFish.ResettingAwareness",
+            ["Feature.AutoFish.GlobalAwareness"]                 = "Feature.AutoFish.GlobalAwareness",
+            ["Feature.AutoFish.StatusManualAssist"]              = "Feature.AutoFish.StatusManualAssist",
+            ["Feature.AutoFish.Completed"]                       = "Feature.AutoFish.Completed",
+            ["Feature.AutoFish.JobMissing"]                      = "Feature.AutoFish.JobMissing",
+            ["Feature.AutoFish.NoLocation"]                      = "Feature.AutoFish.NoLocation",
+            ["Feature.AutoFish.NoBait"]                          = "Feature.AutoFish.NoBait",
+            ["Feature.AutoFish.TeleportFailed"]                  = "Feature.AutoFish.TeleportFailed",
+            ["Feature.AutoFish.NavUnavailable"]                  = "Feature.AutoFish.NavUnavailable",
+            ["Feature.AutoFish.MountRequired"]                   = "Feature.AutoFish.MountRequired",
+            ["Feature.AutoFish.Dismounting"]                     = "Feature.AutoFish.Dismounting",
+            ["Feature.AutoFish.NoValidShore"]                    = "Feature.AutoFish.NoValidShore",
+            ["Feature.AutoFish.LevelRequired"]                   = "Feature.AutoFish.LevelRequired",
+            ["Feature.AutoFish.FolkloreMissing"]                 = "Feature.AutoFish.FolkloreMissing",
+            ["Feature.AutoFish.BagFull"]                         = "Feature.AutoFish.BagFull",
+            ["Feature.AutoFish.Disabled"]                        = "Feature.AutoFish.Disabled"
         });
 
     private readonly Settings                  config;
@@ -231,6 +235,11 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
     private bool         wasHookingOrBite;
     private string       statusText = string.Empty;
     private string       lastFailureReason = string.Empty;
+    private bool         pendingMigrationSave;
+    private uint         manualSpotID;
+    private string       manualSpotName = string.Empty;
+    private uint         manualSpotTerritoryID;
+    private Vector3      manualSpotResolvedPos;
 
     public AutoFish
     (
@@ -250,6 +259,22 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         this.isTeleportBusy         = isTeleportBusy;
         this.cancelTeleport         = cancelTeleport;
         this.autoMount              = autoMount;
+
+        if (config.SettingsVersion < 1)
+        {
+            config.SettingsVersion         = 1;
+            config.ShowFishingPanel        = true;
+            config.AutoAssistManualFishing = true;
+            config.UseOptimalBuffs         = true;
+            config.UseEarlyRest            = true;
+            config.UseLureSkills           = true;
+            config.AutoConfirmCollectable  = true;
+            config.UseSwimbait             = true;
+            config.AutoResetAwareness      = true;
+            config.WaitForWindow           = true;
+            config.UseCollectablePrepHold  = true;
+            pendingMigrationSave           = true;
+        }
     }
 
     public bool IsRunning => isRunning;
@@ -532,13 +557,17 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
 
     public override bool ResetSettings()
     {
-        if (config.UseCordials && config.UseOptimalBuffs && config.UseEarlyRest &&
+        if (config.ShowFishingPanel && config.UseCordials && config.UseOptimalBuffs && config.UseEarlyRest &&
             config.UseLureSkills && config.AutoConfirmCollectable && config.UseSwimbait &&
             config.AutoResetAwareness && config.WaitForWindow && config.AutoEatFood &&
             config.UseCollectablePrepHold && config.GuideAutoDiscardNormalFish &&
-            !config.GuideAutoDiscardBigFish && !config.AutoAssistManualFishing && config.DefaultQuantity == 10)
+            !config.GuideAutoDiscardBigFish && config.AutoAssistManualFishing && config.DefaultQuantity == 10 &&
+            config.PanelPosition is null)
             return false;
 
+        config.SettingsVersion            = 1;
+        config.ShowFishingPanel           = true;
+        config.PanelPosition              = null;
         config.UseCordials                = true;
         config.UseOptimalBuffs            = true;
         config.UseEarlyRest               = true;
@@ -551,26 +580,35 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         config.UseCollectablePrepHold     = true;
         config.GuideAutoDiscardNormalFish = true;
         config.GuideAutoDiscardBigFish    = false;
-        config.AutoAssistManualFishing    = false;
+        config.AutoAssistManualFishing    = true;
         config.DefaultQuantity            = 10;
+        panelRestore                      = true;
         saveConfig();
         return true;
     }
 
     protected override void OnStart(FeatureLifetime activation)
     {
+        if (pendingMigrationSave)
+        {
+            pendingMigrationSave = false;
+            saveConfig();
+        }
+
         TryAttachPlayAnimationHook(activation);
         TryAttachPlaySystemSoundHook(activation);
         InitializeAwarenessAndCollectableHooks(activation);
 
         activation.OnStopping(() =>
         {
-            DalamudServices.Framework.Update        -= OnUpdate;
+            DalamudServices.Framework.Update             -= OnUpdate;
             DalamudServices.ClientState.TerritoryChanged -= OnTerritoryChanged;
+            DalamudServices.PluginInterface.UiBuilder.Draw -= DrawCompanionPanel;
         });
 
-        DalamudServices.Framework.Update        += OnUpdate;
-        DalamudServices.ClientState.TerritoryChanged += OnTerritoryChanged;
+        DalamudServices.Framework.Update               += OnUpdate;
+        DalamudServices.ClientState.TerritoryChanged   += OnTerritoryChanged;
+        DalamudServices.PluginInterface.UiBuilder.Draw += DrawCompanionPanel;
     }
 
     protected override void OnStop()
@@ -661,7 +699,7 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         SoundVolumeCategory volumeCategory
     )
     {
-        if ((isRunning || config.AutoAssistManualFishing) &&
+        if ((isRunning || config.AutoAssistManualFishing || config.ShowFishingPanel) &&
             DalamudServices.Condition[ConditionFlag.Fishing] &&
             path.HasValue &&
             path.AsSpan().SequenceEqual(GuaranteedBiteSoundPath))
@@ -714,8 +752,17 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
             return;
         }
 
-        if (config.AutoAssistManualFishing && DalamudServices.Condition[ConditionFlag.Fishing])
-            TickManualAssist();
+        if (DalamudServices.Condition[ConditionFlag.Fishing])
+        {
+            if (config.AutoAssistManualFishing)
+                TickManualAssist();
+            else
+                ObserveManualFishingState();
+        }
+        else if (lastFishingState != FishingState.None || manualSpotID != 0)
+        {
+            ResetManualObservation();
+        }
     }
 
     private void TickTargetSession()
@@ -1336,8 +1383,60 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         if (player is null || handler == null)
             return;
 
+        EnsureManualSpotResolved(player);
         statusText = OmniLoc.Get(this, "Feature.AutoFish.StatusManualAssist");
         TickFishingSolver(player, handler, Environment.TickCount64, manualMode: true);
+    }
+
+    private void ObserveManualFishingState()
+    {
+        var player = DalamudServices.ObjectTable.LocalPlayer;
+        var handler = GetFishingHandler();
+        if (player is null || handler == null)
+            return;
+
+        EnsureManualSpotResolved(player);
+        ObserveStateTransition(handler->State, handler, Environment.TickCount64);
+    }
+
+    private void EnsureManualSpotResolved(IPlayerCharacter player)
+    {
+        var territoryID = DalamudServices.ClientState.TerritoryType;
+        if (manualSpotTerritoryID == territoryID &&
+            manualSpotID != 0 &&
+            Vector3.DistanceSquared(manualSpotResolvedPos, player.Position) < 16f)
+            return;
+
+        manualSpotTerritoryID = territoryID;
+        manualSpotResolvedPos = player.Position;
+        if (TryResolveNearestFishingSpot(territoryID, player.Position, out var spotID, out var spotName))
+        {
+            manualSpotID   = spotID;
+            manualSpotName = spotName;
+        }
+        else
+        {
+            manualSpotID   = 0;
+            manualSpotName = string.Empty;
+        }
+    }
+
+    private void ResetManualObservation()
+    {
+        lastFishingState       = FishingState.None;
+        currentBiteTug         = FishTug.Unknown;
+        currentBiteAt          = 0;
+        castStartedAt          = 0;
+        lastCaughtItemID       = 0;
+        consecutiveSlips       = 0;
+        lureStacksThisCast     = 0;
+        hookDispatchedThisBite = false;
+        wasHookingOrBite       = false;
+        manualSpotID           = 0;
+        manualSpotName         = string.Empty;
+        manualSpotTerritoryID  = 0;
+        Volatile.Write(ref guaranteedBiteFlag, 0);
+        spotFishInventory.Clear();
     }
 
     private void TickFishingSolver(IPlayerCharacter player, FishingEventHandler* handler, long now, bool manualMode)
@@ -1459,7 +1558,7 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
                 lureStacksThisCast     = 0;
                 wasHookingOrBite       = false;
                 Volatile.Write(ref guaranteedBiteFlag, 0);
-                SnapshotSpotFishInventory(targetSpotID);
+                SnapshotSpotFishInventory(targetSpotID != 0 ? targetSpotID : manualSpotID);
             }
         }
         else if (current == FishingState.Bite)
@@ -2119,164 +2218,9 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         consecutiveSlips      = 0;
         hookDispatchedThisBite = false;
         wasHookingOrBite      = false;
+        manualSpotID          = 0;
+        manualSpotName        = string.Empty;
+        manualSpotTerritoryID = 0;
         navWaiter.Reset();
-    }
-
-    public override bool DrawSettings()
-    {
-        var changed = false;
-
-        var useCordials = config.UseCordials;
-        var cordialsLabel = OmniLoc.Get(this, "Feature.AutoFish.UseCordials");
-        if (OmniControls.Checkbox(cordialsLabel, ref useCordials))
-        {
-            config.UseCordials = useCordials;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.UseCordials.Help"), referenceText: cordialsLabel);
-
-        var useBuffs = config.UseOptimalBuffs;
-        var buffsLabel = OmniLoc.Get(this, "Feature.AutoFish.UseOptimalBuffs");
-        if (OmniControls.Checkbox(buffsLabel, ref useBuffs))
-        {
-            config.UseOptimalBuffs = useBuffs;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.UseOptimalBuffs.Help"), referenceText: buffsLabel);
-
-        var useRest = config.UseEarlyRest;
-        var restLabel = OmniLoc.Get(this, "Feature.AutoFish.UseEarlyRest");
-        if (OmniControls.Checkbox(restLabel, ref useRest))
-        {
-            config.UseEarlyRest = useRest;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.UseEarlyRest.Help"), referenceText: restLabel);
-
-        var useLure = config.UseLureSkills;
-        var lureLabel = OmniLoc.Get(this, "Feature.AutoFish.UseLureSkills");
-        if (OmniControls.Checkbox(lureLabel, ref useLure))
-        {
-            config.UseLureSkills = useLure;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.UseLureSkills.Help"), referenceText: lureLabel);
-
-        var autoConfirmCol = config.AutoConfirmCollectable;
-        var colLabel = OmniLoc.Get(this, "Feature.AutoFish.AutoConfirmCollectable");
-        if (OmniControls.Checkbox(colLabel, ref autoConfirmCol))
-        {
-            config.AutoConfirmCollectable = autoConfirmCol;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.AutoConfirmCollectable.Help"), referenceText: colLabel);
-
-        var useSwimbait = config.UseSwimbait;
-        var swimLabel = OmniLoc.Get(this, "Feature.AutoFish.UseSwimbait");
-        if (OmniControls.Checkbox(swimLabel, ref useSwimbait))
-        {
-            config.UseSwimbait = useSwimbait;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.UseSwimbait.Help"), referenceText: swimLabel);
-
-        var autoResetAware = config.AutoResetAwareness;
-        var awareLabel = OmniLoc.Get(this, "Feature.AutoFish.AutoResetAwareness");
-        if (OmniControls.Checkbox(awareLabel, ref autoResetAware))
-        {
-            config.AutoResetAwareness = autoResetAware;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.AutoResetAwareness.Help"), referenceText: awareLabel);
-
-        var waitForWindow = config.WaitForWindow;
-        var windowLabel = OmniLoc.Get(this, "Feature.AutoFish.WaitForWindow");
-        if (OmniControls.Checkbox(windowLabel, ref waitForWindow))
-        {
-            config.WaitForWindow = waitForWindow;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.WaitForWindow.Help"), referenceText: windowLabel);
-
-        var autoEatFood = config.AutoEatFood;
-        var foodLabel = OmniLoc.Get(this, "Feature.AutoFish.AutoEatFood");
-        if (OmniControls.Checkbox(foodLabel, ref autoEatFood))
-        {
-            config.AutoEatFood = autoEatFood;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.AutoEatFood.Help"), referenceText: foodLabel);
-
-        var usePrepHold = config.UseCollectablePrepHold;
-        var prepLabel = OmniLoc.Get(this, "Feature.AutoFish.UseCollectablePrepHold");
-        if (OmniControls.Checkbox(prepLabel, ref usePrepHold))
-        {
-            config.UseCollectablePrepHold = usePrepHold;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.UseCollectablePrepHold.Help"), referenceText: prepLabel);
-
-        var discardNormal = config.GuideAutoDiscardNormalFish;
-        var discardNormalLabel = OmniLoc.Get(this, "Feature.AutoFish.GuideAutoDiscardNormalFish");
-        if (OmniControls.Checkbox(discardNormalLabel, ref discardNormal))
-        {
-            config.GuideAutoDiscardNormalFish = discardNormal;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.GuideAutoDiscardNormalFish.Help"), referenceText: discardNormalLabel);
-
-        var discardBig = config.GuideAutoDiscardBigFish;
-        var discardBigLabel = OmniLoc.Get(this, "Feature.AutoFish.GuideAutoDiscardBigFish");
-        if (OmniControls.Checkbox(discardBigLabel, ref discardBig))
-        {
-            config.GuideAutoDiscardBigFish = discardBig;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.GuideAutoDiscardBigFish.Help"), referenceText: discardBigLabel);
-
-        var assistManual = config.AutoAssistManualFishing;
-        var assistLabel = OmniLoc.Get(this, "Feature.AutoFish.AutoAssistManual");
-        if (OmniControls.Checkbox(assistLabel, ref assistManual))
-        {
-            config.AutoAssistManualFishing = assistManual;
-            changed = true;
-        }
-        ImGui.SameLine();
-        OmniControls.HelpIcon(OmniLoc.Get(this, "Feature.AutoFish.AutoAssistManual.Help"), referenceText: assistLabel);
-
-        ImGui.Spacing();
-        ImGui.TextDisabled(string.Format(OmniLoc.Get(this, "Feature.AutoFish.CachedSpotsCount"), config.CachedSpots.Count));
-        if (config.CachedSpots.Count > 0)
-        {
-            ImGui.SameLine();
-            if (OmniControls.SmallButton(OmniLoc.Get(this, "Feature.AutoFish.ClearSpotCache"), false))
-            {
-                config.CachedSpots.Clear();
-                changed = true;
-            }
-        }
-
-        if (isRunning && !string.IsNullOrEmpty(statusText))
-        {
-            ImGui.Spacing();
-            ImGui.TextColored(OmniTheme.Tokens.Text with { W = 0.72f }, statusText);
-        }
-
-        if (changed)
-            saveConfig();
-
-        return changed;
     }
 }

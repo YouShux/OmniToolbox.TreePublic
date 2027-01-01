@@ -102,6 +102,9 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     private static readonly string CurrentEXEName   = Path.GetFileName(Process.GetCurrentProcess().MainModule?.FileName) ?? "ffxiv_dx11.exe";
 
     internal static volatile bool IsControllingBackgroundFPS;
+    private static volatile int   activeForegroundTargetFPS;
+
+    internal static int ActiveForegroundTargetFPS => activeForegroundTargetFPS;
 
     private static volatile bool seenPreferMaxPowerInProcess;
 
@@ -136,8 +139,9 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         nextRefreshRateCheckTick      = 0L;
         lastToneSyncState             = default;
         ResetResumeEffectCleanupState();
-        _ = GetMonitorRefreshHz();
+        activeForegroundTargetFPS = config.ResolveEffectiveForegroundFPS(GetMonitorRefreshHz());
 
+        activation.OnStopping(() => activeForegroundTargetFPS = 0);
         activation.OnStopping(() => DalamudServices.PluginInterface.UiBuilder.Draw -= OnDraw);
         activation.OnStopping(() => FrameworkManager.Instance().Unreg(OnUpdate));
 
@@ -194,6 +198,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             frameWaitHandle            = null;
             backgroundEnteredTick      = null;
             IsControllingBackgroundFPS = false;
+            activeForegroundTargetFPS  = 0;
             throw;
         }
     }
@@ -201,6 +206,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     protected override void OnStop()
     {
         IsControllingBackgroundFPS = false;
+        activeForegroundTargetFPS  = 0;
         isLoadingPaused            = false;
         backgroundEnteredTick      = null;
         RenderManagerRenderHook    = null;
@@ -229,6 +235,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             Release3DRenderSuppression();
         }
 
+        SyncActiveForegroundTargetFPS();
         SyncDtrEntry(force: true);
         return true;
     }
@@ -276,6 +283,14 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
     )
     {
         config.ForegroundTargetFPS = NormalizeForegroundSetting(sliderValue, maxRefreshHz);
+        SyncActiveForegroundTargetFPS(maxRefreshHz);
+    }
+
+    private void SyncActiveForegroundTargetFPS(int? refreshHz = null)
+    {
+        activeForegroundTargetFPS = IsEnabled && !Activation.IsStopping
+            ? config.ResolveEffectiveForegroundFPS(refreshHz ?? GetMonitorRefreshHz())
+            : 0;
     }
 
     private string FormatForegroundFPSSliderText
@@ -284,12 +299,12 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         int maxRefreshHz
     )
     {
-        if (sliderValue <= 0)
+        if (sliderValue <= FOREGROUND_SLIDER_UNLIMITED_LEFT)
         {
             return Text("ForegroundTargetFPS.UnlimitedLeft");
         }
 
-        return sliderValue >= maxRefreshHz
+        return sliderValue > maxRefreshHz
             ? Text("ForegroundTargetFPS.UnlimitedRight")
             : "%d FPS";
     }
@@ -303,7 +318,7 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
         var maxRefreshHz = GetMonitorRefreshHz();
         var sliderValue = config.ResolveForegroundSliderValue(maxRefreshHz);
         var format = FormatForegroundFPSSliderText(sliderValue, maxRefreshHz);
-        if (OmniControls.SliderInt(sliderID, ref sliderValue, 0, maxRefreshHz, format, sliderWidth))
+        if (OmniControls.SliderInt(sliderID, ref sliderValue, FOREGROUND_SLIDER_UNLIMITED_LEFT, maxRefreshHz + 1, format, sliderWidth))
         {
             ApplyForegroundTargetFPS(sliderValue, maxRefreshHz);
         }
@@ -422,8 +437,9 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
 
         SyncDtrEntry(force: false);
 
+        var inBackground = IsGameInBackground();
         var backgroundActive = false;
-        if (IsGameInBackground())
+        if (inBackground)
         {
             var now = Environment.TickCount64;
             backgroundEnteredTick ??= now;
@@ -437,16 +453,21 @@ public sealed unsafe partial class BackgroundPowerSaver(BackgroundPowerSaver.Set
             backgroundEnteredTick = null;
         }
 
+        var foregroundFPS = config.ResolveEffectiveForegroundFPS(GetMonitorRefreshHz());
+        activeForegroundTargetFPS = foregroundFPS;
+
         if (!backgroundActive)
         {
             isLoadingPaused            = false;
             IsControllingBackgroundFPS = false;
             Release3DRenderSuppression();
 
-            var foregroundFPS = config.ResolveEffectiveForegroundFPS(GetMonitorRefreshHz());
-            if (foregroundFPS > 0)
+            // 仅在前台且画面与帧率优化正在接管限帧时让出 CPU 等待，避免双限帧叠加；切后台尚未触发延迟时立即由本模块兜底限帧。
+            var handledByFrameOptimization = !inBackground && FrameOptimization.IsControllingForegroundFPS;
+            if (foregroundFPS > 0 && !handledByFrameOptimization)
             {
-                var delayTicks = GetFrameDelayTicks(foregroundFPS, frameTimer.ElapsedTicks, Stopwatch.Frequency);
+                var nativeTargetFPS = Math.Max(1, foregroundFPS / FrameOptimization.ActiveFrameMultiplier);
+                var delayTicks = GetFrameDelayTicks(nativeTargetFPS, frameTimer.ElapsedTicks, Stopwatch.Frequency);
                 if (delayTicks > 0L)
                 {
                     try

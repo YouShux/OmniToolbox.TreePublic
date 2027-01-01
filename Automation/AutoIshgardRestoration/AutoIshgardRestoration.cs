@@ -3,6 +3,8 @@ using OmniToolbox.Commands;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
+using OmniToolbox.Items;
+using OmniToolbox.TreeHouse.InterfaceOperation;
 using Action = System.Action;
 
 namespace OmniToolbox.TreePublic;
@@ -162,6 +164,44 @@ public sealed partial class AutoIshgardRestoration : OmniModuleBase
             ["Feature.AutoIshgardRestoration.UI.UnknownJob"] = "Feature.AutoIshgardRestoration.UI.UnknownJob",
             ["Feature.AutoIshgardRestoration.UI.VoucherCount"] = "Feature.AutoIshgardRestoration.UI.VoucherCount",
             ["Feature.AutoIshgardRestoration.UI.VoucherUnknown"] = "Feature.AutoIshgardRestoration.UI.VoucherUnknown",
+            ["Feature.AutoIshgardRestoration.UI.AllJobs"] = "Feature.AutoIshgardRestoration.UI.AllJobs",
+            ["Feature.AutoIshgardRestoration.UI.OnlyCraftable"] = "Feature.AutoIshgardRestoration.UI.OnlyCraftable",
+            ["Feature.AutoIshgardRestoration.UI.SearchRecipe"] = "Feature.AutoIshgardRestoration.UI.SearchRecipe",
+            ["Feature.AutoIshgardRestoration.UI.SelectRecipeHint"] = "Feature.AutoIshgardRestoration.UI.SelectRecipeHint",
+            ["Feature.AutoIshgardRestoration.UI.CraftableShort"] = "Feature.AutoIshgardRestoration.UI.CraftableShort",
+            ["Feature.AutoIshgardRestoration.UI.LevelBadge"] = "Feature.AutoIshgardRestoration.UI.LevelBadge",
+            ["Feature.AutoIshgardRestoration.UI.KupoBadge"] = "Feature.AutoIshgardRestoration.UI.KupoBadge",
+            ["Feature.AutoIshgardRestoration.UI.ScripRewardShort"] = "Feature.AutoIshgardRestoration.UI.ScripRewardShort",
+            ["Feature.AutoIshgardRestoration.UI.MaterialsTitle"] = "Feature.AutoIshgardRestoration.UI.MaterialsTitle",
+            ["Feature.AutoIshgardRestoration.UI.PushWorkshop"] = "Feature.AutoIshgardRestoration.UI.PushWorkshop",
+            ["Feature.AutoIshgardRestoration.UI.PushWorkshopHelp"] = "Feature.AutoIshgardRestoration.UI.PushWorkshopHelp",
+            ["Feature.AutoIshgardRestoration.UI.PushWorkshopDone"] = "Feature.AutoIshgardRestoration.UI.PushWorkshopDone",
+            ["Feature.AutoIshgardRestoration.UI.RetrieveStorage"] = "Feature.AutoIshgardRestoration.UI.RetrieveStorage",
+            ["Feature.AutoIshgardRestoration.UI.RetrieveStorageHelp"] = "Feature.AutoIshgardRestoration.UI.RetrieveStorageHelp",
+            ["Feature.AutoIshgardRestoration.UI.RetrieveStorageUnavailable"] = "Feature.AutoIshgardRestoration.UI.RetrieveStorageUnavailable",
+            ["Feature.AutoIshgardRestoration.UI.RetrieveStorageStarted"] = "Feature.AutoIshgardRestoration.UI.RetrieveStorageStarted",
+            ["Feature.AutoIshgardRestoration.UI.WorkshopPresetName"] = "Feature.AutoIshgardRestoration.UI.WorkshopPresetName",
+            ["Feature.AutoIshgardRestoration.UI.ColMaterial"] = "Feature.AutoIshgardRestoration.UI.ColMaterial",
+            ["Feature.AutoIshgardRestoration.UI.ColStockNeed"] = "Feature.AutoIshgardRestoration.UI.ColStockNeed",
+            ["Feature.AutoIshgardRestoration.UI.ColBatches"] = "Feature.AutoIshgardRestoration.UI.ColBatches",
+            ["Feature.AutoIshgardRestoration.UI.SolverChance"] = "Feature.AutoIshgardRestoration.UI.SolverChance",
+            ["Feature.AutoIshgardRestoration.UI.TelemetryTitle"] = "Feature.AutoIshgardRestoration.UI.TelemetryTitle",
+            ["Feature.AutoIshgardRestoration.UI.SafeCapBadge"] = "Feature.AutoIshgardRestoration.UI.SafeCapBadge",
+            ["Feature.AutoIshgardRestoration.UI.ScripLabel"] = "Feature.AutoIshgardRestoration.UI.ScripLabel",
+            ["Feature.AutoIshgardRestoration.UI.ScripProjected"] = "Feature.AutoIshgardRestoration.UI.ScripProjected",
+            ["Feature.AutoIshgardRestoration.UI.KupoLabel"] = "Feature.AutoIshgardRestoration.UI.KupoLabel",
+            ["Feature.AutoIshgardRestoration.UI.RewardTiersLabel"] = "Feature.AutoIshgardRestoration.UI.RewardTiersLabel",
+            ["Feature.AutoIshgardRestoration.UI.RewardTierBase"] = "Feature.AutoIshgardRestoration.UI.RewardTierBase",
+            ["Feature.AutoIshgardRestoration.UI.RewardTierMid"] = "Feature.AutoIshgardRestoration.UI.RewardTierMid",
+            ["Feature.AutoIshgardRestoration.UI.RewardTierHigh"] = "Feature.AutoIshgardRestoration.UI.RewardTierHigh",
+            ["Feature.AutoIshgardRestoration.UI.PendingTurnIn"] = "Feature.AutoIshgardRestoration.UI.PendingTurnIn",
+            ["Feature.AutoIshgardRestoration.UI.KpiCrafted"] = "Feature.AutoIshgardRestoration.UI.KpiCrafted",
+            ["Feature.AutoIshgardRestoration.UI.KpiScripsEarned"] = "Feature.AutoIshgardRestoration.UI.KpiScripsEarned",
+            ["Feature.AutoIshgardRestoration.UI.KpiBagSlots"] = "Feature.AutoIshgardRestoration.UI.KpiBagSlots",
+            ["Feature.AutoIshgardRestoration.UI.ScripPolicyTitle"] = "Feature.AutoIshgardRestoration.UI.ScripPolicyTitle",
+            ["Feature.AutoIshgardRestoration.UI.ScripPolicyAutoHint"] = "Feature.AutoIshgardRestoration.UI.ScripPolicyAutoHint",
+            ["Feature.AutoIshgardRestoration.UI.FallbackPurchaseItem"] = "Feature.AutoIshgardRestoration.UI.FallbackPurchaseItem",
+            ["Feature.AutoIshgardRestoration.UI.FallbackNone"] = "Feature.AutoIshgardRestoration.UI.FallbackNone",
             ["Feature.AutoIshgardRestoration.WaitingForArtisanStop"] = "Feature.AutoIshgardRestoration.WaitingForArtisanStop",
             ["Feature.AutoIshgardRestoration.WaitingForContinuousMovability"] = "Feature.AutoIshgardRestoration.WaitingForContinuousMovability",
             ["Feature.AutoIshgardRestoration.WaitingForFirmament"] = "Feature.AutoIshgardRestoration.WaitingForFirmament",
@@ -179,8 +219,12 @@ public sealed partial class AutoIshgardRestoration : OmniModuleBase
     private readonly Action             saveConfig;
     private readonly Func<string, bool> tryTeleport;
     private readonly Func<bool>         isTeleportBusy;
-    private readonly Action             cancelTeleport;
-    private bool                        startPending;
+    private readonly Action                                                 cancelTeleport;
+    private Func<IReadOnlyList<(uint ItemID, int Quantity)>, string?, int>? pushMaterialsToWorkshopCallback;
+    private Func<IReadOnlyList<InventorySnapshotItem>>?                     getInventorySnapshotCallback;
+    private Func<ItemInventoryLocation>?                                    getEnabledRetrievalSourcesCallback;
+    private IAutoStoreService?                                              autoStoreService;
+    private bool                                                            startPending;
 
     public AutoIshgardRestoration
     (
@@ -199,6 +243,23 @@ public sealed partial class AutoIshgardRestoration : OmniModuleBase
         panelSize = new("###AutoIshgardRestorationWindow", () => config.ExpandedWindowSize,
             size => { config.ExpandedWindowSize = size; saveConfig(); });
     }
+
+    public void ConfigureHostCallbacks
+    (
+        Func<IReadOnlyList<(uint ItemID, int Quantity)>, string?, int>? pushMaterialsToWorkshop,
+        Func<IReadOnlyList<InventorySnapshotItem>>?                     getInventorySnapshot = null,
+        IAutoStoreService?                                              autoStore = null,
+        Func<ItemInventoryLocation>?                                    getEnabledRetrievalSources = null
+    )
+    {
+        pushMaterialsToWorkshopCallback    = pushMaterialsToWorkshop;
+        getInventorySnapshotCallback       = getInventorySnapshot;
+        autoStoreService                   = autoStore;
+        getEnabledRetrievalSourcesCallback = getEnabledRetrievalSources;
+    }
+
+    private ItemInventoryLocation GetEnabledRetrievalSources() =>
+        getEnabledRetrievalSourcesCallback?.Invoke() ?? (ItemInventoryLocation.Saddlebag | ItemInventoryLocation.Retainer);
 
     protected override void OnStart(FeatureLifetime activation)
     {
@@ -249,14 +310,23 @@ public sealed partial class AutoIshgardRestoration : OmniModuleBase
         config.AutoBuyScrips      = defaults.AutoBuyScrips;
         config.ScripStopThreshold = defaults.ScripStopThreshold;
         config.ScripThreshold     = defaults.ScripThreshold;
-        config.ScripShopID        = defaults.ScripShopID;
-        config.ScripItemID        = defaults.ScripItemID;
-        config.ScripQuantity      = defaults.ScripQuantity;
-        config.ExpandedWindowSize = defaults.ExpandedWindowSize;
+        config.ScripShopID          = defaults.ScripShopID;
+        config.ScripItemID          = defaults.ScripItemID;
+        config.FallbackScripShopID  = defaults.FallbackScripShopID;
+        config.FallbackScripItemID  = defaults.FallbackScripItemID;
+        config.ScripQuantity        = defaults.ScripQuantity;
+        config.OnlyCraftableRecipes = defaults.OnlyCraftableRecipes;
+        config.ExpandedWindowSize   = defaults.ExpandedWindowSize;
         panelSize.Restore();
         saveConfig();
         return true;
     }
+
+    private static string? GetPrerequisiteFailure() =>
+        PluginDependencies.GetAutomationPrerequisiteFailure(
+            requireAutoTalkSkip: true,
+            requireBetterTeleportManagement: true,
+            requireAutoRepair: true);
 
     private void ToggleProduction()
     {
@@ -273,7 +343,7 @@ public sealed partial class AutoIshgardRestoration : OmniModuleBase
             return;
         }
 
-        if (PluginDependencies.GetAutomationPrerequisiteFailure(requireAutoTalkSkip: true, requireBetterTeleportManagement: true) is { } prerequisiteFailure)
+        if (GetPrerequisiteFailure() is { } prerequisiteFailure)
         {
             Fail(PluginDependencies.DescribeFailure(prerequisiteFailure) ?? prerequisiteFailure);
             return;

@@ -863,7 +863,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
                 if (markerDist > 12f && EnsureMountedForTravel(player, now))
                     return;
 
-                var markerDest = ResolveFloorPoint(new Vector3(markerPos.X, player.Position.Y, markerPos.Y), 45f);
+                var markerDest = ResolveFloorPointXZ(markerPos, player.Position.Y, 45f);
                 var fly = DalamudServices.Condition[ConditionFlag.Mounted] && NavexNavigation.IsFlightReady;
                 if (!DriveNavigationTo(markerDest, fly, now, 600, out _))
                     return;
@@ -956,7 +956,7 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
 
         var anchorDest = anchor.HasExactY
             ? ResolveFloorPoint(anchor.Position, 12f)
-            : ResolveFloorPoint(anchor.Position, 45f);
+            : ResolveFloorPointXZ(new Vector2(anchor.Position.X, anchor.Position.Z), player.Position.Y, 45f);
         var anchorFly = DalamudServices.Condition[ConditionFlag.Mounted] && NavexNavigation.IsFlightReady;
         if (!DriveNavigationTo(anchorDest, anchorFly, now, 600, out var anchorPlanFailed))
             return;
@@ -1109,6 +1109,17 @@ public sealed partial class AutoGather : OmniModuleBase, IModuleAutomation
         NavexNavigation.QueryPointOnFloor(pos, false, halfExtentXZ) ??
         NavexNavigation.QueryNearestPointOnMesh(pos, MathF.Max(halfExtentXZ, 80f), 2048f) ??
         pos;
+
+    // 仅持有平面 XZ（小地图标记或无精确 Y 锚点）时，优先经 Navex 可达性分层解析，避免多层地形误吸附到不可达山顶。
+    private static Vector3 ResolveFloorPointXZ(Vector2 worldXZ, float fallbackY, float halfExtentXZ)
+    {
+        if (NavexIPC.QueryResolveWorldXZ(worldXZ) is { } resolved &&
+            NavexIPC.QueryGroundContains(resolved, 3f) &&
+            Vector2.DistanceSquared(new Vector2(resolved.X, resolved.Z), worldXZ) <= halfExtentXZ * halfExtentXZ)
+            return resolved;
+
+        return ResolveFloorPoint(new Vector3(worldXZ.X, fallbackY, worldXZ.Y), halfExtentXZ);
+    }
 
     private static bool HasStatus(IPlayerCharacter player, uint statusID) =>
         player.StatusList.HasStatus(statusID);

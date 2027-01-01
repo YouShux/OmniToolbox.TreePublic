@@ -263,7 +263,7 @@ public sealed partial class FrameOptimization
             dlss5Buffer[dlss5Count++] = MeasureFieldCellWidth(minControlWidth, Text("DLSS5.LocalTone"), helpSize, helpSpacing);
         }
 
-        Span<float> customBuffer = stackalloc float[7];
+        Span<float> customBuffer = stackalloc float[5];
         var customCount = 0;
         if (config.Preset == OptimizationPreset.Custom)
         {
@@ -277,26 +277,16 @@ public sealed partial class FrameOptimization
                 customBuffer[customCount++] = MeasureFieldCellWidth(minControlWidth, Text("Sharpness"), helpSize, helpSpacing);
                 customBuffer[customCount++] = MeasureFieldCellWidth(minControlWidth, Text("ReflexMode"), helpSize, helpSpacing,
                     OmniControls.MeasureCombo(GetReflexLabel(config.Reflex)).X);
-                customBuffer[customCount++] = MeasureFieldCellWidth(minControlWidth, Text("FrameCapSection"), helpSize, helpSpacing,
-                    OmniControls.MeasureCheckbox(Text("FrameCapAuto")).X);
             }
             else
             {
                 customBuffer[customCount++] = MeasureFieldCellWidth(minControlWidth, Text("EffectResponsiveness"), helpSize, helpSpacing);
                 customBuffer[customCount++] = MeasureFieldCellWidth(minControlWidth, Text("Sharpness"), helpSize, helpSpacing);
-                customBuffer[customCount++] = MeasureFieldCellWidth(minControlWidth, Text("FrameCapSection"), helpSize, helpSpacing,
-                    OmniControls.MeasureCheckbox(Text("FrameCapAuto")).X);
             }
 
             if (config.Mode == DLSSResolutionMode.Custom)
             {
                 customBuffer[customCount++] = MeasureFieldCellWidth(minControlWidth, Text("CustomScale"), helpSize, helpSpacing);
-            }
-
-            if (!config.FrameCapAuto)
-            {
-                customBuffer[customCount++] = MeasureFieldCellWidth(minControlWidth, Text("FrameCapManual"), helpSize, helpSpacing,
-                    OmniControls.MeasureInput("1000").X);
             }
         }
 
@@ -1679,12 +1669,6 @@ public sealed partial class FrameOptimization
             UpscaleBackend.IntelXeSS => "XeSSMode.Help",
             _                        => "DLSSMode.Help"
         };
-        var capAutoHelpKey = backend switch
-        {
-            UpscaleBackend.AmdFSR    => "FrameCapAuto.FSR.Help",
-            UpscaleBackend.IntelXeSS => "FrameCapAuto.XeSS.Help",
-            _                        => "FrameCapAuto.Help"
-        };
 
         ImGui.TableNextRow();
 
@@ -1740,15 +1724,6 @@ public sealed partial class FrameOptimization
                     }
                 }
             }
-
-            ImGui.TableNextColumn();
-            changed |= DrawFieldCheckbox(
-                Text("FrameCapSection"),
-                Text(capAutoHelpKey),
-                Text("FrameCapAuto"),
-                "frameOptFrameCapAuto",
-                ref config.FrameCapAuto,
-                helpSpacing);
         }
         else
         {
@@ -1767,15 +1742,6 @@ public sealed partial class FrameOptimization
 
             ImGui.TableNextColumn();
             changed |= DrawSharpnessCell(helpSpacing);
-
-            ImGui.TableNextColumn();
-            changed |= DrawFieldCheckbox(
-                Text("FrameCapSection"),
-                Text(capAutoHelpKey),
-                Text("FrameCapAuto"),
-                "frameOptFrameCapAuto",
-                ref config.FrameCapAuto,
-                helpSpacing);
         }
 
         if (config.Mode == DLSSResolutionMode.Custom)
@@ -1794,20 +1760,6 @@ public sealed partial class FrameOptimization
                 changed = true;
                 rebuild = true;
             }
-        }
-
-        if (!config.FrameCapAuto)
-        {
-            ImGui.TableNextColumn();
-            DrawFieldLabel(Text("FrameCapManual"), Text("FrameCapManual.Help"), helpSpacing);
-            var capWidth = GetCellControlWidth();
-            var cap = config.FrameCapFPS;
-            if (OmniControls.InputFloat("##frameOptManualCap", ref cap, capWidth, 0f, 0f, "%.0f"))
-            {
-                config.FrameCapFPS = cap <= 0f ? 0f : Math.Clamp(cap, 20f, 1000f);
-            }
-
-            changed |= ImGui.IsItemDeactivatedAfterEdit();
         }
 
         return changed;
@@ -1902,28 +1854,6 @@ public sealed partial class FrameOptimization
         ImGui.TextUnformatted(label);
         ImGui.SameLine(0f, helpSpacing);
         OmniControls.HelpIcon(helpText, referenceText: label);
-    }
-
-    private static bool DrawFieldCheckbox
-    (
-        string   fieldLabel,
-        string   helpText,
-        string   checkboxText,
-        string   widgetID,
-        ref bool value,
-        float    helpSpacing
-    )
-    {
-        DrawFieldLabel(fieldLabel, helpText, helpSpacing);
-        var controlHeight = MathF.Max(OmniTheme.SmallButtonSize().Y, ImGui.GetFrameHeight());
-        var checkboxHeight = OmniControls.MeasureCheckbox(checkboxText).Y;
-        var offsetY = MathF.Max(0f, (controlHeight - checkboxHeight) * 0.5f);
-        if (offsetY > 0.5f)
-        {
-            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + offsetY);
-        }
-
-        return OmniControls.Checkbox($"{checkboxText}##{widgetID}", ref value);
     }
 
     private static bool DrawFieldFloatSlider

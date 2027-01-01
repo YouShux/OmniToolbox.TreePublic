@@ -111,13 +111,6 @@ public sealed partial class FrameOptimization : OmniModuleBase
             ["Feature.FrameOptimization.Reflex.Boost"] = "Feature.FrameOptimization.Reflex.Boost",
             ["Feature.FrameOptimization.AntiLag.On"] = "Feature.FrameOptimization.AntiLag.On",
             ["Feature.FrameOptimization.AntiLag.Generic"] = "Feature.FrameOptimization.AntiLag.Generic",
-            ["Feature.FrameOptimization.FrameCapSection"] = "Feature.FrameOptimization.FrameCapSection",
-            ["Feature.FrameOptimization.FrameCapAuto"] = "Feature.FrameOptimization.FrameCapAuto",
-            ["Feature.FrameOptimization.FrameCapAuto.Help"] = "Feature.FrameOptimization.FrameCapAuto.Help",
-            ["Feature.FrameOptimization.FrameCapAuto.FSR.Help"] = "Feature.FrameOptimization.FrameCapAuto.FSR.Help",
-            ["Feature.FrameOptimization.FrameCapAuto.XeSS.Help"] = "Feature.FrameOptimization.FrameCapAuto.XeSS.Help",
-            ["Feature.FrameOptimization.FrameCapManual"] = "Feature.FrameOptimization.FrameCapManual",
-            ["Feature.FrameOptimization.FrameCapManual.Help"] = "Feature.FrameOptimization.FrameCapManual.Help",
             ["Feature.FrameOptimization.XeSS.Download"] = "Feature.FrameOptimization.XeSS.Download",
             ["Feature.FrameOptimization.XeSS.CancelDownload"] = "Feature.FrameOptimization.XeSS.CancelDownload",
             ["Feature.FrameOptimization.XeSS.ImportLocal"] = "Feature.FrameOptimization.XeSS.ImportLocal",
@@ -241,8 +234,6 @@ public sealed partial class FrameOptimization : OmniModuleBase
         TelemetryLatencyKind LatencyKind,
         TelemetrySyncKind    SyncKind,
         double               RefreshHz,
-        float                CapShownFPS,
-        bool                 CapAuto,
         bool                 HasMeasuredPresentStats = false,
         float                MeasuredNativeFPS       = 0f,
         float                MeasuredPresentedFPS    = 0f,
@@ -253,10 +244,13 @@ public sealed partial class FrameOptimization : OmniModuleBase
     );
 
     private static int                        activeFrameMultiplier = 1;
+    private static volatile bool              isControllingForegroundFPS;
     private static PipelineTelemetrySnapshot? currentTelemetry;
     private static int                        debugLogEnabled;
 
     internal static int ActiveFrameMultiplier => Math.Max(1, Volatile.Read(ref activeFrameMultiplier));
+
+    internal static bool IsControllingForegroundFPS => isControllingForegroundFPS;
 
     internal static PipelineTelemetrySnapshot? CurrentTelemetry => Volatile.Read(ref currentTelemetry);
 
@@ -367,6 +361,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
     protected override void OnStop()
     {
         Volatile.Write(ref activeFrameMultiplier, 1);
+        isControllingForegroundFPS = false;
         Volatile.Write(ref currentTelemetry, null);
         Volatile.Write(ref debugLogEnabled, 0);
         nextTelemetryPublishTick = 0L;
@@ -554,6 +549,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
             {
                 pacing.FrameStart(in currentProfile);
                 pacing.Update(nowUTC);
+                isControllingForegroundFPS = pacing.IsControllingForegroundCap;
                 dlssController?.Update(nowUTC);
                 temporalController?.Update(nowUTC);
                 return;
@@ -574,6 +570,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
         pacing.Update(nowUTC);
         var multiplier = Math.Max(1, pacing.FrameMultiplier);
         Volatile.Write(ref activeFrameMultiplier, multiplier);
+        isControllingForegroundFPS = pacing.IsControllingForegroundCap;
         dlssController?.Update(nowUTC);
         temporalController?.Update(nowUTC);
         PublishTelemetryIfNeeded(in currentProfile, pacing, multiplier);
@@ -1045,19 +1042,21 @@ public sealed partial class FrameOptimization : OmniModuleBase
         }
 
         var capShown = pacing.GetCurrentCap().Shown;
-        var latencyKind = backend switch
-        {
-            UpscaleBackend.AmdFSR => pacing.AntiLag2Available && profile.AntiLag2
-                ? TelemetryLatencyKind.AntiLag2
-                : capShown > 0f ? TelemetryLatencyKind.GenericCap : TelemetryLatencyKind.Off,
-            UpscaleBackend.IntelXeSS => capShown > 0f ? TelemetryLatencyKind.GenericCap : TelemetryLatencyKind.Off,
-            _ => profile.Reflex switch
+        var latencyKind = pacing.IsYieldingToBackgroundState
+            ? TelemetryLatencyKind.Off
+            : backend switch
             {
-                ReflexMode.Boost => TelemetryLatencyKind.ReflexBoost,
-                ReflexMode.On    => TelemetryLatencyKind.ReflexOn,
-                _                => TelemetryLatencyKind.Off
-            }
-        };
+                UpscaleBackend.AmdFSR => pacing.AntiLag2Available && profile.AntiLag2
+                    ? TelemetryLatencyKind.AntiLag2
+                    : capShown > 0f ? TelemetryLatencyKind.GenericCap : TelemetryLatencyKind.Off,
+                UpscaleBackend.IntelXeSS => capShown > 0f ? TelemetryLatencyKind.GenericCap : TelemetryLatencyKind.Off,
+                _ => profile.Reflex switch
+                {
+                    ReflexMode.Boost => TelemetryLatencyKind.ReflexBoost,
+                    ReflexMode.On    => TelemetryLatencyKind.ReflexOn,
+                    _                => TelemetryLatencyKind.Off
+                }
+            };
 
         var syncKind = pacing.RefreshLockActive
             ? TelemetrySyncKind.RefreshLock
@@ -1087,8 +1086,6 @@ public sealed partial class FrameOptimization : OmniModuleBase
                 latencyKind,
                 syncKind,
                 pacing.RefreshHz,
-                capShown,
-                profile.FrameCapAuto,
                 pacing.HasMeasuredPresentStats,
                 pacing.MeasuredNativeFPS,
                 pacing.MeasuredPresentedFPS,
@@ -1101,6 +1098,7 @@ public sealed partial class FrameOptimization : OmniModuleBase
     private void DisposeControllersImmediate()
     {
         Volatile.Write(ref activeFrameMultiplier, 1);
+        isControllingForegroundFPS = false;
         Volatile.Write(ref currentTelemetry, null);
         pacingController?.Dispose();
         pacingController = null;

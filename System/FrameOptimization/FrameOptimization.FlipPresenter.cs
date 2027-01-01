@@ -648,12 +648,15 @@ public sealed partial class FrameOptimization
 
             activeGeneratedCount = produced;
             var freq = Stopwatch.Frequency;
-            var shownCap = Math.Clamp(slot.ShownCapFPS > 0f ? slot.ShownCapFPS : 120f, 40f, 1000f);
-            var minStepTicks = (long)Math.Round(freq / shownCap);
+            var minStepTicks = slot.ShownCapFPS > 0f
+                ? (long)Math.Round(freq / Math.Clamp(slot.ShownCapFPS, 40f, 1000f))
+                : 0L;
             var evenTicks = smoothedArrivalTicks > 0.0
                 ? (long)Math.Round(smoothedArrivalTicks / (produced + 1))
                 : minStepTicks;
-            var stepTicks = Math.Clamp(Math.Max(minStepTicks, evenTicks), minStepTicks, freq / 24L);
+            var stepTicks = evenTicks > 0L
+                ? Math.Clamp(Math.Max(minStepTicks, evenTicks), minStepTicks, freq / 24L)
+                : minStepTicks;
             var now = Stopwatch.GetTimestamp();
             var baseQPC = lastRealPresentQPC != 0L && now < lastRealPresentQPC + stepTicks && now > lastRealPresentQPC - stepTicks * 2L
                 ? lastRealPresentQPC + stepTicks

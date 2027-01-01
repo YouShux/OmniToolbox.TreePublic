@@ -2,6 +2,7 @@ using System.Globalization;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using OmenTools.Extensions;
+using OmniToolbox.Game.Crafting;
 using ValueType = FFXIVClientStructs.FFXIV.Component.GUI.AtkValueType;
 
 namespace OmniToolbox.TreePublic;
@@ -81,7 +82,7 @@ public sealed partial class AutoIshgardRestoration
             return;
         }
 
-        if (TryBeginAutoScripPurchase()) return;
+        if (TryBeginAutoScripPurchase(recipe)) return;
 
         if (ReadInventory(activeItemID).ItemCount <= 0)
         {
@@ -218,7 +219,7 @@ public sealed partial class AutoIshgardRestoration
             }
         }
 
-        if (TryBeginAutoScripPurchase()) return;
+        if (TryBeginAutoScripPurchase(recipe)) return;
 
         if (GetAddon("HWDSupply") == null)
         {
@@ -236,7 +237,7 @@ public sealed partial class AutoIshgardRestoration
             return;
         }
 
-        if (TryReadVoucherCount(out var vouchers, out _) && vouchers >= config.TicketThreshold)
+        if (recipe.Level == 80 && TryReadVoucherCount(out var vouchers, out _) && vouchers >= AUTO_TICKET_THRESHOLD)
         {
             ticketsToPlay = vouchers;
             CloseAddon("HWDSupply");
@@ -259,9 +260,10 @@ public sealed partial class AutoIshgardRestoration
 
     private void FinishSubmissionOrStartLottery(RecipeOption recipe)
     {
-        if (TryBeginAutoScripPurchase()) return;
+        if (TryBeginAutoScripPurchase(recipe)) return;
 
-        if (TryReadVoucherCount(out var vouchers, out _) && vouchers >= config.TicketThreshold)
+        if (recipe.Level == 80 && TryReadVoucherCount(out var vouchers, out _) &&
+            (vouchers >= AUTO_TICKET_THRESHOLD || (vouchers > 0 && OmniCraftService.GetMaxCraftable(recipe.RecipeID) <= 0)))
         {
             ticketsToPlay = vouchers;
             CloseAddon("HWDSupply");
@@ -292,6 +294,8 @@ public sealed partial class AutoIshgardRestoration
     {
         turnInGeneration++;
         var detectedByScrips = currentScrips > scripCountBeforeTurnIn;
+        if (currentScrips > scripCountBeforeTurnIn)
+            sessionScripsEarned += currentScrips - scripCountBeforeTurnIn;
         itemCountBeforeTurnIn  = currentCount;
         scripCountBeforeTurnIn = currentScrips;
         EnterPhase(AutomationPhase.WaitSupplyRefresh);

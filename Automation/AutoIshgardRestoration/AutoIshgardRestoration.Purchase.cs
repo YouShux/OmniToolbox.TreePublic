@@ -60,16 +60,10 @@ public sealed partial class AutoIshgardRestoration
     private ScripProduct? GetSelectedScripProduct() => scripProducts.FirstOrDefault(
         x => x.ShopID == config.ScripShopID && x.ItemID == config.ScripItemID);
 
-    private int GetConfiguredScripLimit(ScripProduct product) =>
-        CalculateConfiguredScripLimit(config.ScripThreshold, product.Price, product.Unique);
-
-    private static int CalculateConfiguredScripLimit
-    (
-        int  threshold,
-        int  price,
-        bool unique
-    ) =>
-        CalculateScripLimit(Math.Clamp(threshold, 1, 10000), price, int.MaxValue, unique, 0);
+    private ScripProduct? GetFallbackScripProduct() =>
+        config.FallbackScripShopID == 0 || config.FallbackScripItemID == 0
+            ? null
+            : scripProducts.FirstOrDefault(x => x.ShopID == config.FallbackScripShopID && x.ItemID == config.FallbackScripItemID);
 
     private static int CalculateScripLimit
     (
@@ -114,10 +108,10 @@ public sealed partial class AutoIshgardRestoration
     private bool IsScripPurchasePhase() => phase is AutomationPhase.PrepareScripPurchase or AutomationPhase.OpenScripShop
         or AutomationPhase.BuyScripItem or AutomationPhase.VerifyScripPurchase or AutomationPhase.CloseScripShop;
 
-    private bool TryBeginAutoScripPurchase()
+    private bool TryBeginAutoScripPurchase(RecipeOption recipe)
     {
         if (!config.AutoBuyScrips || purchasedGeneration == turnInGeneration ||
-            ReadSkybuildersScrips() < Math.Clamp(config.ScripThreshold, 1, 10000)) return false;
+            ReadSkybuildersScrips() < GetEffectiveScripThreshold(recipe)) return false;
         purchasedGeneration = turnInGeneration;
         BeginScripPurchase();
         return true;
@@ -126,15 +120,27 @@ public sealed partial class AutoIshgardRestoration
     private void BeginScripPurchase()
     {
         EnsureScripCatalog();
-        var product = GetSelectedScripProduct();
-        if (product is null)
+        var primary = GetSelectedScripProduct();
+        var fallback = GetFallbackScripProduct();
+        if (primary is null && fallback is null)
         {
             FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.PurchaseItemRequired"));
             return;
         }
-        var amount = Math.Min(GetConfiguredScripLimit(product),
-            Math.Min(Math.Max(1, config.ScripQuantity), GetScripPurchaseLimit(product)));
-        if (amount <= 0)
+
+        var product = primary;
+        var amount = product is null ? 0 : GetScripPurchaseLimit(product);
+        if (amount <= 0 && fallback is not null && fallback != primary)
+        {
+            var fallbackAmount = GetScripPurchaseLimit(fallback);
+            if (fallbackAmount > 0)
+            {
+                product = fallback;
+                amount  = fallbackAmount;
+            }
+        }
+
+        if (product is null || amount <= 0)
         {
             FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.PurchaseUnavailable"));
             return;
@@ -265,7 +271,7 @@ public sealed partial class AutoIshgardRestoration
             FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.UI.ProductionConfigChanged"));
             return;
         }
-        if (scripVouchersBefore >= config.TicketThreshold)
+        if (recipe.Value.Level == 80 && scripVouchersBefore >= AUTO_TICKET_THRESHOLD)
         {
             ticketsToPlay = scripVouchersBefore;
             EnterPhase(AutomationPhase.MoveToLottery);

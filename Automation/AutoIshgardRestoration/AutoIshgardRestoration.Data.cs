@@ -1,6 +1,9 @@
 using System.Globalization;
 using Lumina.Excel.Sheets;
 using OmenTools.Interop.Game.Lumina;
+using OmniToolbox.Game.Crafting;
+using OmniToolbox.Game.Crafting.SirenCraft;
+using OmniToolbox.Items;
 
 namespace OmniToolbox.TreePublic;
 
@@ -43,7 +46,7 @@ public sealed partial class AutoIshgardRestoration
                     entry.BaseCollectableRating, entry.BaseCollectableReward.Value.ScriptRewardAmount,
                     entry.MidCollectableRating, entry.MidCollectableReward.Value.ScriptRewardAmount,
                     entry.HighCollectableRating, entry.HighCollectableReward.Value.ScriptRewardAmount);
-                return new RecipeOption(row.RowId, item.RowId, jobID, level, row.IsExpert, item.Name.ToString(), rewards);
+                return new RecipeOption(row.RowId, item.RowId, item.Icon, jobID, level, row.IsExpert, item.Name.ToString(), rewards);
             }
         }
 
@@ -116,16 +119,114 @@ public sealed partial class AutoIshgardRestoration
             recipe.Level, recipe.IsExpert ? OmniLoc.Get("Feature.AutoIshgardRestoration.UI.ExpertRecipe") : string.Empty, recipe.ItemName) +
         (recipe.Level == 80 ? OmniLoc.Get("Feature.AutoIshgardRestoration.UI.RecipeVoucher") : string.Empty);
 
+    private static string FormatRecipeWithJob(RecipeOption recipe) =>
+        $"[{GetJobName(recipe.JobID)}] {FormatRecipe(recipe)}";
+
+    private static int GetEffectiveScripThreshold(RecipeOption recipe) =>
+        Math.Clamp(SKYBUILDERS_SCRIP_CAP - Math.Max((int)recipe.Rewards.HighScrips, 200), 1, SKYBUILDERS_SCRIP_CAP);
+
+    private const int SKYBUILDERS_SCRIP_CAP = 10000;
+    private const int MIN_FREE_SLOTS        = 5;
+    private const int AUTO_TICKET_THRESHOLD = 10;
+
     private readonly record struct RecipeOption
     (
         uint         RecipeID,
         uint         ItemID,
+        uint         IconID,
         uint         JobID,
         int          Level,
         bool         IsExpert,
         string       ItemName,
         ScripRewards Rewards
     );
+
+    private readonly record struct IngredientStockRow
+    (
+        uint   ItemID,
+        uint   IconID,
+        string Name,
+        int    Owned,
+        int    Required,
+        int    Batches,
+        int    Saddlebag,
+        int    Retainer,
+        int    FreeCompanyChest
+    )
+    {
+        public int StoredTotal => Saddlebag + Retainer + FreeCompanyChest;
+    }
+
+    private List<IngredientStockRow> ReadRecipeIngredientStock(uint recipeID)
+    {
+        var result = new List<IngredientStockRow>(6);
+        if (recipeID == 0 || !SirenCraftEngine.Instance.Data.TryGetRecipe((int)recipeID, out var meta))
+            return result;
+
+        Dictionary<uint, (int Saddlebag, int Retainer, int FreeCompanyChest)>? storageByItem = null;
+        var enabledSources = GetEnabledRetrievalSources();
+        if (getInventorySnapshotCallback is not null && enabledSources != ItemInventoryLocation.None)
+        {
+            var allowSaddlebag = enabledSources.HasFlag(ItemInventoryLocation.Saddlebag);
+            var allowRetainer = enabledSources.HasFlag(ItemInventoryLocation.Retainer);
+            var allowFCChest = enabledSources.HasFlag(ItemInventoryLocation.FreeCompanyChest);
+            var neededIds = new HashSet<uint>();
+            for (var i = 0; i < meta.Ingredients.Length; i++)
+            {
+                if (meta.Ingredients[i].ItemID != 0 && meta.Ingredients[i].Amount > 0)
+                    neededIds.Add(meta.Ingredients[i].ItemID);
+            }
+
+            if (neededIds.Count > 0)
+            {
+                var snapshot = getInventorySnapshotCallback();
+                storageByItem = new Dictionary<uint, (int Saddlebag, int Retainer, int FreeCompanyChest)>(neededIds.Count);
+                for (var i = 0; i < snapshot.Count; i++)
+                {
+                    var item = snapshot[i];
+                    if (item.Quantity <= 0 || !neededIds.Contains(item.ItemID))
+                        continue;
+
+                    var cur = storageByItem.GetValueOrDefault(item.ItemID);
+                    switch (item.Location)
+                    {
+                        case ItemInventoryLocation.Saddlebag when allowSaddlebag:
+                            storageByItem[item.ItemID] = (cur.Saddlebag + item.Quantity, cur.Retainer, cur.FreeCompanyChest);
+                            break;
+                        case ItemInventoryLocation.Retainer when allowRetainer && item.HolderID != 0:
+                            storageByItem[item.ItemID] = (cur.Saddlebag, cur.Retainer + item.Quantity, cur.FreeCompanyChest);
+                            break;
+                        case ItemInventoryLocation.FreeCompanyChest when allowFCChest:
+                            storageByItem[item.ItemID] = (cur.Saddlebag, cur.Retainer, cur.FreeCompanyChest + item.Quantity);
+                            break;
+                    }
+                }
+            }
+        }
+
+        for (var i = 0; i < meta.Ingredients.Length; i++)
+        {
+            var ing = meta.Ingredients[i];
+            if (ing.ItemID == 0 || ing.Amount <= 0)
+                continue;
+
+            var owned = OmniCraftGameReader.CountInventoryItem(ing.ItemID);
+            var batches = owned / ing.Amount;
+            var stored = storageByItem is not null ? storageByItem.GetValueOrDefault(ing.ItemID) : default;
+            result.Add(new(
+                ing.ItemID,
+                OmniCraftService.GetItemIconID(ing.ItemID),
+                OmniCraftService.GetItemName(ing.ItemID),
+                owned,
+                ing.Amount,
+                batches,
+                stored.Saddlebag,
+                stored.Retainer,
+                stored.FreeCompanyChest));
+        }
+
+        return result;
+    }
 
     private readonly record struct ScripRewards
     (

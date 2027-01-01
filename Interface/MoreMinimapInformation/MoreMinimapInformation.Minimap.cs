@@ -3,8 +3,10 @@ using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 using AddonToolkit.Enums;
 using AddonToolkit.Nodes;
+using OmniToolbox.NativeUI;
 
 namespace OmniToolbox.TreePublic;
 
@@ -32,6 +34,15 @@ public sealed unsafe partial class MoreMinimapInformation
         {
             minimapRoot = new ResNode();
             minimapRoot.AttachNode(addon->NaviMap.PlayerPin, NodePosition.BeforeTarget);
+
+            minimapPlayerLayer = new ResNode();
+            minimapPlayerLayer.AttachNode(minimapRoot);
+
+            minimapOtherLayer = new ResNode();
+            minimapOtherLayer.AttachNode(minimapRoot);
+
+            minimapFriendLayer = new ResNode();
+            minimapFriendLayer.AttachNode(minimapRoot);
         }
 
         ref var map = ref addon->NaviMap;
@@ -42,7 +53,14 @@ public sealed unsafe partial class MoreMinimapInformation
         if (!minimapRoot.IsVisible)
             return;
 
-        minimapRoot.Size = halfSize * 2f;
+        var rootSize = halfSize * 2f;
+        minimapRoot.Size = rootSize;
+        if (minimapPlayerLayer is not null)
+            minimapPlayerLayer.Size = rootSize;
+        if (minimapOtherLayer is not null)
+            minimapOtherLayer.Size = rootSize;
+        if (minimapFriendLayer is not null)
+            minimapFriendLayer.Size = rootSize;
         var center = new Vector2(map.X, map.Y);
         var rotation = !map.NorthLockedUp && map.CompassFrame is not null ? map.CompassFrame->Rotation : 0f;
         var transform = Matrix3x2.CreateRotation(rotation);
@@ -92,11 +110,40 @@ public sealed unsafe partial class MoreMinimapInformation
     )
     {
         hiddenEnemyNodes.Clear();
-        minimapRoot = null;
+        minimapRoot        = null;
+        minimapPlayerLayer = null;
+        minimapOtherLayer  = null;
+        minimapFriendLayer = null;
         foreach (var marker in objectMarkers.Values)
             marker.MinimapIcon = null;
         foreach (var marker in aetherCurrentMarkers)
             marker.MinimapIcon = null;
+    }
+
+    private void OnAreaMapPreDraw
+    (
+        AddonEvent _,
+        AddonArgs  args
+    )
+    {
+        if (!areaMapOrderDirty)
+            return;
+
+        areaMapOrderDirty = false;
+        NativeNodeDetach.UpdateNodeLists((AtkUnitBase*)args.Addon.Address);
+    }
+
+    private void OnAreaMapFinalize
+    (
+        AddonEvent _,
+        AddonArgs  args
+    )
+    {
+        areaMapOrderDirty = false;
+        foreach (var marker in objectMarkers.Values)
+            marker.LastOrderedParent = 0;
+        foreach (var marker in aetherCurrentMarkers)
+            marker.LastOrderedParent = 0;
     }
 
     private void UpdateMinimapIcon
@@ -125,6 +172,12 @@ public sealed unsafe partial class MoreMinimapInformation
             return;
         }
 
+        if (marker.MinimapIcon is not null && marker.MinimapLayer != marker.Layer)
+        {
+            NativeNodeDetach.DetachAndDispose(marker.MinimapIcon);
+            marker.MinimapIcon = null;
+        }
+
         if (marker.MinimapIcon is null)
         {
             if (marker.IsPlayer)
@@ -147,7 +200,14 @@ public sealed unsafe partial class MoreMinimapInformation
                     FitTexture = true
                 };
             }
-            marker.MinimapIcon.AttachNode(minimapRoot);
+            var targetLayer = marker.Layer switch
+            {
+                MarkerLayer.Player => minimapPlayerLayer,
+                MarkerLayer.Friend => minimapFriendLayer,
+                _                  => minimapOtherLayer
+            } ?? minimapRoot;
+            marker.MinimapIcon.AttachNode(targetLayer);
+            marker.MinimapLayer = marker.Layer;
         }
 
         var icon = marker.MinimapIcon;
@@ -155,6 +215,8 @@ public sealed unsafe partial class MoreMinimapInformation
             icon.IconID = marker.IconID.GetValueOrDefault();
         icon.Size          = marker.Size;
         icon.MultiplyColor = marker.MultiplyColor;
+        if (icon.ResNode is not null && marker.ResNode is not null && icon.ResNode->Color.A != marker.ResNode->Color.A)
+            icon.ResNode->SetAlpha(marker.ResNode->Color.A);
         var limits = Vector2.Max(Vector2.One, halfSize - icon.Size / 2f);
         var normalized = offset / limits;
         var edgeScale = circular ? normalized.Length() : MathF.Max(MathF.Abs(normalized.X), MathF.Abs(normalized.Y));

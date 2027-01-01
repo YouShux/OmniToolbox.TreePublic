@@ -78,6 +78,26 @@ public sealed unsafe partial class AutoFish
         }
     }
 
+    public bool CanMeetFishGathering(int minGathering, out int currentGathering)
+    {
+        currentGathering = 0;
+        if (minGathering <= 0 ||
+            !DalamudServices.ClientState.IsLoggedIn ||
+            !DalamudServices.PlayerState.IsLoaded ||
+            DalamudServices.PlayerState.ClassJob.RowId != 18)
+            return true;
+
+        currentGathering = ReadCurrentGathering();
+        if (currentGathering <= 0 || currentGathering >= minGathering)
+            return true;
+
+        if (!config.AutoEatFood || DalamudServices.ObjectTable.LocalPlayer is not { } player)
+            return false;
+
+        _ = HasActiveGatheringFood(player, out var activeBonus);
+        return FindBestOwnedGatheringFood(currentGathering, minGathering, activeBonus) != 0;
+    }
+
     private static int ReadCurrentGathering()
     {
         var ps = PlayerState.Instance();

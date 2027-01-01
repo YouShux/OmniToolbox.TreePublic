@@ -361,7 +361,8 @@ public sealed unsafe partial class BackgroundPowerSaver
             }
 
             dtrPopupLastSize = ImGui.GetWindowSize();
-            DrawDtrPopupBackground();
+            var (framePos, frameSize) = OmniWindowChrome.GetFrameBounds(ImGui.GetWindowPos(), dtrPopupLastSize, false);
+            OmniWindowAppearance.DrawBackground(framePos, frameSize, false);
 
             var hasFocus = ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
             var isHovered = ImGui.IsWindowHovered(ImGuiHoveredFlags.RootAndChildWindows);
@@ -376,9 +377,10 @@ public sealed unsafe partial class BackgroundPowerSaver
             // 延迟到控件绘制后关闭，确保 Ctrl+点击滑条输入并点击外部失焦时仍能提交并保存数值。
             var closeOnBlur = !dtrPopupOpenedThisFrame && !hasFocus && !isHovered && !anyItemActive && !IsMouseHoveringDtrAnchor();
 
-            var contentWidth = MathF.Max(1f, ImGui.GetContentRegionAvail().X);
-            DrawDtrPopupHeader(contentWidth, in stats, in hw, pipeline, in tokens);
-            DrawDtrPopupDivider(contentWidth);
+            var windowInset = OmniTheme.WindowInset();
+            var titleHeight = OmniTheme.TitleBarHeight();
+            var contentWidth = MathF.Max(1f, frameSize.X - windowInset * 2f);
+            DrawDtrPopupHeader(framePos, frameSize.X, titleHeight, windowInset, in stats, in hw, pipeline, in tokens);
 
             // 若窄屏幕放不下双栏，按比例收敛两栏宽度确保不溢出窗口边界。
             var actualLeftCardWidth = leftCardWidth;
@@ -391,7 +393,9 @@ public sealed unsafe partial class BackgroundPowerSaver
                 actualRightCardWidth = MathF.Max(1f, usable - actualLeftCardWidth);
             }
 
-            var cardsOrigin = ImGui.GetCursorScreenPos();
+            var cardsOrigin = new Vector2(
+                MathF.Ceiling(framePos.X + windowInset),
+                MathF.Ceiling(framePos.Y + titleHeight + windowInset));
             var drawList = ImGui.GetWindowDrawList();
             drawList.ChannelsSplit(2);
             drawList.ChannelsSetCurrent(1);
@@ -417,8 +421,8 @@ public sealed unsafe partial class BackgroundPowerSaver
             var cardHeight = MathF.Ceiling(MathF.Max(leftBottomY, rightBottomY) - cardsOrigin.Y + cardPadY);
 
             drawList.ChannelsSetCurrent(0);
-            DrawInsetCardSurface(drawList, cardsOrigin, new Vector2(actualLeftCardWidth, cardHeight), in tokens);
-            DrawInsetCardSurface(drawList, new Vector2(rightCardX, cardsOrigin.Y), new Vector2(actualRightCardWidth, cardHeight), in tokens);
+            OmniControls.DrawBorderedPanelBackground(cardsOrigin, new Vector2(actualLeftCardWidth, cardHeight), tokens.Surface);
+            OmniControls.DrawBorderedPanelBackground(new Vector2(rightCardX, cardsOrigin.Y), new Vector2(actualRightCardWidth, cardHeight), tokens.Surface);
             drawList.ChannelsMerge();
 
             ImGui.SetCursorScreenPos(cardsOrigin);
@@ -439,49 +443,59 @@ public sealed unsafe partial class BackgroundPowerSaver
 
     private void DrawDtrPopupHeader
     (
-        float                                     contentWidth,
-        in FrameStatsSnapshot                     stats,
-        in HardwareTelemetrySnapshot              hw,
+        Vector2                                      framePos,
+        float                                        frameWidth,
+        float                                        titleHeight,
+        float                                        windowInset,
+        in FrameStatsSnapshot                        stats,
+        in HardwareTelemetrySnapshot                 hw,
         FrameOptimization.PipelineTelemetrySnapshot? pipeline,
-        in ThemeTokens                            tokens
+        in ThemeTokens                               tokens
     )
     {
         var drawList = ImGui.GetWindowDrawList();
-        var startScreen = ImGui.GetCursorScreenPos();
         var lineHeight = ImGui.GetTextLineHeight();
         var chipPadX = OmniTheme.Scale(7f);
         var chipPadY = OmniTheme.Scale(2f);
         var chipGap = OmniTheme.Scale(6f);
         var chipRadius = OmniTheme.Scale(MathF.Min(tokens.ButtonRadius, 5f));
-        var rowHeight = MathF.Max(lineHeight, lineHeight + chipPadY * 2f);
+        var chipHeight = MathF.Min(MathF.Max(lineHeight, titleHeight - OmniTheme.Scale(4f)), lineHeight + chipPadY * 2f);
+        var chipY = framePos.Y + (titleHeight - chipHeight) * 0.5f;
+        var textY = framePos.Y + (titleHeight - lineHeight) * 0.5f;
 
         var syncBadgeText = FormatRefreshBadge(pipeline);
         var syncBadgeWidth = syncBadgeText.Length > 0
             ? OmniTextMeasurements.Measure(syncBadgeText).X + chipPadX * 2f
             : 0f;
-        var rightEdge = startScreen.X + contentWidth;
+        var rightEdge = framePos.X + frameWidth - windowInset;
         var leftLimit = syncBadgeWidth > 0f ? rightEdge - syncBadgeWidth - chipGap : rightEdge;
 
         var titleText = Text("Telemetry.PopupTitle");
         var titleSize = OmniTextMeasurements.Measure(titleText);
-        var cursorX = startScreen.X;
-        var textY = startScreen.Y + (rowHeight - lineHeight) * 0.5f;
+        var cursorX = framePos.X + windowInset;
         drawList.AddText(new Vector2(cursorX, textY), OmniTheme.Color(tokens.Text), titleText);
         cursorX += titleSize.X + chipGap * 1.3f;
+
+        var neutralChipFill = OmniTheme.UsesDarkPalette
+            ? OmniTheme.InputBackground
+            : tokens.Background with { W = 0.78f };
+        var neutralChipText = tokens.Text with { W = 0.86f };
 
         if (stats.FrameMultiplier > 1)
         {
             var fgName = pipeline is { FrameGenLabel.Length: > 0 } ? pipeline.FrameGenLabel : "FG";
             var fgBadge = $"{fgName} ×{stats.FrameMultiplier}";
             var fgColor = pipeline is { FrameGenKeepingUp: false } ? tokens.Warning : tokens.Success;
-            var fgFill = fgColor with { W = OmniTheme.UsesDarkPalette ? 0.14f : 0.18f };
-            var fgBorder = fgColor with { W = 0.42f };
+            var fgFill = OmniTheme.UsesDarkPalette
+                ? fgColor with { W = 0.14f }
+                : Vector4.Lerp(tokens.Background, fgColor, 0.16f) with { W = 0.92f };
+            var fgBorder = OmniTheme.UsesDarkPalette ? fgColor with { W = 0.42f } : tokens.Border;
             cursorX = TryDrawHeaderChip(
                 drawList,
                 fgBadge,
                 cursorX,
-                startScreen.Y,
-                rowHeight,
+                chipY,
+                chipHeight,
                 chipPadX,
                 chipRadius,
                 leftLimit,
@@ -498,14 +512,14 @@ public sealed unsafe partial class BackgroundPowerSaver
                 drawList,
                 shortGpu,
                 cursorX,
-                startScreen.Y,
-                rowHeight,
+                chipY,
+                chipHeight,
                 chipPadX,
                 chipRadius,
                 leftLimit,
-                OmniTheme.InputBackground,
+                neutralChipFill,
                 tokens.Border,
-                tokens.Text with { W = 0.82f });
+                neutralChipText);
         }
 
         if (syncBadgeText.Length > 0)
@@ -515,17 +529,15 @@ public sealed unsafe partial class BackgroundPowerSaver
                 drawList,
                 syncBadgeText,
                 syncX,
-                startScreen.Y,
+                chipY,
                 syncBadgeWidth,
-                rowHeight,
+                chipHeight,
                 chipPadX,
                 chipRadius,
-                OmniTheme.InputBackground,
+                neutralChipFill,
                 tokens.Border,
-                tokens.Text with { W = 0.82f });
+                neutralChipText);
         }
-
-        ImGui.Dummy(new Vector2(contentWidth, rowHeight));
     }
 
     private float DrawTelemetryColumn
@@ -862,11 +874,10 @@ public sealed unsafe partial class BackgroundPowerSaver
     private string FormatLatencyAndCapSummary(FrameOptimization.PipelineTelemetrySnapshot? pipeline)
     {
         var latency = FormatLatencyShort(pipeline);
-        var cap = pipeline is { CapShownFPS: > 0f }
-            ? string.Format(CultureInfo.CurrentCulture, Text("Telemetry.CapFormat"), pipeline.CapShownFPS)
-            : config.ResolveEffectiveForegroundFPS(GetMonitorRefreshHz()) is > 0 and var fgCap
-                ? string.Format(CultureInfo.CurrentCulture, Text("Telemetry.CapFormat"), fgCap)
-                : Text("Telemetry.CapUnlimited");
+        var fgCap = config.ResolveEffectiveForegroundFPS(GetMonitorRefreshHz());
+        var cap = fgCap > 0
+            ? string.Format(CultureInfo.CurrentCulture, Text("Telemetry.CapFormat"), fgCap)
+            : Text("Telemetry.CapUnlimited");
 
         return $"{latency} · {cap}";
     }
@@ -879,25 +890,6 @@ public sealed unsafe partial class BackgroundPowerSaver
         FrameOptimization.TelemetryLatencyKind.GenericCap  => Text("Telemetry.LatencyGeneric"),
         _                                                  => Text("Telemetry.LatencyOff")
     };
-
-    private static void DrawInsetCardSurface
-    (
-        ImDrawListPtr  drawList,
-        Vector2        pos,
-        Vector2        size,
-        in ThemeTokens tokens
-    )
-    {
-        var radius = OmniTheme.Scale(MathF.Max(4f, tokens.BorderRadius - 2f));
-        var fill = OmniTheme.IsGlass
-            ? tokens.Background with { W = MathF.Min(0.45f, tokens.Background.W) }
-            : OmniTheme.UsesDarkPalette
-                ? Vector4.Lerp(tokens.Background, tokens.Surface, 0.72f) with { W = 1f }
-                : Vector4.Lerp(tokens.Background, tokens.Surface, 0.55f) with { W = 1f };
-
-        drawList.AddRectFilled(pos, pos + size, OmniTheme.Color(fill), radius, ImDrawFlags.RoundCornersAll);
-        drawList.AddRect(pos, pos + size, OmniTheme.Color(tokens.Border), radius, ImDrawFlags.RoundCornersAll, OmniTheme.BorderThickness());
-    }
 
     private static float DrawInsetDivider
     (
@@ -1083,35 +1075,6 @@ public sealed unsafe partial class BackgroundPowerSaver
         drawList.AddRect(min, max, OmniTheme.Color(border), radius, ImDrawFlags.RoundCornersAll, OmniTheme.BorderThickness());
         var textY = y + (height - ImGui.GetTextLineHeight()) * 0.5f;
         drawList.AddText(new Vector2(x + padX, textY), OmniTheme.Color(textColor), text);
-    }
-
-    private static void DrawDtrPopupBackground()
-    {
-        var inset = OmniTheme.ChromeFrameInset();
-        var position = ImGui.GetWindowPos() + new Vector2(inset);
-        var size = ImGui.GetWindowSize() - new Vector2(inset * 2f);
-        var drawList = ImGui.GetWindowDrawList();
-        var radius = OmniTheme.Scale(OmniTheme.Tokens.BorderRadius);
-        if (OmniTheme.UsesMaterial)
-        {
-            OmniControls.DrawGlassSurface(drawList, position, size, OmniTheme.Tokens.Background, radius);
-        }
-
-        // 不使用 DrawWindowBackground，避免在非标题栏弹出层中额外绘出占位标题线。
-        OmniControls.DrawPanelBackground(position, size, OmniTheme.Tokens.Surface);
-    }
-
-    private static void DrawDtrPopupDivider(float contentWidth)
-    {
-        var halfGap = OmniTheme.Scale(6f);
-        var spacingY = ImGui.GetStyle().ItemSpacing.Y;
-        var linePos = ImGui.GetCursorScreenPos() + new Vector2(0f, halfGap - spacingY);
-        ImGui.GetWindowDrawList().AddLine(
-            linePos,
-            linePos + new Vector2(contentWidth, 0f),
-            OmniTheme.Color(OmniTheme.Tokens.Border),
-            OmniTheme.BorderThickness());
-        ImGui.SetCursorPosY(ImGui.GetCursorPosY() - spacingY + halfGap * 2f);
     }
 
     private void DrawDtrModeRadio

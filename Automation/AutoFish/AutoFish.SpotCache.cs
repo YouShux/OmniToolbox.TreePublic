@@ -547,4 +547,71 @@ public sealed partial class AutoFish
         worldCenter = new Vector3(worldX, worldY, worldZ);
         return true;
     }
+
+    private readonly record struct TerritorySpotEntry(uint SpotID, string Name, Vector2 WorldXZ);
+
+    private static readonly Dictionary<uint, TerritorySpotEntry[]> TerritorySpotsCache = [];
+
+    private static bool TryResolveNearestFishingSpot
+    (
+        uint       territoryID,
+        Vector3    playerPos,
+        out uint   spotID,
+        out string spotName
+    )
+    {
+        spotID   = 0;
+        spotName = string.Empty;
+        if (territoryID <= 1)
+            return false;
+
+        if (!TerritorySpotsCache.TryGetValue(territoryID, out var entries))
+        {
+            entries = BuildTerritorySpots(territoryID);
+            TerritorySpotsCache[territoryID] = entries;
+        }
+
+        if (entries.Length == 0)
+            return false;
+
+        var playerXZ = new Vector2(playerPos.X, playerPos.Z);
+        var bestDistSq = float.PositiveInfinity;
+        var bestIdx = -1;
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var distSq = Vector2.DistanceSquared(entries[i].WorldXZ, playerXZ);
+            if (distSq < bestDistSq)
+            {
+                bestDistSq = distSq;
+                bestIdx    = i;
+            }
+        }
+
+        if (bestIdx < 0)
+            return false;
+
+        spotID   = entries[bestIdx].SpotID;
+        spotName = entries[bestIdx].Name;
+        return true;
+    }
+
+    private static TerritorySpotEntry[] BuildTerritorySpots(uint territoryID)
+    {
+        if (!LuminaGetter.TryGetRow<TerritoryType>(territoryID, out var terr) || !terr.Map.IsValid)
+            return [];
+
+        var map = terr.Map.Value;
+        var list = new List<TerritorySpotEntry>(8);
+        foreach (var spot in LuminaGetter.Get<FishingSpot>())
+        {
+            if (spot.RowId == 0 || spot.TerritoryType.RowId != territoryID)
+                continue;
+
+            var name = spot.PlaceName.IsValid ? spot.PlaceName.Value.Name.ToString() : string.Empty;
+            var worldXZ = PositionHelper.TextureToWorld(new(spot.X, spot.Z), map);
+            list.Add(new TerritorySpotEntry(spot.RowId, name, worldXZ));
+        }
+
+        return list.ToArray();
+    }
 }

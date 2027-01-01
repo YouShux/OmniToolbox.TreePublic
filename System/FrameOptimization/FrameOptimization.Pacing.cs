@@ -391,6 +391,10 @@ public sealed partial class FrameOptimization
 
         public bool RefreshLockActive { get; private set; }
 
+        public bool IsControllingForegroundCap { get; private set; }
+
+        public bool IsYieldingToBackgroundState => IsYieldingToBackground();
+
         public bool? VRRForGame => vrrForGame;
 
         public bool IsFullscreen => fullscreen;
@@ -472,38 +476,12 @@ public sealed partial class FrameOptimization
 
         public (float Shown, float Rendered) GetCurrentCap()
         {
-            var profile = profileProvider();
-            return GetCurrentCap(in profile);
-        }
-
-        private (float Shown, float Rendered) GetCurrentCap(in EffectiveProfile profile)
-        {
             var multiplier = FrameMultiplier;
-            var useAuto = profile.FrameCapAuto || multiplier > 1 && profile.FrameCapFPS <= 0f;
-            var shown = useAuto ? ComputeAutoCapFPS(RefreshHz, vrrForGame) : profile.FrameCapFPS;
+            var shown = (float)BackgroundPowerSaver.ActiveForegroundTargetFPS;
             var rendered = OriginalFrameLimiter.ResolveEffectiveCap(shown, multiplier, multiplier > 1 ? backpressure.Cap : 0f);
             return shown > 0f || rendered > 0f
                 ? (shown, rendered)
                 : (0f, 0f);
-        }
-
-        internal static float ComputeAutoCapFPS
-        (
-            double refreshHz,
-            bool?  vrrEnabled
-        )
-        {
-            if (refreshHz < 30.0)
-            {
-                return 0f;
-            }
-
-            if (vrrEnabled != false)
-            {
-                return (float)Math.Floor(3600.0 * refreshHz / (refreshHz + 3600.0));
-            }
-
-            return (float)refreshHz;
         }
 
         internal static (bool LowLatency, bool Boost, uint IntervalUS) ResolveDesiredReflexSleepMode
@@ -550,9 +528,10 @@ public sealed partial class FrameOptimization
             // 游戏切到后台时主动让出低延迟节流与 VBlank 锁相，避免与 Omni 后台省电（BackgroundPowerSaver）叠加阻塞。
             if (IsYieldingToBackground())
             {
-                lastLockStart       = 0L;
-                lockThetaSet        = false;
-                lastCPUCapTargetQPC = 0L;
+                IsControllingForegroundCap = false;
+                lastLockStart              = 0L;
+                lockThetaSet               = false;
+                lastCPUCapTargetQPC        = 0L;
                 originalLimiter.Reset();
                 backpressure.Reset();
                 return;
@@ -576,7 +555,7 @@ public sealed partial class FrameOptimization
             {
                 if (IndependentFlipPacingActive)
                 {
-                    originalLimiter.Pace(GetCurrentCap(in profile).Rendered);
+                    originalLimiter.Pace(GetCurrentCap().Rendered);
                 }
                 else
                 {
@@ -596,7 +575,7 @@ public sealed partial class FrameOptimization
             RefreshLockWait();
             if (IndependentFlipPacingActive)
             {
-                originalLimiter.Pace(GetCurrentCap(in profile).Rendered);
+                originalLimiter.Pace(GetCurrentCap().Rendered);
             }
             else
             {
@@ -609,7 +588,7 @@ public sealed partial class FrameOptimization
 
         private void FrameStartAMD(in EffectiveProfile profile)
         {
-            var renderedCap = GetCurrentCap(in profile).Rendered;
+            var renderedCap = GetCurrentCap().Rendered;
             if (IndependentFlipPacingActive)
             {
                 lastCPUCapTargetQPC = 0L;
@@ -821,15 +800,17 @@ public sealed partial class FrameOptimization
         {
             if (IsYieldingToBackground())
             {
-                refreshLockRefreshes = 0;
-                RefreshLockActive    = false;
+                refreshLockRefreshes       = 0;
+                RefreshLockActive          = false;
+                IsControllingForegroundCap = false;
                 return;
             }
 
-            var renderedCap = GetCurrentCap().Rendered;
+            var (shownCap, renderedCap) = GetCurrentCap();
             var lockRefreshes = ComputeRefreshLockFactor(profile, renderedCap);
-            refreshLockRefreshes = lockRefreshes;
-            RefreshLockActive    = lockRefreshes > 0;
+            refreshLockRefreshes       = lockRefreshes;
+            RefreshLockActive          = lockRefreshes > 0;
+            IsControllingForegroundCap = shownCap > 0f;
         }
 
         private void EnsureAntiLag
@@ -838,7 +819,8 @@ public sealed partial class FrameOptimization
             in EffectiveProfile profile
         )
         {
-            var renderedCap = FrameGenPacingActive ? 0f : GetCurrentCap().Rendered;
+            var (shownCap, capRendered) = GetCurrentCap();
+            var renderedCap = FrameGenPacingActive ? 0f : capRendered;
             var shouldUseDriver = profile.AntiLag2 && AmdAntiLag2Session.IsDriverEntryPresent();
             if (shouldUseDriver &&
                 antiLag2 is null &&
@@ -859,16 +841,18 @@ public sealed partial class FrameOptimization
             if (yieldingToBackground)
             {
                 antiLag2?.ResetToDisabled();
-                antiLagLive          = false;
-                refreshLockRefreshes = 0;
-                RefreshLockActive    = false;
+                antiLagLive                = false;
+                refreshLockRefreshes       = 0;
+                RefreshLockActive          = false;
+                IsControllingForegroundCap = false;
                 return;
             }
 
             var lockRefreshes = ComputeRefreshLockFactor(profile, renderedCap);
-            refreshLockRefreshes = lockRefreshes;
-            RefreshLockActive    = lockRefreshes > 0;
-            antiLagLive          = antiLag2 is not null && (profile.AntiLag2 || renderedCap > 0f);
+            refreshLockRefreshes       = lockRefreshes;
+            RefreshLockActive          = lockRefreshes > 0;
+            antiLagLive                = antiLag2 is not null && (profile.AntiLag2 || renderedCap > 0f);
+            IsControllingForegroundCap = shownCap > 0f;
             if (!antiLagLive)
             {
                 antiLag2?.ResetToDisabled();
@@ -882,7 +866,8 @@ public sealed partial class FrameOptimization
         )
         {
             // 帧生成激活时由渲染线程 PresentWithFrameGen 统一节拍；取消主线程 IntervalUS 避免双限帧相位错位。
-            var renderedCap = FrameGenPacingActive ? 0f : GetCurrentCap().Rendered;
+            var (shownCap, capRendered) = GetCurrentCap();
+            var renderedCap = FrameGenPacingActive ? 0f : capRendered;
             var shouldRun = profile.Reflex != ReflexMode.Off || renderedCap > 0f;
 
             if (shouldRun && reflex is null && reflexInitAttempts < MAX_REFLEX_INIT_ATTEMPTS && nowUTC >= nextReflexInitUTC)
@@ -916,15 +901,16 @@ public sealed partial class FrameOptimization
                 }
             }
 
+            var yieldingToBackground = IsYieldingToBackground();
             if (reflex is null)
             {
-                RefreshLockActive    = false;
-                refreshLockRefreshes = 0;
+                RefreshLockActive          = false;
+                refreshLockRefreshes       = 0;
+                IsControllingForegroundCap = !yieldingToBackground && shownCap > 0f && FrameGenPacingActive;
                 return;
             }
 
             // 切到后台或由后台省电接管时主动释放 Reflex 低延迟与 Boost 锁频，避免 GPU 停在高频耗电；回到前台立即恢复。
-            var yieldingToBackground = IsYieldingToBackground();
             var lockRefreshes = yieldingToBackground ? 0 : ComputeRefreshLockFactor(profile, renderedCap);
             var activeShouldRun = shouldRun && !yieldingToBackground;
             var desired = ResolveDesiredReflexSleepMode(
@@ -961,8 +947,10 @@ public sealed partial class FrameOptimization
                 reflexLive = activeShouldRun;
             }
 
-            refreshLockRefreshes = lockRefreshes;
-            RefreshLockActive    = lockRefreshes > 0 && reflexLive;
+            refreshLockRefreshes       = lockRefreshes;
+            RefreshLockActive          = lockRefreshes > 0 && reflexLive;
+            IsControllingForegroundCap = !yieldingToBackground && shownCap > 0f &&
+                (FrameGenPacingActive || (reflexLive && reflexApplied is { IntervalUS: > 0U }));
         }
 
         private static bool IsYieldingToBackground() =>
@@ -1591,10 +1579,10 @@ public sealed partial class FrameOptimization
             long   frequency
         )
         {
-            if (stepTicks <= 0L || frequency <= 0L || multiplier < 2 ||
+            if (stepTicks < 0L || frequency <= 0L || multiplier < 2 ||
                 smoothedPeriodTicks <= 0.0 || smoothedPresGenTicks <= 0.0 || smoothedPresRealTicks <= 0.0)
             {
-                return stepTicks;
+                return Math.Max(0L, stepTicks);
             }
 
             // 仅当真帧 Present 出现 GPU 阻塞余量时，将帧间步长温和拉向 period/M 以均分呈递间隔；一旦脱离阻塞即回落至 stepTicks。
@@ -1607,7 +1595,8 @@ public sealed partial class FrameOptimization
             var marginTicks = frequency * 0.0005;
             var headroomTicks = smoothedPresRealTicks - (smoothedPresGenTicks + marginTicks);
             var baseline = currentGapTicks > stepTicks ? currentGapTicks : stepTicks;
-            var delta = Math.Clamp(headroomTicks * 0.5, -stepTicks * 0.5, stepTicks * 0.5);
+            var maxStep = stepTicks > 0L ? stepTicks * 0.5 : idealEvenTicks * 0.25;
+            var delta = Math.Clamp(headroomTicks * 0.5, -maxStep, maxStep);
             return Math.Clamp(baseline + (long)Math.Round(delta), stepTicks, idealEvenTicks);
         }
 
@@ -1771,13 +1760,11 @@ public sealed partial class FrameOptimization
         {
             var freq = Stopwatch.Frequency;
             var shownCap = GetCurrentCap().Shown;
-            if (shownCap <= 0f)
-            {
-                shownCap = RefreshHz >= 30.0 ? (float)RefreshHz : 60f;
-            }
 
-            // 固定按目标显示上限计算首帧目标步长；告警判定改按当前均分节拍衡量抖动与真实掉速，避免 GPU 稳态均分时误报黄灯。
-            var stepTicks = (long)Math.Round(freq / Math.Clamp(shownCap, 40.0, 1000.0));
+            // 固定按目标显示上限计算首帧目标步长；不限帧时步长置 0，避免额外按显示器刷新率强制锁帧。
+            var stepTicks = shownCap > 0f
+                ? (long)Math.Round(freq / Math.Clamp(shownCap, 40.0, 1000.0))
+                : 0L;
             var (firstTarget, _) = ComputeFGFirstPresentTarget(beforeQPC, lastFGRealPresentStartQPC, stepTicks);
             var pacingTargetTicks = Math.Max(stepTicks, fgEvenGapTicks);
             var (_, lateOverrunTicks) = ComputeFGFirstPresentTarget(beforeQPC, lastFGRealPresentStartQPC, pacingTargetTicks);
@@ -1825,13 +1812,7 @@ public sealed partial class FrameOptimization
                 if (fg.IsIndependentFlipActive)
                 {
                     fg.DiscardRegenerated();
-                    var shownTarget = GetCurrentCap().Shown;
-                    if (shownTarget <= 0f)
-                    {
-                        shownTarget = RefreshHz >= 30.0 ? (float)RefreshHz : 60f;
-                    }
-
-                    fg.SubmitFlipRealFrame(context, backBuffer, shownTarget, vrrForGame == true);
+                    fg.SubmitFlipRealFrame(context, backBuffer, shownCap, vrrForGame == true);
 
                     if (session is not null && frameID != 0UL)
                     {
@@ -2228,10 +2209,11 @@ public sealed partial class FrameOptimization
 
         public void Dispose()
         {
-            reflexLive           = false;
-            antiLagLive          = false;
-            RefreshLockActive    = false;
-            refreshLockRefreshes = 0;
+            reflexLive                 = false;
+            antiLagLive                = false;
+            RefreshLockActive          = false;
+            refreshLockRefreshes       = 0;
+            IsControllingForegroundCap = false;
 
             presentHook?.Disable();
             presentHook?.Dispose();
