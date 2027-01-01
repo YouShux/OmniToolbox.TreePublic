@@ -2,9 +2,12 @@ using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
+using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
 using Lumina.Excel.Sheets;
+using OmenTools.Dalamud;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.ExecuteCommand.Implementations;
+using OmenTools.Interop.Game.Helpers;
 using OmenTools.Interop.Game.Lumina;
 using OmenTools.Interop.Game.Models;
 using OmenTools.OmenService;
@@ -47,11 +50,189 @@ public sealed unsafe partial class AutoMount
         return true;
     }
 
-    public static void DismountNow(AutoMount? autoMount = null, bool forceNativeWhileFlying = true)
+    private const uint  DISMOUNT_GENERAL_ACTION_ID         = 23;
+    private const float GROUND_RAY_DISTANCE                = 3.5f;
+    private const float FLIGHT_LANDING_RAY_DISTANCE        = 120f;
+    private const float GROUND_MIN_NORMAL_Y                = 0.65f;
+    private const float FLIGHT_MIN_NORMAL_Y                = 0.72f;
+    private const float FOOTPRINT_OFFSET                   = 0.40f;
+    private const float FOOTPRINT_MAX_HEIGHT_DELTA         = 0.75f;
+    private const float FLIGHT_MESH_MAX_PLANAR_DIST        = 0.75f;
+    private const float FLIGHT_MESH_MAX_VERTICAL_DELTA     = 1.5f;
+    private const float GROUND_MESH_MAX_PLANAR_DIST        = 1.25f;
+    private const float GROUND_MESH_MAX_VERTICAL_DELTA     = 2.0f;
+
+    public static void DismountNow(AutoMount? autoMount = null, bool forceNativeWhileFlying = true) =>
+        TryDismountNow(autoMount, forceNativeWhileFlying);
+
+    public static bool TryDismountNow(AutoMount? autoMount = null, bool forceNativeWhileFlying = true)
     {
-        var flying = forceNativeWhileFlying && DalamudServices.Condition[ConditionFlag.InFlight];
-        if (flying || autoMount is null || !autoMount.RequestDismount())
+        if (!DalamudServices.Condition[ConditionFlag.Mounted])
+            return true;
+
+        var inFlight = DalamudServices.Condition[ConditionFlag.InFlight];
+        if (inFlight && !forceNativeWhileFlying)
+            return false;
+
+        if (!CanDismountAtCurrentPosition(allowFlightLanding: inFlight, out _))
+            return false;
+
+        if (inFlight || autoMount is null || !autoMount.RequestDismount())
             MovementManager.Instance().Dismount(restoreControlMode: false);
+
+        return true;
+    }
+
+    public static bool CanDismountAtCurrentPosition(bool allowFlightLanding, out Vector3 groundPosition)
+    {
+        groundPosition = default;
+        if (!DalamudServices.ClientState.IsLoggedIn || DalamudServices.ObjectTable.LocalPlayer is not { } player)
+            return false;
+
+        var condition = DalamudServices.Condition;
+        if (!condition[ConditionFlag.Mounted] ||
+            condition[ConditionFlag.Diving] ||
+            condition[ConditionFlag.Swimming] ||
+            player.IsSwimming ||
+            condition[ConditionFlag.RidingPillion] ||
+            condition[ConditionFlag.Mounting] ||
+            condition[ConditionFlag.Mounting71])
+            return false;
+
+        var inFlight = condition[ConditionFlag.InFlight];
+        if (inFlight && !allowFlightLanding)
+            return false;
+
+        if (!inFlight)
+        {
+            var manager = ActionManager.Instance();
+            if (manager == null ||
+                manager->GetActionStatus(ActionType.GeneralAction, DISMOUNT_GENERAL_ACTION_ID) != 0)
+                return false;
+        }
+
+        return TryGetNormalDismountGround(player.Position, inFlight, out groundPosition);
+    }
+
+    public static bool TryGetNormalDismountGround(Vector3 position, bool inFlight, out Vector3 groundPosition) =>
+        TryGetNormalDismountGround(position, inFlight, out groundPosition, out _);
+
+    public static bool TryGetNormalDismountGround(Vector3 position, bool inFlight, out Vector3 groundPosition, out string rejectReason)
+    {
+        groundPosition = default;
+        rejectReason   = string.Empty;
+        if (!float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z))
+        {
+            rejectReason = "non_finite";
+            return false;
+        }
+
+        var originLift  = inFlight ? 0.25f : 0.5f;
+        var maxDistance = inFlight ? FLIGHT_LANDING_RAY_DISTANCE : GROUND_RAY_DISTANCE;
+        var rayOrigin   = position + new Vector3(0f, originLift, 0f);
+
+        // BGCollisionModule.RaycastMaterialFilter 仅命中可站立/可落点地形材质，排除空气墙与禁落边界平面。
+        if (!BGCollisionModule.RaycastMaterialFilter(rayOrigin, -Vector3.UnitY, out var groundHit, maxDistance))
+        {
+            rejectReason = "bg_ray";
+            return false;
+        }
+
+        // 交叉核对未过滤射线：若上方存在非地形碰撞体（如边界空气层、水面碰撞或装饰阻挡），禁止下坐骑。
+        if (!RaycastHelper.TryGetGroundHit(position, out var rawHit, maxDistance, originLift) ||
+            rawHit.Point.Y > groundHit.Point.Y + 0.5f)
+        {
+            rejectReason = "raw_ray";
+            return false;
+        }
+
+        var minNormalY = inFlight ? FLIGHT_MIN_NORMAL_Y : GROUND_MIN_NORMAL_Y;
+        if (groundHit.Normal.Y < minNormalY)
+        {
+            rejectReason = "normal";
+            return false;
+        }
+
+        var clearancePoint = groundHit.Point + new Vector3(0f, 0.5f, 0f);
+        if (RaycastHelper.IsInsideCollision(clearancePoint))
+        {
+            rejectReason = "inside_col";
+            return false;
+        }
+
+        if (inFlight)
+        {
+            if (!RaycastHelper.HasLineOfSight(position, clearancePoint))
+            {
+                rejectReason = "los";
+                return false;
+            }
+
+            if (!HasStableGroundFootprint(groundHit.Point))
+            {
+                rejectReason = "footprint";
+                return false;
+            }
+        }
+
+        if (NavexIPC.IsPluginEnabled())
+        {
+            if (NavexIPC.QueryIsUnderwater(groundHit.Point))
+            {
+                rejectReason = "underwater";
+                return false;
+            }
+
+            if (NavexIPC.IsGroundReady)
+            {
+                var maxPlanar   = inFlight ? FLIGHT_MESH_MAX_PLANAR_DIST : GROUND_MESH_MAX_PLANAR_DIST;
+                var maxVertical = inFlight ? FLIGHT_MESH_MAX_VERTICAL_DELTA : GROUND_MESH_MAX_VERTICAL_DELTA;
+                var contains    = NavexIPC.QueryGroundContains(groundHit.Point, maxVertical);
+                var nearest     = NavexIPC.QueryGroundNearestPoint(groundHit.Point, maxPlanar, maxVertical);
+                if (!contains || nearest is not { } meshPoint)
+                {
+                    rejectReason = contains ? "mesh_nearest" : "mesh_contains";
+                    return false;
+                }
+
+                var dx = meshPoint.X - groundHit.Point.X;
+                var dz = meshPoint.Z - groundHit.Point.Z;
+                if (dx * dx + dz * dz > maxPlanar * maxPlanar ||
+                    MathF.Abs(meshPoint.Y - groundHit.Point.Y) > maxVertical)
+                {
+                    rejectReason = "mesh_dist";
+                    return false;
+                }
+            }
+        }
+
+        groundPosition = groundHit.Point;
+        return true;
+    }
+
+    private static bool HasStableGroundFootprint(Vector3 center)
+    {
+        ReadOnlySpan<Vector2> offsets =
+        [
+            new(FOOTPRINT_OFFSET, 0f),
+            new(-FOOTPRINT_OFFSET, 0f),
+            new(0f, FOOTPRINT_OFFSET),
+            new(0f, -FOOTPRINT_OFFSET)
+        ];
+
+        var validCount = 0;
+        for (var i = 0; i < offsets.Length; i++)
+        {
+            var probeOrigin = new Vector3(center.X + offsets[i].X, center.Y + 0.6f, center.Z + offsets[i].Y);
+            if (!BGCollisionModule.RaycastMaterialFilter(probeOrigin, -Vector3.UnitY, out var hit, 1.6f))
+                continue;
+
+            if (hit.Normal.Y >= GROUND_MIN_NORMAL_Y &&
+                MathF.Abs(hit.Point.Y - center.Y) <= FOOTPRINT_MAX_HEIGHT_DELTA)
+                validCount++;
+        }
+
+        return validCount >= 3;
     }
 
     public bool RequestDismount()
@@ -63,6 +244,8 @@ public sealed unsafe partial class AutoMount
             pendingMount.Abort();
         if (!DalamudServices.Condition.IsOnMount)
             return true;
+        if (!CanDismountAtCurrentPosition(allowFlightLanding: false, out _))
+            return false;
         var tasks = dismountTasks;
         if (tasks is null || tasks.IsDisposed)
             return false;
@@ -159,8 +342,10 @@ public sealed unsafe partial class AutoMount
         if (!DalamudServices.ClientState.IsLoggedIn || DalamudServices.ClientState.IsPvP || player == null || manager == null ||
             !condition[ConditionFlag.Mounted] || condition[ConditionFlag.RidingPillion] ||
             condition[ConditionFlag.InFlight] || condition[ConditionFlag.Diving] ||
+            condition[ConditionFlag.Swimming] ||
             condition[ConditionFlag.Jumping] || condition.IsOccupiedInEvent || condition.IsCasting ||
-            type is not (ActionType.Action or ActionType.GeneralAction))
+            type is not (ActionType.Action or ActionType.GeneralAction) ||
+            !CanDismountAtCurrentPosition(allowFlightLanding: false, out _))
             return false;
 
         uint adjustedActionID;

@@ -16,6 +16,10 @@ public sealed unsafe partial class HotbarAdjustments
             if (!config.HideLocks)
                 return true;
 
+            var itemDetail = AddonHelper.GetByName("ItemDetail");
+            if (itemDetail != null && itemDetail->IsVisible)
+                return false;
+
             var keyState = DalamudServices.KeyState;
             return config.ModifierKey switch
             {

@@ -188,7 +188,7 @@ public sealed class ItemAtlasPluginSetup
         config.RequireVoidNPCShop           = false;
         config.RequireAutoStore             = false;
         config.RequireNavex                 = true;
-        config.RequireAutoHook              = true;
+        config.RequireAutoHook              = false;
         return true;
     }
 
@@ -352,6 +352,6 @@ public sealed class ItemAtlasPluginSetup
         public bool RequireVoidNPCShop          = false;
         public bool RequireAutoStore            = false;
         public bool RequireNavex                = true;
-        public bool RequireAutoHook             = true;
+        public bool RequireAutoHook             = false;
     }
 }

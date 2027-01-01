@@ -312,9 +312,7 @@ public sealed unsafe partial class AutoMount
         }
 
         var inFlight = DalamudServices.Condition[ConditionFlag.InFlight];
-        var landingPosition = Vector3.Zero;
-        if (inFlight && (DalamudServices.ObjectTable.LocalPlayer is not { } player ||
-                         !RaycastHelper.TryGetGroundPosition(player.Position, out landingPosition)))
+        if (!CanDismountAtCurrentPosition(allowFlightLanding: inFlight, out var landingPosition))
         {
             return;
         }
@@ -364,6 +362,11 @@ public sealed unsafe partial class AutoMount
             }
             if (!DalamudServices.Condition[ConditionFlag.Mounted])
                 return;
+            if (!CanDismountAtCurrentPosition(allowFlightLanding: false, out _))
+            {
+                CancelDismount();
+                return;
+            }
             issuingAutomaticAction = true;
             try
             {
