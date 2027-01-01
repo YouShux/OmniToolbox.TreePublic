@@ -207,6 +207,8 @@ public sealed partial class AutoFish
             var bestDryDistSq = float.MaxValue;
             var edgeHits = 0;
 
+            var testedFloors = new List<Vector3>(32);
+
             for (var aIdx = 0; aIdx < angleOffsets.Length && edgeHits < 4; aIdx++)
             {
                 var angle = approachAngle + angleOffsets[aIdx];
@@ -216,9 +218,24 @@ public sealed partial class AutoFish
                 {
                     var r = radialSteps[rIdx];
                     var probe = new Vector3(waterCenter.X + cos * r, playerPos.Y, waterCenter.Z + sin * r);
-                    if (NavexNavigation.QueryPointOnFloor(probe, allowUnlandable: false, halfExtentXZ: 8f) is not { } floor ||
+                    if (TryQueryNearestFloorWithin(probe, 8f) is not { } floor ||
                         NavexIPC.QueryIsUnderwater(floor))
                         continue;
+
+                    var duplicateFloor = false;
+                    for (var i = 0; i < testedFloors.Count; i++)
+                    {
+                        if (Vector3.DistanceSquared(testedFloors[i], floor) < 3.0f * 3.0f)
+                        {
+                            duplicateFloor = true;
+                            break;
+                        }
+                    }
+
+                    if (duplicateFloor)
+                        break;
+
+                    testedFloors.Add(floor);
 
                     var pdx = floor.X - playerPos.X;
                     var pdz = floor.Z - playerPos.Z;
@@ -279,8 +296,9 @@ public sealed partial class AutoFish
     )
     {
         var cachedCandidates = new List<FishShoreCandidate>(1);
-        var primarySamples = new List<FishShoreCandidate>(16);
-        var groundOnlySamples = new List<FishShoreCandidate>(12);
+        var primarySamples = new List<FishShoreCandidate>(10);
+        var groundOnlySamples = new List<FishShoreCandidate>(8);
+        var testedPoints = new List<Vector3>(32);
         var rejectCounts = new Dictionary<string, int>(8);
         var navHits = 0;
         var underwaterSkips = 0;
@@ -305,6 +323,13 @@ public sealed partial class AutoFish
         bool TryAcceptCandidate(Vector3 candidate, out bool acceptedAsShoreEdge)
         {
             acceptedAsShoreEdge = false;
+            for (var i = 0; i < testedPoints.Count; i++)
+            {
+                if (Vector3.DistanceSquared(testedPoints[i], candidate) < 2.5f * 2.5f)
+                    return false;
+            }
+            testedPoints.Add(candidate);
+
             navHits++;
             if (NavexIPC.IsPluginEnabled() && NavexIPC.QueryIsUnderwater(candidate))
             {
@@ -323,7 +348,7 @@ public sealed partial class AutoFish
             RecordReject(flightReject);
 
             // 树冠/栈桥/屋檐下等位置飞行足迹或视线可能被顶棚遮挡，允许保留通过地面级干燥校验的走位点作为次选。
-            if (groundOnlySamples.Count < 8 &&
+            if (groundOnlySamples.Count < 6 &&
                 IsValidDryGroundCandidate(candidate, inFlightCheck: false, out var verifiedGround, out _))
             {
                 acceptedAsShoreEdge = IsNearWaterOrMeshBoundary(verifiedGround, waterCenter);
@@ -378,13 +403,13 @@ public sealed partial class AutoFish
         var radialSteps = AutoFishShorePlanner.BuildRadialSteps(baseRadius);
         var angleOffsets = AutoFishShorePlanner.NearSideAngleOffsets;
 
-        for (var aIdx = 0; aIdx < angleOffsets.Length && primarySamples.Count < 12; aIdx++)
+        for (var aIdx = 0; aIdx < angleOffsets.Length && primarySamples.Count < 8; aIdx++)
         {
             var angle = approachAngle + angleOffsets[aIdx];
             var (sin, cos) = MathF.SinCos(angle);
             var dryHitsOnRay = 0;
 
-            for (var rIdx = 0; rIdx < radialSteps.Count && primarySamples.Count < 12; rIdx++)
+            for (var rIdx = 0; rIdx < radialSteps.Count && primarySamples.Count < 8; rIdx++)
             {
                 var r = radialSteps[rIdx];
                 var probeY = MathF.Abs(waterCenter.Y) > 0.01f ? waterCenter.Y + 25f : playerPos.Y + 25f;
@@ -393,7 +418,7 @@ public sealed partial class AutoFish
                 Vector3? resolved = null;
                 if (navReady)
                 {
-                    resolved = NavexNavigation.QueryPointOnFloor(probeXZ, allowUnlandable: false, halfExtentXZ: 8f);
+                    resolved = TryQueryNearestFloorWithin(probeXZ, 8f);
                 }
                 else if (BGCollisionModule.RaycastMaterialFilter(probeXZ, -Vector3.UnitY, out var hit, 120f))
                 {
@@ -479,6 +504,108 @@ public sealed partial class AutoFish
         }
 
         return false;
+    }
+
+    /// <summary>
+    ///     沿站立点周向 16 方位外探水体、离岸网格边界与下坡方向（兼顾水域、沙海、云海与河谷），
+    ///     平滑求取开阔水域/河道正中朝向，避免径朝 FishingSpot 图标中心导致背水原地转圈。
+    /// </summary>
+    private static float ResolveBestWaterFacingRotation(Vector3 standPos, Vector3 waterCenter)
+    {
+        var wdx = waterCenter.X - standPos.X;
+        var wdz = waterCenter.Z - standPos.Z;
+        var waterLenSq = wdx * wdx + wdz * wdz;
+        var fallbackRot = waterLenSq > 0.01f ? MathF.Atan2(wdx, wdz) : 0f;
+        var toWaterX = waterLenSq > 0.01f ? wdx / MathF.Sqrt(waterLenSq) : 0f;
+        var toWaterZ = waterLenSq > 0.01f ? wdz / MathF.Sqrt(waterLenSq) : 1f;
+
+        const int RAY_COUNT = 16;
+        Span<float> scores = stackalloc float[RAY_COUNT];
+        ReadOnlySpan<float> radii = [4.5f, 9.5f, 15.5f];
+        ReadOnlySpan<float> uwWeights = [4.0f, 3.0f, 2.0f];
+        ReadOnlySpan<float> offMeshWeights = [2.8f, 2.0f, 1.2f];
+        var navReady = NavexIPC.IsPluginEnabled() && NavexIPC.IsGroundReady;
+
+        for (var i = 0; i < RAY_COUNT; i++)
+        {
+            var rot = i * (MathF.Tau / RAY_COUNT);
+            var (sin, cos) = MathF.SinCos(rot);
+            var score = (sin * toWaterX + cos * toWaterZ) * 0.35f;
+
+            for (var rIdx = 0; rIdx < radii.Length; rIdx++)
+            {
+                var d = radii[rIdx];
+                var probe = new Vector3(standPos.X + sin * d, standPos.Y, standPos.Z + cos * d);
+
+                if (navReady)
+                {
+                    if (NavexIPC.QueryIsUnderwater(probe))
+                    {
+                        score += uwWeights[rIdx];
+                    }
+                    else if (!NavexIPC.QueryGroundContains(probe, 5.5f))
+                    {
+                        score += offMeshWeights[rIdx];
+                    }
+                    else if (TryQueryNearestFloorWithin(probe, 2.5f) is { } floor)
+                    {
+                        var drop = standPos.Y - floor.Y;
+                        if (drop >= 1.2f)
+                            score += Math.Clamp(drop * 0.45f, 0f, 2.0f);
+                        else if (drop <= -1.5f)
+                            score -= 1.5f;
+                    }
+                }
+                else
+                {
+                    var rayOrigin = new Vector3(probe.X, standPos.Y + 2.0f, probe.Z);
+                    if (!BGCollisionModule.RaycastMaterialFilter(rayOrigin, -Vector3.UnitY, out var hit, 25f))
+                    {
+                        score += offMeshWeights[rIdx];
+                    }
+                    else
+                    {
+                        var drop = standPos.Y - hit.Point.Y;
+                        if (drop >= 1.2f)
+                            score += Math.Clamp(drop * 0.45f, 0f, 2.0f);
+                        else if (drop <= -1.5f)
+                            score -= 1.5f;
+                    }
+                }
+            }
+
+            scores[i] = score;
+        }
+
+        var bestIdx = -1;
+        var bestSmoothed = 0.6f;
+        for (var i = 0; i < RAY_COUNT; i++)
+        {
+            var prev = scores[(i + RAY_COUNT - 1) % RAY_COUNT];
+            var next = scores[(i + 1) % RAY_COUNT];
+            var smoothed = scores[i] + (prev + next) * 0.5f;
+            if (smoothed > bestSmoothed)
+            {
+                bestSmoothed = smoothed;
+                bestIdx      = i;
+            }
+        }
+
+        if (bestIdx < 0)
+            return fallbackRot;
+
+        var bestRot = bestIdx * (MathF.Tau / RAY_COUNT);
+        return bestRot > MathF.PI ? bestRot - MathF.Tau : bestRot;
+    }
+
+    private static Vector3? TryQueryNearestFloorWithin(Vector3 probe, float halfExtentXZ)
+    {
+        if (NavexIPC.QueryGroundNearestPoint(probe, halfExtentXZ, 2048f) is not { } floor)
+            return null;
+
+        var dx = floor.X - probe.X;
+        var dz = floor.Z - probe.Z;
+        return dx * dx + dz * dz <= halfExtentXZ * halfExtentXZ ? floor : null;
     }
 
     private static bool IsValidDryGroundCandidate

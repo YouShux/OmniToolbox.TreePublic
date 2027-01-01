@@ -53,8 +53,8 @@ public sealed unsafe partial class AutoMount
     private const uint  DISMOUNT_GENERAL_ACTION_ID         = 23;
     private const float GROUND_RAY_DISTANCE                = 3.5f;
     private const float FLIGHT_LANDING_RAY_DISTANCE        = 120f;
-    private const float GROUND_MIN_NORMAL_Y                = 0.65f;
-    private const float FLIGHT_MIN_NORMAL_Y                = 0.72f;
+    private const float GROUND_MIN_NORMAL_Y                = 0.60f;
+    private const float FLIGHT_MIN_NORMAL_Y                = 0.65f;
     private const float FOOTPRINT_OFFSET                   = 0.40f;
     private const float FOOTPRINT_MAX_HEIGHT_DELTA         = 0.75f;
     private const float FLIGHT_MESH_MAX_PLANAR_DIST        = 0.75f;
@@ -65,16 +65,23 @@ public sealed unsafe partial class AutoMount
     public static void DismountNow(AutoMount? autoMount = null, bool forceNativeWhileFlying = true) =>
         TryDismountNow(autoMount, forceNativeWhileFlying);
 
-    public static bool TryDismountNow(AutoMount? autoMount = null, bool forceNativeWhileFlying = true)
+    public static bool TryDismountNow(AutoMount? autoMount = null, bool forceNativeWhileFlying = true) =>
+        TryDismountNow(autoMount, forceNativeWhileFlying, out _);
+
+    public static bool TryDismountNow(AutoMount? autoMount, bool forceNativeWhileFlying, out string rejectReason)
     {
+        rejectReason = string.Empty;
         if (!DalamudServices.Condition[ConditionFlag.Mounted])
             return true;
 
         var inFlight = DalamudServices.Condition[ConditionFlag.InFlight];
         if (inFlight && !forceNativeWhileFlying)
+        {
+            rejectReason = "in_flight_disallowed";
             return false;
+        }
 
-        if (!CanDismountAtCurrentPosition(allowFlightLanding: inFlight, out _))
+        if (!CanDismountAtCurrentPosition(allowFlightLanding: inFlight, out _, out rejectReason))
             return false;
 
         if (inFlight || autoMount is null || !autoMount.RequestDismount())
@@ -83,11 +90,18 @@ public sealed unsafe partial class AutoMount
         return true;
     }
 
-    public static bool CanDismountAtCurrentPosition(bool allowFlightLanding, out Vector3 groundPosition)
+    public static bool CanDismountAtCurrentPosition(bool allowFlightLanding, out Vector3 groundPosition) =>
+        CanDismountAtCurrentPosition(allowFlightLanding, out groundPosition, out _);
+
+    public static bool CanDismountAtCurrentPosition(bool allowFlightLanding, out Vector3 groundPosition, out string rejectReason)
     {
         groundPosition = default;
+        rejectReason   = string.Empty;
         if (!DalamudServices.ClientState.IsLoggedIn || DalamudServices.ObjectTable.LocalPlayer is not { } player)
+        {
+            rejectReason = "no_player";
             return false;
+        }
 
         var condition = DalamudServices.Condition;
         if (!condition[ConditionFlag.Mounted] ||
@@ -97,21 +111,30 @@ public sealed unsafe partial class AutoMount
             condition[ConditionFlag.RidingPillion] ||
             condition[ConditionFlag.Mounting] ||
             condition[ConditionFlag.Mounting71])
+        {
+            rejectReason = "condition";
             return false;
+        }
 
         var inFlight = condition[ConditionFlag.InFlight];
         if (inFlight && !allowFlightLanding)
+        {
+            rejectReason = "in_flight";
             return false;
+        }
 
         if (!inFlight)
         {
             var manager = ActionManager.Instance();
             if (manager == null ||
                 manager->GetActionStatus(ActionType.GeneralAction, DISMOUNT_GENERAL_ACTION_ID) != 0)
+            {
+                rejectReason = "action_status";
                 return false;
+            }
         }
 
-        return TryGetNormalDismountGround(player.Position, inFlight, out groundPosition);
+        return TryGetNormalDismountGround(player.Position, inFlight, out groundPosition, out rejectReason);
     }
 
     public static bool TryGetNormalDismountGround(Vector3 position, bool inFlight, out Vector3 groundPosition) =>
@@ -147,7 +170,9 @@ public sealed unsafe partial class AutoMount
         }
 
         var minNormalY = inFlight ? FLIGHT_MIN_NORMAL_Y : GROUND_MIN_NORMAL_Y;
-        if (groundHit.Normal.Y < minNormalY)
+        var hasNormal = TryResolveHitNormal(in groundHit, out var normal) ||
+                        (MathF.Abs(rawHit.Point.Y - groundHit.Point.Y) <= 0.25f && TryResolveHitNormal(in rawHit, out normal));
+        if (!hasNormal || normal.Y < minNormalY)
         {
             rejectReason = "normal";
             return false;
@@ -227,12 +252,43 @@ public sealed unsafe partial class AutoMount
             if (!BGCollisionModule.RaycastMaterialFilter(probeOrigin, -Vector3.UnitY, out var hit, 1.6f))
                 continue;
 
-            if (hit.Normal.Y >= GROUND_MIN_NORMAL_Y &&
+            if (TryResolveHitNormal(in hit, out var normal) &&
+                normal.Y >= GROUND_MIN_NORMAL_Y &&
                 MathF.Abs(hit.Point.Y - center.Y) <= FOOTPRINT_MAX_HEIGHT_DELTA)
                 validCount++;
         }
 
         return validCount >= 3;
+    }
+
+    // BGCollision 对地形 Mesh 碰撞体仅填充命中三角形顶点 (V1/V2/V3) 而不写入 RaycastHit.Normal，需回退由顶点叉积求法线。
+    internal static bool TryResolveHitNormal(in RaycastHit hit, out Vector3 normal)
+    {
+        if (float.IsFinite(hit.Normal.X) && float.IsFinite(hit.Normal.Y) && float.IsFinite(hit.Normal.Z))
+        {
+            var normalLenSq = hit.Normal.LengthSquared();
+            if (normalLenSq > 1e-4f)
+            {
+                normal = hit.Normal / MathF.Sqrt(normalLenSq);
+                return true;
+            }
+        }
+
+        if (float.IsFinite(hit.V1.X) && float.IsFinite(hit.V1.Y) && float.IsFinite(hit.V1.Z) &&
+            float.IsFinite(hit.V2.X) && float.IsFinite(hit.V2.Y) && float.IsFinite(hit.V2.Z) &&
+            float.IsFinite(hit.V3.X) && float.IsFinite(hit.V3.Y) && float.IsFinite(hit.V3.Z))
+        {
+            var cross = Vector3.Cross(hit.V2 - hit.V1, hit.V3 - hit.V1);
+            var crossLenSq = cross.LengthSquared();
+            if (float.IsFinite(crossLenSq) && crossLenSq > 1e-6f)
+            {
+                normal = cross / MathF.Sqrt(crossLenSq);
+                return true;
+            }
+        }
+
+        normal = default;
+        return false;
     }
 
     public bool RequestDismount()

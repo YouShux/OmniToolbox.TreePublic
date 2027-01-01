@@ -324,10 +324,7 @@ public sealed partial class MitigationMonitor
             ImGui.GetWindowDrawList().AddRectFilled(
                 min,
                 min + new Vector2(width, height),
-                OmniTheme.Color(OmniTheme.HeaderBackground with
-                {
-                    W = 0.65f
-                }));
+                ImGui.GetColorU32(ImGuiCol.TableHeaderBg));
 
             var x = min.X;
             DrawHeaderText("Feature.MitigationMonitor.Column.Time", x, layout.Time, min.Y);

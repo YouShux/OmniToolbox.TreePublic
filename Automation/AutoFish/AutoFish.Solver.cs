@@ -324,9 +324,6 @@ public static class AutoFishSolver
             return new FishSolverDecision(FishSolverActionKind.Wait, 0, reason, phase);
         }
 
-        if (s.ConsecutiveSlips >= 4)
-            return new FishSolverDecision(FishSolverActionKind.QuitAndReposition, ACTION_QUIT, "repeated_slips", phase);
-
         var target = s.TargetFish;
         var active = s.ActiveStepFish ?? target;
         var currentGoal = s.IsHuntingPredator ? active : target;
@@ -526,9 +523,14 @@ public static class AutoFishSolver
         if (restDecision.Recommended)
             return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_REST, restDecision.Reason, phase);
 
-        // 3. 异常长时未咬钩（>55s）：收竿换位检查
-        if (s.ElapsedCastSec > 55f)
+        // 3. 异常长时未咬钩（>70s）：原地平息或收线重抛，不离开已验证钓位
+        if (s.ElapsedCastSec > 70f)
+        {
+            if (s.Skills.CanRest)
+                return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_REST, "cast_stalled_rest", phase);
+
             return new FishSolverDecision(FishSolverActionKind.QuitAndReposition, ACTION_QUIT, "cast_stalled", phase);
+        }
 
         return new FishSolverDecision(FishSolverActionKind.Wait, 0, "wait", phase);
     }

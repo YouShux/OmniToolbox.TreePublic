@@ -48,8 +48,10 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
     private const long ACTION_COOLDOWN_MS        = 350;
     private const long BITE_HOOK_DEBOUNCE_MS     = 450;
     private const long BAIT_CHANGE_SETTLE_MS     = 450;
-    private const long CAST_CONFIRM_TIMEOUT_MS   = 2_200;
-    private const long FISHING_STALL_TIMEOUT_MS  = 90_000;
+    private const long CAST_CONFIRM_TIMEOUT_MS   = 1_350;
+    private const long FISHING_STALL_TIMEOUT_MS  = 75_000;
+    private const long NAV_MOVE_STALL_TIMEOUT_MS = 4_000;
+    private const long BITE_TUG_GRACE_MS         = 200;
     private const long TELEPORT_WAIT_TIMEOUT_MS  = 25_000;
     private const long WINDOW_EVAL_INTERVAL_MS   = 1_000;
     private const int  MAX_TELEPORT_ATTEMPTS     = 3;
@@ -210,6 +212,10 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
     private bool             castFacingApplied;
     private long             castFacingAppliedAt;
     private long             lastCastAttemptAt;
+    private float?           candidateWaterRotation;
+    private Vector3          navMoveAnchorPos;
+    private long             navMoveAnchorAt;
+    private int              baitChangeAttempts;
     private bool             spotCachedThisSession;
     private long             zoneEnteredAt;
     private long             teleportWaitStartedAt;
@@ -224,6 +230,7 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
     private FishingState lastFishingState;
     private FishTug      currentBiteTug;
     private long         currentBiteAt;
+    private long         biteEnteredAt;
     private long         castStartedAt;
     private long         lastHookSentAt;
     private long         nextActionAt;
@@ -235,6 +242,8 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
     private bool         wasHookingOrBite;
     private string       statusText = string.Empty;
     private string       lastFailureReason = string.Empty;
+    private int          lastSessionCollectedCount;
+    private bool         stoppedByUser;
     private bool         pendingMigrationSave;
     private uint         manualSpotID;
     private string       manualSpotName = string.Empty;
@@ -406,7 +415,12 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
 
     public string LastFailureReason => lastFailureReason;
 
-    public int CollectedCount => targetItemID == 0 ? 0 : Math.Max(0, GameUIHelper.GetOwnedItemCount(targetItemID) - baselineCount);
+    public bool WasStoppedByUser => stoppedByUser;
+
+    public int CollectedCount =>
+        targetItemID == 0
+            ? lastSessionCollectedCount
+            : Math.Max(0, GameUIHelper.GetOwnedItemCount(targetItemID) - baselineCount);
 
     public IReadOnlyList<string> AutomationActions => ["start", "stop"];
 
@@ -523,9 +537,12 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
             ? preferredBaitID
             : OmniFishCatalog.PickBestOwnedBait(activeGoalFishID, spotID);
         activeCompetition   = OmniFishCatalog.AnalyzeSpotCompetition(spotID, activeGoalFishID, activeBaitID);
-        isRunning           = true;
-        lastProgressAt      = Environment.TickCount64;
-        lastFailureReason   = string.Empty;
+        isRunning                 = true;
+        lastProgressAt            = Environment.TickCount64;
+        lastFailureReason         = string.Empty;
+        lastShoreDiagnostic       = string.Empty;
+        lastSessionCollectedCount = 0;
+        stoppedByUser             = false;
         RefreshFishingWindow(lastProgressAt, force: true);
         UpdateWindowWaitingFlag();
         statusText          = isWaitingForWindow
@@ -537,7 +554,7 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
     private static uint ResolveInitialGoalFishID(uint targetID, FishCatalogEntry? entry) =>
         entry is { RequiresPredators: true } ? entry.Predators[0].FishItemID : targetID;
 
-    public void Stop(string? reason = null)
+    public void Stop(string? reason = null, bool userInitiated = false)
     {
         if (navDispatched || NavexNavigation.IsPathfindRunning)
             NavexNavigation.StopPathfind();
@@ -547,6 +564,8 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         if (DalamudServices.Condition[ConditionFlag.Fishing])
             TryQuitFishing();
 
+        lastSessionCollectedCount = targetItemID == 0 ? 0 : Math.Max(0, GameUIHelper.GetOwnedItemCount(targetItemID) - baselineCount);
+        stoppedByUser             = userInitiated;
         ResetRuntimeState();
         if (!string.IsNullOrWhiteSpace(reason))
         {
@@ -724,8 +743,11 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         navDispatched        = false;
         navFailAttempts      = 0;
         dismountRejectCount  = 0;
-        castAngleAttempts    = 0;
-        castFacingApplied    = false;
+        castAngleAttempts      = 0;
+        castFacingApplied      = false;
+        candidateWaterRotation = null;
+        navMoveAnchorAt        = 0;
+        baitChangeAttempts     = 0;
         navWaiter.Reset();
     }
 
@@ -787,6 +809,8 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
             }
 
             var doneText = string.Format(OmniLoc.Get(this, "Feature.AutoFish.Completed"), targetItemName, collected);
+            lastSessionCollectedCount = collected;
+            stoppedByUser             = false;
             ResetRuntimeState();
             statusText = doneText;
             return;
@@ -845,7 +869,13 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
             return;
         }
 
-        // 4. 已进入钓鱼状态：记录成功钓位缓存并运行实时最优钓鱼求解器
+        // 4. 已进入钓鱼状态：确保停止残余寻路、记录成功钓位缓存并运行实时最优钓鱼求解器
+        if (navDispatched || NavexNavigation.IsPathfindRunning)
+        {
+            NavexNavigation.StopPathfind();
+            navDispatched = false;
+        }
+
         var handler = GetFishingHandler();
         if (handler == null)
             return;
@@ -853,8 +883,10 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         if (!spotCachedThisSession &&
             handler->State is FishingState.CastingOut or FishingState.LineInWater or FishingState.PoleReady)
         {
-            spotCachedThisSession = true;
-            hasCastThisSession    = true;
+            spotCachedThisSession  = true;
+            hasCastThisSession     = true;
+            lastProgressAt         = now;
+            candidateWaterRotation = player.Rotation;
             RecordSuccessfulSpotPosition(targetSpotID, DalamudServices.ClientState.TerritoryType, player.Position, player.Rotation);
         }
 
@@ -1007,7 +1039,7 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
             var dzApp = player.Position.Z - approachTarget.Z;
             var distToApproachXZ = MathF.Sqrt(dxApp * dxApp + dzApp * dzApp);
             var nearApproach = distToApproachXZ <= 14f && MathF.Abs(player.Position.Y - approachTarget.Y) <= 18f;
-            var nearSmallSpot = distToWaterXZ <= MathF.Min(targetSpotRadius + 6f, 28f);
+            var nearSmallSpot = targetSpotRadius <= 36f && distToWaterXZ <= MathF.Min(targetSpotRadius + 6f, 28f);
 
             if (nearApproach || nearSmallSpot)
             {
@@ -1029,8 +1061,10 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
 
                     if (NavexNavigation.PathfindAndMoveToClosely(approachTarget, useFlyApproach, 4.0f))
                     {
-                        navDispatched = true;
-                        nextActionAt  = now + 450;
+                        navDispatched    = true;
+                        navMoveAnchorPos = player.Position;
+                        navMoveAnchorAt  = now;
+                        nextActionAt     = now + 450;
                     }
                     else if (++navFailAttempts >= 3)
                     {
@@ -1048,11 +1082,24 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
                 if (approachPlan.State == NavexIPC.PlanState.Ready)
                 {
                     NavexNavigation.ExecuteActiveMovePlan();
+                    navMoveAnchorPos = player.Position;
+                    navMoveAnchorAt  = now;
                     return;
                 }
 
-                if (approachPlan.State is NavexIPC.PlanState.Planning or NavexIPC.PlanState.Moving or NavexIPC.PlanState.Paused)
+                if (approachPlan.State is NavexIPC.PlanState.Planning or NavexIPC.PlanState.Paused)
+                {
+                    navMoveAnchorPos = player.Position;
+                    navMoveAnchorAt  = now;
                     return;
+                }
+
+                if (approachPlan.State == NavexIPC.PlanState.Moving)
+                {
+                    if (!IsNavMovementStalled(player.Position, now))
+                        return;
+                    DalamudServices.PluginLog.Information("[AutoFish] 接近钓场 #{SpotID} ({Fish}) 移动受阻，重新评估位置 distApp={Dist:F1}", targetSpotID, targetItemName, distToApproachXZ);
+                }
 
                 NavexNavigation.StopPathfind();
                 navDispatched = false;
@@ -1145,14 +1192,18 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
 
         if (!arrivedAtCandidate)
         {
-            if (planarDistSq <= 2.5f * 2.5f && MathF.Abs(player.Position.Y - candidate.Position.Y) <= 2.8f)
+            var isMounted = DalamudServices.Condition[ConditionFlag.Mounted];
+            var maxPlanarDist = isMounted ? 1.2f : 1.8f;
+            var maxVerticalDist = isMounted ? 1.6f : 2.2f;
+            if (planarDistSq <= maxPlanarDist * maxPlanarDist && MathF.Abs(player.Position.Y - candidate.Position.Y) <= maxVerticalDist)
             {
                 NavexNavigation.StopPathfind();
-                navDispatched       = false;
-                arrivedAtCandidate  = true;
-                castAngleAttempts   = 0;
-                castFacingApplied   = false;
-                dismountRejectCount = 0;
+                navDispatched          = false;
+                arrivedAtCandidate     = true;
+                castAngleAttempts      = 0;
+                castFacingApplied      = false;
+                candidateWaterRotation = null;
+                dismountRejectCount    = 0;
             }
             else
             {
@@ -1171,7 +1222,8 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
                     return;
                 }
 
-                if (canMount && planarDistSq > 16f * 16f && EnsureMountedForTravel(player, canFly, now))
+                var needFlightForSlope = canFly && MathF.Abs(player.Position.Y - candidate.Position.Y) > 3.0f;
+                if (canMount && (planarDistSq > 16f * 16f || needFlightForSlope) && EnsureMountedForTravel(player, canFly, now))
                     return;
 
                 var useFly = canFly && (DalamudServices.Condition[ConditionFlag.InFlight] || DalamudServices.Condition.IsOnMount);
@@ -1182,8 +1234,10 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
 
                     if (NavexNavigation.PathfindAndMoveToClosely(candidate.Position, useFly, 0.8f))
                     {
-                        navDispatched = true;
-                        nextActionAt  = now + 450;
+                        navDispatched    = true;
+                        navMoveAnchorPos = player.Position;
+                        navMoveAnchorAt  = now;
+                        nextActionAt     = now + 450;
                     }
                     else
                     {
@@ -1196,23 +1250,40 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
                 if (planInfo.State == NavexIPC.PlanState.Ready)
                 {
                     NavexNavigation.ExecuteActiveMovePlan();
+                    navMoveAnchorPos = player.Position;
+                    navMoveAnchorAt  = now;
                     return;
                 }
 
-                if (planInfo.State is NavexIPC.PlanState.Planning or NavexIPC.PlanState.Moving or NavexIPC.PlanState.Paused)
+                if (planInfo.State is NavexIPC.PlanState.Planning or NavexIPC.PlanState.Paused)
+                {
+                    navMoveAnchorPos = player.Position;
+                    navMoveAnchorAt  = now;
                     return;
+                }
+
+                var navStalled = false;
+                if (planInfo.State == NavexIPC.PlanState.Moving)
+                {
+                    if (!IsNavMovementStalled(player.Position, now))
+                        return;
+                    navStalled = true;
+                    DalamudServices.PluginLog.Information("[AutoFish] 钓场 #{SpotID} 前往岸点 {Idx} 移动受阻，中止并切换", targetSpotID, candidateIndex);
+                }
 
                 NavexNavigation.StopPathfind();
                 navDispatched = false;
-                if (planarDistSq <= 3.0f * 3.0f && MathF.Abs(player.Position.Y - candidate.Position.Y) <= 3.5f)
+                if (!navStalled && planarDistSq <= 2.2f * 2.2f && MathF.Abs(player.Position.Y - candidate.Position.Y) <= 2.5f)
                 {
-                    arrivedAtCandidate = true;
-                    castAngleAttempts  = 0;
-                    castFacingApplied  = false;
+                    arrivedAtCandidate     = true;
+                    castAngleAttempts      = 0;
+                    castFacingApplied      = false;
+                    candidateWaterRotation = null;
                     return;
                 }
 
-                if (planInfo.State is NavexIPC.PlanState.PlanFailed or NavexIPC.PlanState.StuckAborted or NavexIPC.PlanState.UserCanceled ||
+                if (navStalled ||
+                    planInfo.State is NavexIPC.PlanState.PlanFailed or NavexIPC.PlanState.StuckAborted or NavexIPC.PlanState.UserCanceled ||
                     ++navFailAttempts >= 2)
                 {
                     AdvanceShoreCandidate(now, evictIfCached: candidate.FromCache);
@@ -1230,11 +1301,15 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
             if (now < nextActionAt)
                 return;
 
-            if (!AutoMount.TryDismountNow(autoMount, forceNativeWhileFlying: true))
+            if (!AutoMount.TryDismountNow(autoMount, forceNativeWhileFlying: true, out var dismountReject))
             {
                 if (++dismountRejectCount >= 3)
                 {
-                    DalamudServices.PluginLog.Information("[AutoFish] 钓场 #{SpotID} 岸点 {Idx} 地面下坐骑校验未通过，切换下一候选", targetSpotID, candidateIndex);
+                    DalamudServices.PluginLog.Information(
+                        "[AutoFish] 钓场 #{SpotID} 岸点 {Idx} 地面下坐骑校验未通过（{Reason}），切换下一候选",
+                        targetSpotID,
+                        candidateIndex,
+                        dismountReject);
                     AdvanceShoreCandidate(now, evictIfCached: candidate.FromCache);
                     return;
                 }
@@ -1247,6 +1322,11 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
             nextActionAt        = now + 650;
             return;
         }
+
+        var actionMgr = ActionManager.Instance();
+        if (DalamudServices.Condition[ConditionFlag.Jumping] ||
+            (actionMgr != null && actionMgr->AnimationLock > 0f))
+            return;
 
         if (now < nextActionAt)
             return;
@@ -1278,16 +1358,15 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
 
         if (!castFacingApplied)
         {
-            var facing = candidate.PreferredRotation is { } cachedRot && castAngleAttempts == 0
-                ? cachedRot
-                : ComputeWaterFacingRotation(player.Position, targetWaterCenter, castAngleAttempts);
+            candidateWaterRotation ??= candidate.PreferredRotation ?? ResolveBestWaterFacingRotation(player.Position, targetWaterCenter);
+            var facing = ComputeWaterFacingFromBase(candidateWaterRotation.Value, castAngleAttempts);
             FaceDirection(player, facing);
             castFacingApplied   = true;
             castFacingAppliedAt = now;
             return;
         }
 
-        if (now - castFacingAppliedAt < 300)
+        if (now - castFacingAppliedAt < 250)
             return;
 
         if (!IsActionReady(AutoFishSolver.ACTION_CAST))
@@ -1327,10 +1406,24 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         navDispatched       = false;
         navFailAttempts     = 0;
         dismountRejectCount = 0;
-        castAngleAttempts   = 0;
-        castFacingApplied   = false;
-        lastCastAttemptAt   = 0;
-        nextActionAt        = now + 400;
+        castAngleAttempts      = 0;
+        castFacingApplied      = false;
+        candidateWaterRotation = null;
+        lastCastAttemptAt      = 0;
+        navMoveAnchorAt        = 0;
+        nextActionAt           = now + 400;
+    }
+
+    private bool IsNavMovementStalled(Vector3 currentPos, long now)
+    {
+        if (navMoveAnchorAt == 0 || Vector3.DistanceSquared(currentPos, navMoveAnchorPos) >= 0.45f * 0.45f)
+        {
+            navMoveAnchorPos = currentPos;
+            navMoveAnchorAt  = now;
+            return false;
+        }
+
+        return now - navMoveAnchorAt >= NAV_MOVE_STALL_TIMEOUT_MS;
     }
 
     private bool EnsureMountedForTravel(IPlayerCharacter player, bool canFly, long now)
@@ -1445,7 +1538,7 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         ObserveStateTransition(state, handler, now);
 
         // 每次重新回到待抛状态时检查背包空位与当前鱼饵库存并在耗尽时自动切备用有效饵
-        if (!manualMode && state == FishingState.PoleReady)
+        if (!manualMode && state is FishingState.PoleReady or FishingState.None)
         {
             var freeSlots = GetEmptyBagSlots();
             if (guideMode && freeSlots < GUIDE_MID_SESSION_DISCARD_SLOTS &&
@@ -1462,20 +1555,27 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
                 return;
         }
 
-        // 长时间无任何捕获或状态进展时尝试收竿重定位
+        // 长时间无任何钓鱼状态流转时原地收线重抛；仅在尚未成功开竿时才切换候选岸点，避免已就位后误触发爬坡寻路。
         if (!manualMode && state == FishingState.LineInWater && now - lastProgressAt > FISHING_STALL_TIMEOUT_MS)
         {
-            TryQuitFishing();
-            AdvanceShoreCandidate(now, evictIfCached: false);
+            RecoverStalledCastInPlace(now);
             lastProgressAt = now;
             return;
         }
 
-        if (state == FishingState.Bite && hookDispatchedThisBite)
+        if (state == FishingState.Bite)
+        {
+            if (hookDispatchedThisBite)
+                return;
+            if (currentBiteTug == FishTug.Unknown && biteEnteredAt > 0 && now - biteEnteredAt < BITE_TUG_GRACE_MS)
+                return;
+            if (lastHookSentAt > 0 && now - lastHookSentAt < 120)
+                return;
+        }
+        else if (now < nextActionAt)
+        {
             return;
-
-        if (now < nextActionAt)
-            return;
+        }
 
         var solverState = BuildSolverState(player, handler, state, now, manualMode);
         var decision = AutoFishSolver.Decide(in solverState);
@@ -1497,11 +1597,16 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
                 return;
 
             case FishSolverActionKind.QuitAndReposition:
-                TryQuitFishing();
                 consecutiveSlips = 0;
-                if (!manualMode)
-                    AdvanceShoreCandidate(now, evictIfCached: false);
-                nextActionAt = now + 900;
+                if (manualMode)
+                {
+                    TryQuitFishing();
+                    nextActionAt = now + 900;
+                }
+                else
+                {
+                    RecoverStalledCastInPlace(now);
+                }
                 return;
 
             case FishSolverActionKind.SelectSwimbait:
@@ -1548,12 +1653,15 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         if (current == lastFishingState)
             return;
 
+        lastProgressAt = now;
+
         if (current is FishingState.CastingOut or FishingState.LineInWater)
         {
             if (lastFishingState is not (FishingState.CastingOut or FishingState.LineInWater))
             {
                 castStartedAt          = now;
                 currentBiteTug         = FishTug.Unknown;
+                biteEnteredAt          = 0;
                 hookDispatchedThisBite = false;
                 lureStacksThisCast     = 0;
                 wasHookingOrBite       = false;
@@ -1564,6 +1672,7 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         else if (current == FishingState.Bite)
         {
             wasHookingOrBite       = true;
+            biteEnteredAt          = now;
             hookDispatchedThisBite = false;
             if (now - currentBiteAt > 3_000)
                 currentBiteTug = FishTug.Unknown;
@@ -1575,6 +1684,7 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         else if (current == FishingState.PoleReady && wasHookingOrBite)
         {
             wasHookingOrBite       = false;
+            biteEnteredAt          = 0;
             hookDispatchedThisBite = false;
             Volatile.Write(ref guaranteedBiteFlag, 0);
             var (caught, delta) = DetectCaughtFishFromDelta();
@@ -1582,7 +1692,6 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
             {
                 lastCaughtItemID = caught;
                 consecutiveSlips = 0;
-                lastProgressAt   = now;
                 if (guideMode)
                     guideCaughtFishIDs?.Add(caught);
                 if (targetCatalogEntry is { RequiresPredators: true } && delta > 0)
@@ -1614,11 +1723,37 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         _ = handler;
     }
 
+    private void RecoverStalledCastInPlace(long now)
+    {
+        if (hasCastThisSession)
+        {
+            if (UseFishingAction(AutoFishSolver.ACTION_REST))
+            {
+                nextActionAt = now + 1_200;
+                return;
+            }
+
+            TryQuitFishing();
+            arrivedAtCandidate = true;
+            castAngleAttempts  = 0;
+            castFacingApplied  = false;
+            lastCastAttemptAt  = 0;
+            nextActionAt       = now + 900;
+            return;
+        }
+
+        TryQuitFishing();
+        AdvanceShoreCandidate(now, evictIfCached: false);
+        nextActionAt = now + 900;
+    }
+
     private void ExecuteSolverAction(uint actionID, FishingState state, long now)
     {
         var executed = UseFishingAction(actionID);
         if (!executed)
         {
+            if (state == FishingState.Bite)
+                lastHookSentAt = now;
             nextActionAt = now + 250;
             return;
         }
@@ -2001,10 +2136,25 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         }
 
         if (ps->FishingBait == activeBaitID)
+        {
+            baitChangeAttempts = 0;
             return true;
+        }
 
         if (now < nextActionAt)
             return false;
+
+        if (++baitChangeAttempts >= 3 && DalamudServices.Condition[ConditionFlag.Fishing])
+        {
+            // 持竿待抛态若直切鱼饵未生效，先原地收竿再切饵并立即原地续抛，避免停滞。
+            baitChangeAttempts = 0;
+            TryQuitFishing();
+            arrivedAtCandidate = true;
+            castAngleAttempts  = 0;
+            castFacingApplied  = false;
+            nextActionAt       = now + 700;
+            return false;
+        }
 
         FishingCommand.ChangeBait(activeBaitID);
         nextActionAt = now + BAIT_CHANGE_SETTLE_MS;
@@ -2137,16 +2287,19 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         return ef == null ? null : ef->EventHandlerModule.FishingEventHandler;
     }
 
-    private static float ComputeWaterFacingRotation(Vector3 playerPos, Vector3 waterCenter, int attemptIndex)
+    private static float ComputeWaterFacingFromBase(float baseRot, int attemptIndex)
     {
-        var dx = waterCenter.X - playerPos.X;
-        var dz = waterCenter.Z - playerPos.Z;
-        var baseRot = (dx * dx + dz * dz) > 0.01f ? MathF.Atan2(dx, dz) : 0f;
-        ReadOnlySpan<float> offsets = [0f, 0.55f, -0.55f, 1.15f, -1.15f, MathF.PI];
+        ReadOnlySpan<float> offsets = [0f, 0.45f, -0.45f, 1.05f, -1.05f, MathF.PI];
         var rot = baseRot + offsets[attemptIndex % offsets.Length];
         while (rot > MathF.PI) rot -= MathF.Tau;
         while (rot < -MathF.PI) rot += MathF.Tau;
         return rot;
+    }
+
+    private static float ComputeWaterFacingRotation(Vector3 playerPos, Vector3 waterCenter, int attemptIndex)
+    {
+        var baseRot = ResolveBestWaterFacingRotation(playerPos, waterCenter);
+        return ComputeWaterFacingFromBase(baseRot, attemptIndex);
     }
 
     private static void FaceDirection(IPlayerCharacter player, float rotation)
@@ -2187,7 +2340,6 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         shoreBuildRetries     = 0;
         nextShoreBuildRetryAt = 0;
         hasCastThisSession    = false;
-        lastShoreDiagnostic   = string.Empty;
         shoreCandidates.Clear();
         spotFishInventory.Clear();
         predatorCaughtCounts.Clear();
@@ -2197,18 +2349,23 @@ public sealed unsafe partial class AutoFish : OmniModuleBase, IModuleAutomation
         navDispatched         = false;
         navFailAttempts       = 0;
         dismountRejectCount   = 0;
-        castAngleAttempts     = 0;
-        castFacingApplied     = false;
-        castFacingAppliedAt   = 0;
-        lastCastAttemptAt     = 0;
-        spotCachedThisSession = false;
-        teleportDispatched    = false;
-        teleportAttempts      = 0;
-        mountAttempts         = 0;
-        takeoffAttempts       = 0;
-        lastFishingState      = FishingState.None;
-        currentBiteTug        = FishTug.Unknown;
-        currentBiteAt         = 0;
+        castAngleAttempts      = 0;
+        castFacingApplied      = false;
+        castFacingAppliedAt    = 0;
+        lastCastAttemptAt      = 0;
+        candidateWaterRotation = null;
+        navMoveAnchorPos       = Vector3.Zero;
+        navMoveAnchorAt        = 0;
+        baitChangeAttempts     = 0;
+        spotCachedThisSession  = false;
+        teleportDispatched     = false;
+        teleportAttempts       = 0;
+        mountAttempts          = 0;
+        takeoffAttempts        = 0;
+        lastFishingState       = FishingState.None;
+        currentBiteTug         = FishTug.Unknown;
+        currentBiteAt          = 0;
+        biteEnteredAt          = 0;
         castStartedAt         = 0;
         lastHookSentAt        = 0;
         nextActionAt          = 0;

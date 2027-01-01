@@ -129,8 +129,7 @@ public sealed unsafe partial class AutoFish
         if (!IsEnabled || !config.ShowFishingPanel || !DalamudServices.ClientState.IsLoggedIn)
             return;
 
-        var inFishing = DalamudServices.Condition[ConditionFlag.Fishing];
-        if (!isRunning && !inFishing)
+        if (!DalamudServices.Condition[ConditionFlag.Fishing])
             return;
 
         var player = DalamudServices.ObjectTable.LocalPlayer;
@@ -260,7 +259,7 @@ public sealed unsafe partial class AutoFish
             var stopLabel = OmniLoc.Get(this, "Feature.AutoFish.Panel.Stop");
             var btnH = MathF.Max(OmniTheme.SmallButtonSize().Y, ImGui.GetFrameHeight());
             if (OmniControls.SmallButton($"{stopLabel}##panelAutoFishStop", true, new Vector2(contentWidth, btnH)))
-                Stop();
+                Stop(userInitiated: true);
         }
         else
         {
@@ -375,15 +374,9 @@ public sealed unsafe partial class AutoFish
 
     private (string Text, Vector4 Color) ResolveHeaderActivity(FishingState state, long now)
     {
-        if (isRunning &&
-            (!DalamudServices.Condition[ConditionFlag.Fishing] ||
-             isWaitingForWindow ||
-             awarenessStep != FishAwarenessResetStep.None))
+        if (isRunning && (isWaitingForWindow || awarenessStep != FishAwarenessResetStep.None))
         {
-            var color = isWaitingForWindow || awarenessStep != FishAwarenessResetStep.None
-                ? OmniTheme.Tokens.Warning
-                : OmniTheme.ControlAccent;
-            return (string.IsNullOrEmpty(statusText) ? OmniLoc.Get(this, "Feature.AutoFish.Panel.State.PoleReady") : statusText, color);
+            return (string.IsNullOrEmpty(statusText) ? OmniLoc.Get(this, "Feature.AutoFish.Panel.State.PoleReady") : statusText, OmniTheme.Tokens.Warning);
         }
 
         var tugSuffix = FormatBiteTugBadge();
