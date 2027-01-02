@@ -2,13 +2,16 @@ using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
+using Lumina.Text.ReadOnly;
 using OmenTools.Dalamud;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
 using OmniToolbox.Common.Fishing;
 using OmniToolbox.Items;
 using OmniToolbox.NativeUI;
+using TreeTools.Interop;
 
 namespace OmniToolbox.TreePublic;
 
@@ -80,7 +83,9 @@ public sealed unsafe partial class AutoFish
         int           Slot,
         uint          BaseItemID,
         int           InitialQuantity,
-        long          RequestedAtMs
+        long          RequestedAtMs,
+        nint          ConfirmAddonPtr,
+        ushort        ConfirmAddonID
     );
 
     private bool                                  guideMode;
@@ -92,9 +97,11 @@ public sealed unsafe partial class AutoFish
     private uint                 guideDiscardProtectedItemID;
     private PendingDiscardSlot?  pendingDiscardSlot;
     private bool                 discardCheckboxSent;
+    private bool                 discardConfirmSent;
     private long                 nextDiscardActionAt;
     private int                  discardedStacksInPass;
-    private readonly Dictionary<(InventoryType Container, int Slot), int> discardSlotAttempts = [];
+    private readonly Dictionary<(InventoryType Container, int Slot), int>         discardSlotAttempts          = [];
+    private readonly HashSet<(InventoryType Container, int Slot, uint BaseItemID)> failedDiscardSlotsInSession = [];
 
     public bool GuideAutoDiscardNormalFish
     {
@@ -165,6 +172,7 @@ public sealed unsafe partial class AutoFish
     {
         guidePreSessionOwned = preSessionOwned;
         guideCaughtFishIDs   = caughtFishIDs;
+        failedDiscardSlotsInSession.Clear();
     }
 
     public bool BeginGuideDiscardPass(uint protectedItemID = 0, bool midSession = false)
@@ -175,10 +183,14 @@ public sealed unsafe partial class AutoFish
         if (guidePreSessionOwned is null)
             return false;
 
+        if (DalamudServices.Condition[ConditionFlag.InFlight])
+            return false;
+
         guideCaughtFishIDs ??= [];
         RecordNewlyAppearedSessionFish();
 
         guideDiscardProtectedItemID = protectedItemID;
+        discardSlotAttempts.Clear();
         if (!HasAnyDiscardableGuideSlot())
             return false;
 
@@ -186,9 +198,9 @@ public sealed unsafe partial class AutoFish
         guideDiscardMidSession = midSession;
         pendingDiscardSlot     = null;
         discardCheckboxSent    = false;
+        discardConfirmSent     = false;
         discardedStacksInPass  = 0;
         nextDiscardActionAt    = Environment.TickCount64;
-        discardSlotAttempts.Clear();
         return true;
     }
 
@@ -199,6 +211,7 @@ public sealed unsafe partial class AutoFish
         guideDiscardProtectedItemID = 0;
         pendingDiscardSlot          = null;
         discardCheckboxSent         = false;
+        discardConfirmSent          = false;
         discardSlotAttempts.Clear();
     }
 
@@ -252,8 +265,14 @@ public sealed unsafe partial class AutoFish
             !UIModule.IsScreenReady())
             return true;
 
-        // 钓鱼状态中服务器禁止丢弃背包物品：先退出钓鱼态再清理背包，随后保持原地续钓。
-        if (DalamudServices.Condition[ConditionFlag.Fishing])
+        if (DalamudServices.Condition[ConditionFlag.InFlight])
+        {
+            FinishGuideDiscardPass();
+            return false;
+        }
+
+        // 钓鱼持竿态（含 PoleReady）服务器禁止丢弃背包物品：先退出钓鱼态并等待 Gathering 与动作硬直完全释放后再清理背包。
+        if (IsInFishingStance(GetFishingHandler()))
         {
             if (now >= nextDiscardActionAt)
             {
@@ -263,7 +282,11 @@ public sealed unsafe partial class AutoFish
             return true;
         }
 
-        if (DalamudServices.Condition.IsOccupiedInEvent)
+        var actionMgr = ActionManager.Instance();
+        if (DalamudServices.Condition[ConditionFlag.Gathering] ||
+            DalamudServices.Condition[ConditionFlag.Jumping] ||
+            DalamudServices.Condition.IsOccupiedInEvent ||
+            (actionMgr != null && actionMgr->AnimationLock > 0.05f))
             return true;
 
         var inv = InventoryManager.Instance();
@@ -287,6 +310,7 @@ public sealed unsafe partial class AutoFish
                 discardedStacksInPass++;
                 pendingDiscardSlot  = null;
                 discardCheckboxSent = false;
+                discardConfirmSent  = false;
                 nextDiscardActionAt = now + DISCARD_STEP_DELAY_MS;
                 return true;
             }
@@ -295,21 +319,37 @@ public sealed unsafe partial class AutoFish
             if (yesnoPtr != nint.Zero)
             {
                 var yesno = (AddonSelectYesno*)yesnoPtr.Address;
-                if (yesno != null &&
-                    yesno->AtkUnitBase.IsVisible &&
-                    ctx->BlockingAddonId == yesno->Id &&
-                    ctx->BlockedInventoryId == pending.Container &&
-                    ctx->BlockedInventorySlotId == pending.Slot &&
-                    ctx->DiscardDummyItem.GetBaseItemId() == pending.BaseItemID)
+                if (yesno != null && yesno->AtkUnitBase.IsVisible)
                 {
-                    SelectYesnoConfirmation.TryConfirmWithCheckbox(yesno, ref discardCheckboxSent);
+                    var matchesSpawned = pending.ConfirmAddonPtr != 0 &&
+                                         (nint)yesno == pending.ConfirmAddonPtr &&
+                                         yesno->Id == pending.ConfirmAddonID;
+                    var dummyItemID = ctx->DiscardDummyItem.ItemId;
+                    var dummyMatches = dummyItemID == 0 || (dummyItemID % 1_000_000u) == pending.BaseItemID;
+                    var matchesContext = ctx->BlockingAddonId == yesno->Id &&
+                                         ctx->BlockedInventoryId == pending.Container &&
+                                         ctx->BlockedInventorySlotId == pending.Slot &&
+                                         dummyMatches;
+                    var matchesDialog = ctx->DialogType == 1 && dummyMatches;
+                    var matchesPrompt = dummyMatches && IsDiscardPromptForItem(yesno, pending.BaseItemID);
+
+                    if (!discardConfirmSent &&
+                        (matchesSpawned || matchesContext || matchesDialog || matchesPrompt) &&
+                        SelectYesnoConfirmation.TryConfirmWithCheckbox(yesno, ref discardCheckboxSent))
+                    {
+                        discardConfirmSent = true;
+                    }
                 }
             }
 
             if (now - pending.RequestedAtMs >= DISCARD_SLOT_TIMEOUT_MS)
             {
+                var attempts = discardSlotAttempts.GetValueOrDefault((pending.Container, pending.Slot));
+                if (attempts >= DISCARD_MAX_ATTEMPTS_PER_SLOT)
+                    failedDiscardSlotsInSession.Add((pending.Container, pending.Slot, pending.BaseItemID));
                 pendingDiscardSlot  = null;
                 discardCheckboxSent = false;
+                discardConfirmSent  = false;
                 nextDiscardActionAt = now + DISCARD_STEP_DELAY_MS;
             }
             return true;
@@ -333,13 +373,34 @@ public sealed unsafe partial class AutoFish
         }
 
         var slotKey = (targetContainer, targetSlotIndex);
-        var attempts = discardSlotAttempts.GetValueOrDefault(slotKey) + 1;
-        discardSlotAttempts[slotKey] = attempts;
+        discardSlotAttempts[slotKey] = discardSlotAttempts.GetValueOrDefault(slotKey) + 1;
 
         var initialQty = targetSlotPtr->Quantity;
         discardCheckboxSent = false;
+        discardConfirmSent  = false;
         ctx->DiscardItem(targetSlotPtr, targetContainer, targetSlotIndex, agentInv->GetActiveAddonID(), -1);
-        pendingDiscardSlot = new PendingDiscardSlot(targetContainer, targetSlotIndex, baseID, initialQty, now);
+
+        nint confirmAddonPtr = 0;
+        ushort confirmAddonID = 0;
+        var spawnedYesnoPtr = DalamudServices.GameGUI.GetAddonByName(SELECT_YESNO_ADDON_NAME);
+        if (spawnedYesnoPtr != nint.Zero)
+        {
+            var spawnedYesno = (AddonSelectYesno*)spawnedYesnoPtr.Address;
+            if (spawnedYesno != null && spawnedYesno->AtkUnitBase.IsVisible)
+            {
+                confirmAddonPtr = (nint)spawnedYesno;
+                confirmAddonID  = spawnedYesno->Id;
+            }
+        }
+
+        pendingDiscardSlot = new PendingDiscardSlot(
+            targetContainer,
+            targetSlotIndex,
+            baseID,
+            initialQty,
+            now,
+            confirmAddonPtr,
+            confirmAddonID);
         return true;
     }
 
@@ -350,12 +411,7 @@ public sealed unsafe partial class AutoFish
         CancelGuideDiscardPass();
 
         if (discarded > 0)
-        {
-            DalamudServices.PluginLog.Information(
-                "[AutoFish] 笔记补全已自动丢弃 {Count} 组渔获（剩余空位 {FreeSlots}）",
-                discarded,
-                GetEmptyBagSlots());
-        }
+            DebugLog($"笔记补全已自动丢弃 {discarded} 组渔获（剩余空位 {GetEmptyBagSlots()}）");
 
         if (wasMidSession && isRunning)
         {
@@ -370,6 +426,22 @@ public sealed unsafe partial class AutoFish
     {
         var inv = InventoryManager.Instance();
         return inv != null && TryFindNextDiscardableGuideSlot(inv, out _, out _, out _, out _);
+    }
+
+    private static bool IsDiscardPromptForItem(AddonSelectYesno* yesno, uint baseItemID)
+    {
+        if (yesno == null || yesno->AtkValuesCount == 0 || baseItemID == 0 ||
+            !LuminaGetter.TryGetRow<Item>(baseItemID, out var itemRow) || itemRow.Name.IsEmpty)
+            return false;
+
+        var val = yesno->AtkValues[0];
+        if (val.Type is not (AtkValueType.String or AtkValueType.ManagedString or AtkValueType.ConstString) ||
+            !val.String.HasValue)
+            return false;
+
+        var prompt = GameUIHelper.NormalizePromptLine(new ReadOnlySeStringSpan(val.String.AsSpan()).ToString());
+        return !string.IsNullOrEmpty(prompt) &&
+               prompt.Contains(itemRow.Name.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
     private bool TryFindNextDiscardableGuideSlot
@@ -406,10 +478,12 @@ public sealed unsafe partial class AutoFish
                     continue;
 
                 var baseID = slot->GetBaseItemId();
-                if (baseID == 0 || !LuminaGetter.TryGetRow<Item>(baseID, out var item))
+                if (baseID == 0 ||
+                    failedDiscardSlotsInSession.Contains((containerType, s, baseID)) ||
+                    !LuminaGetter.TryGetRow<Item>(baseID, out var item))
                     continue;
 
-                var isSlotCollectable = slot->IsCollectable() || slot->SpiritbondOrCollectability > 0;
+                var isSlotCollectable = slot->IsCollectable();
                 var isUnlockable = DalamudServices.UnlockState.IsItemUnlockable(item);
                 var isProtected = ProtectedItemExclusions.IsDefaultItem(baseID);
                 var isCatalogBigFish = OmniFishCatalog.TryGet(baseID, out var catalogEntry) && catalogEntry.IsBigFish;

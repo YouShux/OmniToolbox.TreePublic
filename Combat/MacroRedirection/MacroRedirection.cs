@@ -40,8 +40,6 @@ public sealed unsafe partial class MacroRedirection(
             ["Feature.MacroRedirection.RangeCheck.Help"] = "Feature.MacroRedirection.RangeCheck.Help",
             ["Feature.MacroRedirection.DefaultCursorMouseover"] = "Feature.MacroRedirection.DefaultCursorMouseover",
             ["Feature.MacroRedirection.DefaultCursorMouseover.Help"] = "Feature.MacroRedirection.DefaultCursorMouseover.Help",
-            ["Feature.MacroRedirection.EnableMacroQueueing"] = "Feature.MacroRedirection.EnableMacroQueueing",
-            ["Feature.MacroRedirection.EnableMacroQueueing.Help"] = "Feature.MacroRedirection.EnableMacroQueueing.Help",
             ["Feature.MacroRedirection.Crosshair.Section"] = "Feature.MacroRedirection.Crosshair.Section",
             ["Feature.MacroRedirection.Crosshair.Draw"] = "Feature.MacroRedirection.Crosshair.Draw",
             ["Feature.MacroRedirection.Crosshair.Draw.Help"] = "Feature.MacroRedirection.Crosshair.Draw.Help",
@@ -153,7 +151,6 @@ public sealed unsafe partial class MacroRedirection(
         config.IgnoreErrors           = defaults.IgnoreErrors;
         config.RangeCheck             = defaults.RangeCheck;
         config.DefaultCursorMouseover = defaults.DefaultCursorMouseover;
-        config.EnableMacroQueueing    = defaults.EnableMacroQueueing;
         config.CrosshairX             = defaults.CrosshairX;
         config.CrosshairY             = defaults.CrosshairY;
         config.DrawCrosshair          = defaults.DrawCrosshair;
@@ -225,8 +222,6 @@ public sealed unsafe partial class MacroRedirection(
         public bool RangeCheck { get; set; } = true;
 
         public bool DefaultCursorMouseover { get; set; }
-
-        public bool EnableMacroQueueing { get; set; } = true;
 
         public int CrosshairX { get; set; }
 

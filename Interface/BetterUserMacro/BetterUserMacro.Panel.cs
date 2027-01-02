@@ -16,14 +16,19 @@ public sealed partial class BetterUserMacro
             using var itemSpacing = ImRaii.PushStyle(
                 ImGuiStyleVar.ItemSpacing,
                 new Vector2(Math.Clamp(style.ItemSpacing.X, 9f, 17f), style.ItemSpacing.Y));
+            var helpOffset = new Vector2(OmniControls.HelpIconSize().X + style.ItemSpacing.X, 0f);
             using var table = OmniControls.SettingsTable(
                 "##betterUserMacroSettings",
-                [OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.Tooltips")),
-             OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.LineNumbers")),
-             OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.DragSwap")),
-             OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.CustomIcons")) +
-             new Vector2(OmniControls.HelpIconSize().X + style.ItemSpacing.X, 0f)],
-                ["##c0", "##c1", "##c2", "##c3"], weights: [1f, 1f, 1f, 1.25f], columnsPerRow: 4);
+                [
+                    OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.Tooltips")),
+                    OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.LineNumbers")),
+                    OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.DragSwap")) + helpOffset,
+                    OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.CustomIcons")) + helpOffset,
+                    OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.EnableMacroQueueing")) + helpOffset
+                ],
+                ["##c0", "##c1", "##c2", "##c3"],
+                weights: [1f, 1f, 1f, 1.25f, 1f],
+                columnsPerRow: 4);
             if (!table)
             {
                 return false;
@@ -76,6 +81,14 @@ public sealed partial class BetterUserMacro
 
             OmniControls.SameLineOrWrap(OmniControls.HelpIconSize().X);
             OmniControls.HelpIcon(OmniLoc.Get("Feature.BetterUserMacro.CustomIcons.Help"));
+
+            ImGui.TableNextColumn();
+            var enableMacroQueueing = config.EnableMacroQueueing;
+            if (DrawCheckbox("Feature.BetterUserMacro.EnableMacroQueueing", "enableMacroQueueing", ref enableMacroQueueing))
+            {
+                config.EnableMacroQueueing = enableMacroQueueing;
+                changed                    = true;
+            }
 
             return changed;
         }

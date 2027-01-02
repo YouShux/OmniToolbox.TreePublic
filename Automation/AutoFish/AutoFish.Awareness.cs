@@ -80,6 +80,7 @@ public sealed unsafe partial class AutoFish
         awarenessStepStartedAt = now;
         awarenessNextActionAt  = now;
         statusText             = OmniLoc.Get(this, "Feature.AutoFish.ResettingAwareness");
+        DebugLog($"启动钓场警戒消除 hard={awarenessHardRequested} origin=({awarenessOriginPos.X:F1},{awarenessOriginPos.Y:F1},{awarenessOriginPos.Z:F1})");
     }
 
     private void InitializeAwarenessAndCollectableHooks(FeatureLifetime activation)
@@ -146,6 +147,7 @@ public sealed unsafe partial class AutoFish
 
                 awarenessPending       = true;
                 awarenessHardRequested |= isHard;
+                DebugLog($"收到钓场警戒提示 logId={logMessageID} hard={isHard}");
                 break;
         }
     }
@@ -177,10 +179,10 @@ public sealed unsafe partial class AutoFish
     {
         if (!isRunning || !config.WaitForWindow || !config.UseCollectablePrepHold)
             return false;
-        if (targetCatalogEntry is not { HasWindowRestriction: true, RequiresPredators: true })
+        if (targetCatalogEntry is not { HasEffectiveWindowRestriction: true, RequiresPredators: true })
             return false;
 
-        RefreshFishingWindow(Environment.TickCount64);
+        RefreshFishingWindow(Environment.TickCount64, force: true);
         if (currentWindowStatus.IsOpenNow)
             return false;
 
@@ -188,7 +190,8 @@ public sealed unsafe partial class AutoFish
         if (player is not null && HasStatus(player, AutoFishSolver.STATUS_FISHERS_INTUITION))
             return false;
 
-        return IsLastPredatorBeforeIntuition() && DoesFishSupportCollectable(activeGoalFishID);
+        return CanCompleteAllPredatorsWithYield(Math.Max(1, lastHookPredictedYield)) &&
+               DoesFishSupportCollectable(activeGoalFishID);
     }
 
     private bool ShouldAcceptCollectable()
@@ -196,17 +199,11 @@ public sealed unsafe partial class AutoFish
         if (isRunning && activeGoalFishID != 0 && activeGoalFishID != targetItemID)
             return false;
 
-        var player = DalamudServices.ObjectTable.LocalPlayer;
-        if (player is not null)
-        {
-            foreach (var status in player.StatusList)
-            {
-                if (status.StatusID == AutoFishSolver.STATUS_COLLECTORS_GLOVE)
-                    return true;
-            }
-        }
+        if (isRunning && targetItemID != 0 && IsItemAlwaysCollectable(targetItemID))
+            return true;
 
-        return targetCatalogEntry is { IsCollectable: true };
+        var player = DalamudServices.ObjectTable.LocalPlayer;
+        return player is not null && HasStatus(player, AutoFishSolver.STATUS_COLLECTORS_GLOVE);
     }
 
     private bool TryConfirmCollectableDialog(bool accept)
@@ -273,9 +270,9 @@ public sealed unsafe partial class AutoFish
             if (!awarenessPending)
                 return false;
 
-            // 处于钓鱼循环中时，由求解器结合鱼识爆发与咬钩阶段决定何时下发 TriggerAwarenessReset；
-            // 仅在已脱竿或硬警戒且未咬钩/提钩时直接启动消除流程。
-            var inFishing = DalamudServices.Condition[ConditionFlag.Fishing];
+            // 处于钓鱼持竿循环中时，由求解器结合鱼识爆发与咬钩阶段决定何时下发 TriggerAwarenessReset；
+            // 仅在已脱竿时直接启动消除流程。
+            var inFishing = IsInFishingStance(GetFishingHandler());
             if (inFishing)
                 return false;
 
@@ -297,7 +294,7 @@ public sealed unsafe partial class AutoFish
         switch (awarenessStep)
         {
             case FishAwarenessResetStep.QuittingFishing:
-                if (DalamudServices.Condition[ConditionFlag.Fishing])
+                if (IsInFishingStance(GetFishingHandler()))
                 {
                     if (now >= awarenessNextActionAt)
                     {
@@ -342,7 +339,7 @@ public sealed unsafe partial class AutoFish
                 return TickAwarenessShoreShift(player, now);
 
             case FishAwarenessResetStep.ShoreVerifyCast:
-                if (DalamudServices.Condition[ConditionFlag.Fishing])
+                if (IsInFishingStance(GetFishingHandler()))
                 {
                     // 成功入竿且超过 1.2s 未再收到 3516/5517 -> 换位消警戒完成
                     if (now - awarenessStepStartedAt >= 1_200)
@@ -473,7 +470,8 @@ public sealed unsafe partial class AutoFish
 
                 if (!isTeleportBusy())
                 {
-                    var ok = tryTeleportToNearest(targetTerritoryID, targetWaterCenter);
+                    var teleportRef = ResolveSpotTeleportReference(targetSpotID, targetTerritoryID, targetWaterCenter, config.CachedSpots);
+                    var ok = tryTeleportToNearest(targetTerritoryID, teleportRef);
                     awarenessStep            = FishAwarenessResetStep.None;
                     awarenessHardRequested   = false;
                     awarenessShoreShiftCount = 0;

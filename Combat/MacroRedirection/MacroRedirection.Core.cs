@@ -87,11 +87,6 @@ public sealed unsafe partial class MacroRedirection
             return hook.Original(actionManager, actionType, actionID, targetID, extraParam, mode, comboRouteID, outOptAreaTargeted);
         }
 
-        if ((uint)mode == 2 && config.EnableMacroQueueing)
-        {
-            mode = ActionManager.UseActionMode.None;
-        }
-
         var adjustedID = actionManager->GetAdjustedActionId(actionID);
         if (!LuminaGetter.TryGetRow<LuminaAction>(adjustedID, out var adjustedAction))
         {

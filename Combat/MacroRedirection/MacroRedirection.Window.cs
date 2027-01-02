@@ -1391,15 +1391,7 @@ public sealed unsafe partial class MacroRedirection : IEscapeClosableWindow
                 changed |= DrawCheckboxWithHelp("Feature.MacroRedirection.DefaultCursorMouseover", "Feature.MacroRedirection.DefaultCursorMouseover.Help", config.DefaultCursorMouseover, v => config.DefaultCursorMouseover = v);
 
                 ImGui.TableNextColumn();
-                changed |= DrawCheckboxWithHelp("Feature.MacroRedirection.EnableMacroQueueing", "Feature.MacroRedirection.EnableMacroQueueing.Help", config.EnableMacroQueueing, v => config.EnableMacroQueueing = v);
-
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
                 changed |= DrawCheckboxWithHelp("Feature.MacroRedirection.Crosshair.Draw", "Feature.MacroRedirection.Crosshair.Draw.Help", config.DrawCrosshair, v => config.DrawCrosshair = v);
-
-                ImGui.TableNextColumn();
-                ImGui.TableNextColumn();
-                ImGui.TableNextColumn();
             }
         }
 

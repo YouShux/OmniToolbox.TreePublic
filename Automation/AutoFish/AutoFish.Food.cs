@@ -9,30 +9,40 @@ namespace OmniToolbox.TreePublic;
 
 public sealed unsafe partial class AutoFish
 {
-    private const uint BASE_PARAM_GATHERING = 72;
-    private const uint ITEM_UI_CAT_MEAL     = 46;
+    private const uint BASE_PARAM_GATHERING  = 72;
+    private const uint BASE_PARAM_PERCEPTION = 73;
+    private const uint ITEM_UI_CAT_MEAL      = 46;
 
-    private readonly record struct GatheringFoodEntry
+    private readonly record struct FoodStatBonus
     (
-        uint   ItemID,
-        bool   CanBeHQ,
-        bool   IsRelative,
-        sbyte  ValueNQ,
-        short  MaxNQ,
-        sbyte  ValueHQ,
-        short  MaxHQ
+        bool  IsRelative,
+        sbyte ValueNQ,
+        short MaxNQ,
+        sbyte ValueHQ,
+        short MaxHQ
+    )
+    {
+        public bool HasBonus => ValueNQ > 0 || ValueHQ > 0;
+    }
+
+    private readonly record struct FishingFoodEntry
+    (
+        uint          ItemID,
+        bool          CanBeHQ,
+        FoodStatBonus Gathering,
+        FoodStatBonus Perception
     );
 
-    private static readonly List<GatheringFoodEntry>                            GatheringFoods        = [];
-    private static readonly Dictionary<uint, (GatheringFoodEntry Entry, bool HQ)> GatheringFoodByParam = [];
-    private static bool gatheringFoodIndexBuilt;
+    private static readonly List<FishingFoodEntry>                              FishingFoods       = [];
+    private static readonly Dictionary<uint, (FishingFoodEntry Entry, bool HQ)> FishingFoodByParam = [];
+    private static bool fishingFoodIndexBuilt;
 
-    private static void EnsureGatheringFoodIndex()
+    private static void EnsureFishingFoodIndex()
     {
-        if (gatheringFoodIndexBuilt)
+        if (fishingFoodIndexBuilt)
             return;
 
-        gatheringFoodIndexBuilt = true;
+        fishingFoodIndexBuilt = true;
         foreach (var item in LuminaGetter.Get<Item>())
         {
             if (item.ItemUICategory.RowId != ITEM_UI_CAT_MEAL || !item.ItemAction.IsValid)
@@ -47,55 +57,92 @@ public sealed unsafe partial class AutoFish
             if (!LuminaGetter.TryGetRow<ItemFood>(action.Data[1], out var food))
                 continue;
 
+            FoodStatBonus gatheringBonus = default;
+            FoodStatBonus perceptionBonus = default;
             for (var i = 0; i < food.Params.Count; i++)
             {
                 var p = food.Params[i];
-                if (p.BaseParam.RowId != BASE_PARAM_GATHERING)
-                    continue;
                 if (p.Value <= 0 && p.ValueHQ <= 0)
                     continue;
 
-                var entry = new GatheringFoodEntry(
-                    item.RowId,
-                    item.CanBeHq,
-                    p.IsRelative,
-                    p.Value,
-                    p.Max,
-                    p.ValueHQ,
-                    p.MaxHQ);
-                GatheringFoods.Add(entry);
+                if (p.BaseParam.RowId == BASE_PARAM_GATHERING)
+                    gatheringBonus = new FoodStatBonus(p.IsRelative, p.Value, p.Max, p.ValueHQ, p.MaxHQ);
+                else if (p.BaseParam.RowId == BASE_PARAM_PERCEPTION)
+                    perceptionBonus = new FoodStatBonus(p.IsRelative, p.Value, p.Max, p.ValueHQ, p.MaxHQ);
+            }
 
-                var nqParam = (uint)action.Data[1];
-                GatheringFoodByParam.TryAdd(nqParam, (entry, false));
-                if (item.CanBeHq && action.DataHQ.Count >= 2)
-                {
-                    var hqParam = (uint)action.DataHQ[1] + 10_000u;
-                    GatheringFoodByParam.TryAdd(hqParam, (entry, true));
-                }
+            if (!gatheringBonus.HasBonus && !perceptionBonus.HasBonus)
+                continue;
 
-                break;
+            var entry = new FishingFoodEntry(item.RowId, item.CanBeHq, gatheringBonus, perceptionBonus);
+            FishingFoods.Add(entry);
+
+            var nqParam = (uint)action.Data[1];
+            FishingFoodByParam.TryAdd(nqParam, (entry, false));
+            if (item.CanBeHq && action.DataHQ.Count >= 2)
+            {
+                var hqParam = (uint)action.DataHQ[1] + 10_000u;
+                FishingFoodByParam.TryAdd(hqParam, (entry, true));
             }
         }
     }
 
-    public bool CanMeetFishGathering(int minGathering, out int currentGathering)
+    public bool CanMeetFishGathering(int minGathering, out int maxReachableGathering) =>
+        CanMeetFishStats(minGathering, 0, out maxReachableGathering, out _, out _);
+
+    public bool CanMeetFishStats
+    (
+        int      minGathering,
+        int      minPerception,
+        out int  maxReachableGathering,
+        out int  maxReachablePerception,
+        out bool gatheringFailed
+    )
     {
-        currentGathering = 0;
-        if (minGathering <= 0 ||
+        maxReachableGathering  = 0;
+        maxReachablePerception = 0;
+        gatheringFailed        = false;
+
+        if ((minGathering <= 0 && minPerception <= 0) ||
             !DalamudServices.ClientState.IsLoggedIn ||
             !DalamudServices.PlayerState.IsLoaded ||
             DalamudServices.PlayerState.ClassJob.RowId != 18)
             return true;
 
-        currentGathering = ReadCurrentGathering();
-        if (currentGathering <= 0 || currentGathering >= minGathering)
+        var curGathering = ReadCurrentGathering();
+        var curPerception = ReadCurrentPerception();
+        maxReachableGathering  = curGathering;
+        maxReachablePerception = curPerception;
+
+        var gaOk = minGathering <= 0 || curGathering <= 0 || curGathering >= minGathering;
+        var peOk = minPerception <= 0 || curPerception <= 0 || curPerception >= minPerception;
+        if (gaOk && peOk)
             return true;
 
-        if (!config.AutoEatFood || DalamudServices.ObjectTable.LocalPlayer is not { } player)
-            return false;
+        if (config.AutoEatFood && DalamudServices.ObjectTable.LocalPlayer is { } player)
+        {
+            _ = HasActiveFishingFood(player, curGathering, curPerception, out var activeGaBonus, out var activePeBonus);
+            var foodID = FindBestOwnedFishingFood(
+                curGathering,
+                minGathering,
+                activeGaBonus,
+                curPerception,
+                minPerception,
+                activePeBonus,
+                out var bestReachableGa,
+                out var bestReachablePe);
 
-        _ = HasActiveGatheringFood(player, out var activeBonus);
-        return FindBestOwnedGatheringFood(currentGathering, minGathering, activeBonus) != 0;
+            if (bestReachableGa > maxReachableGathering)
+                maxReachableGathering = bestReachableGa;
+            if (bestReachablePe > maxReachablePerception)
+                maxReachablePerception = bestReachablePe;
+
+            if (foodID != 0)
+                return true;
+        }
+
+        gatheringFailed = minGathering > 0 && curGathering > 0 && maxReachableGathering < minGathering;
+        return false;
     }
 
     private static int ReadCurrentGathering()
@@ -104,20 +151,34 @@ public sealed unsafe partial class AutoFish
         return ps != null && ps->IsLoaded ? ps->Attributes[(int)BASE_PARAM_GATHERING] : 0;
     }
 
-    private static bool HasActiveGatheringFood(IPlayerCharacter player, out int activeGatheringBonus)
+    private static int ReadCurrentPerception()
     {
-        activeGatheringBonus = 0;
-        EnsureGatheringFoodIndex();
-        var currentGathering = ReadCurrentGathering();
+        var ps = PlayerState.Instance();
+        return ps != null && ps->IsLoaded ? ps->Attributes[(int)BASE_PARAM_PERCEPTION] : 0;
+    }
+
+    private static bool HasActiveFishingFood
+    (
+        IPlayerCharacter player,
+        int              currentGathering,
+        int              currentPerception,
+        out int          activeGatheringBonus,
+        out int          activePerceptionBonus
+    )
+    {
+        activeGatheringBonus  = 0;
+        activePerceptionBonus = 0;
+        EnsureFishingFoodIndex();
 
         foreach (var status in player.StatusList)
         {
             if (status.StatusID != AutoFishSolver.STATUS_WELL_FED)
                 continue;
 
-            if (GatheringFoodByParam.TryGetValue(status.Param, out var match))
+            if (FishingFoodByParam.TryGetValue(status.Param, out var match))
             {
-                activeGatheringBonus = ComputeFoodGatheringGain(match.Entry, match.HQ, currentGathering, alreadyIncluded: true);
+                activeGatheringBonus  = ComputeFoodStatGain(match.Entry.Gathering, match.HQ, currentGathering, alreadyIncluded: true);
+                activePerceptionBonus = ComputeFoodStatGain(match.Entry.Perception, match.HQ, currentPerception, alreadyIncluded: true);
                 return true;
             }
         }
@@ -125,68 +186,92 @@ public sealed unsafe partial class AutoFish
         return false;
     }
 
-    private static uint FindBestOwnedGatheringFood(int currentGathering, int requiredGathering, int activeFoodBonus)
+    private static uint FindBestOwnedFishingFood
+    (
+        int     currentGathering,
+        int     requiredGathering,
+        int     activeGatheringBonus,
+        int     currentPerception,
+        int     requiredPerception,
+        int     activePerceptionBonus,
+        out int bestReachableGathering,
+        out int bestReachablePerception
+    )
     {
-        if (requiredGathering <= 0 || currentGathering <= 0 || currentGathering >= requiredGathering)
+        bestReachableGathering  = currentGathering;
+        bestReachablePerception = currentPerception;
+
+        var needGa = requiredGathering > 0 && currentGathering > 0 && currentGathering < requiredGathering;
+        var needPe = requiredPerception > 0 && currentPerception > 0 && currentPerception < requiredPerception;
+        if (!needGa && !needPe)
             return 0;
 
         var inv = InventoryManager.Instance();
         if (inv == null)
             return 0;
 
-        EnsureGatheringFoodIndex();
-        var baseGathering = Math.Max(0, currentGathering - Math.Max(0, activeFoodBonus));
+        EnsureFishingFoodIndex();
+        var baseGathering = Math.Max(0, currentGathering - Math.Max(0, activeGatheringBonus));
+        var basePerception = Math.Max(0, currentPerception - Math.Max(0, activePerceptionBonus));
 
+        var maxReachableGa = currentGathering;
+        var maxReachablePe = currentPerception;
         uint bestSufficientRawID = 0;
-        var bestSufficientGain = int.MaxValue;
-        uint bestFallbackRawID = 0;
-        var bestFallbackGain = 0;
+        var bestSufficientExcess = int.MaxValue;
 
-        void Consider(GatheringFoodEntry entry, bool isHQ)
+        void Consider(FishingFoodEntry entry, bool isHQ)
         {
             if (inv->GetInventoryItemCount(entry.ItemID, isHq: isHQ) <= 0)
                 return;
 
-            var gain = ComputeFoodGatheringGain(entry, isHQ, baseGathering, alreadyIncluded: false);
-            var resulting = baseGathering + gain;
-            if (resulting <= currentGathering)
+            var gainGa = ComputeFoodStatGain(entry.Gathering, isHQ, baseGathering, alreadyIncluded: false);
+            var gainPe = ComputeFoodStatGain(entry.Perception, isHQ, basePerception, alreadyIncluded: false);
+            var resGa = baseGathering + gainGa;
+            var resPe = basePerception + gainPe;
+
+            if (resGa > maxReachableGa)
+                maxReachableGa = resGa;
+            if (resPe > maxReachablePe)
+                maxReachablePe = resPe;
+
+            if (resGa <= currentGathering && resPe <= currentPerception)
                 return;
 
-            var rawID = isHQ ? entry.ItemID + 1_000_000u : entry.ItemID;
-            if (resulting >= requiredGathering)
+            var gaSatisfied = requiredGathering <= 0 || currentGathering <= 0 || resGa >= requiredGathering;
+            var peSatisfied = requiredPerception <= 0 || currentPerception <= 0 || resPe >= requiredPerception;
+            if (!gaSatisfied || !peSatisfied)
+                return;
+
+            var excess = Math.Max(0, resGa - Math.Max(requiredGathering, baseGathering)) +
+                         Math.Max(0, resPe - Math.Max(requiredPerception, basePerception));
+            if (excess < bestSufficientExcess)
             {
-                if (gain < bestSufficientGain)
-                {
-                    bestSufficientGain  = gain;
-                    bestSufficientRawID = rawID;
-                }
-            }
-            else if (gain > bestFallbackGain)
-            {
-                bestFallbackGain  = gain;
-                bestFallbackRawID = rawID;
+                bestSufficientExcess = excess;
+                bestSufficientRawID  = isHQ ? entry.ItemID + 1_000_000u : entry.ItemID;
             }
         }
 
-        for (var i = 0; i < GatheringFoods.Count; i++)
+        for (var i = 0; i < FishingFoods.Count; i++)
         {
-            var entry = GatheringFoods[i];
+            var entry = FishingFoods[i];
             Consider(entry, isHQ: false);
             if (entry.CanBeHQ)
                 Consider(entry, isHQ: true);
         }
 
-        return bestSufficientRawID != 0 ? bestSufficientRawID : bestFallbackRawID;
+        bestReachableGathering  = maxReachableGa;
+        bestReachablePerception = maxReachablePe;
+        return bestSufficientRawID;
     }
 
-    private static int ComputeFoodGatheringGain(GatheringFoodEntry entry, bool isHQ, int stat, bool alreadyIncluded)
+    private static int ComputeFoodStatGain(FoodStatBonus bonus, bool isHQ, int stat, bool alreadyIncluded)
     {
-        var val = isHQ ? entry.ValueHQ : entry.ValueNQ;
-        var max = isHQ ? entry.MaxHQ : entry.MaxNQ;
+        var val = isHQ ? bonus.ValueHQ : bonus.ValueNQ;
+        var max = isHQ ? bonus.MaxHQ : bonus.MaxNQ;
         if (val <= 0)
             return 0;
 
-        if (!entry.IsRelative)
+        if (!bonus.IsRelative)
             return val;
 
         if (alreadyIncluded)

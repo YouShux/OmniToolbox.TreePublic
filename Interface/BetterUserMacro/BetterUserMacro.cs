@@ -4,6 +4,8 @@ using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.System.String;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
@@ -40,6 +42,8 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
             ["Feature.BetterUserMacro.CustomIcons.Help"] = "Feature.BetterUserMacro.CustomIcons.Help",
             ["Feature.BetterUserMacro.DragSwap"] = "Feature.BetterUserMacro.DragSwap",
             ["Feature.BetterUserMacro.DragSwap.Help"] = "Feature.BetterUserMacro.DragSwap.Help",
+            ["Feature.BetterUserMacro.EnableMacroQueueing"] = "Feature.BetterUserMacro.EnableMacroQueueing",
+            ["Feature.BetterUserMacro.EnableMacroQueueing.Help"] = "Feature.BetterUserMacro.EnableMacroQueueing.Help",
             ["Feature.BetterUserMacro.LineNumbers"] = "Feature.BetterUserMacro.LineNumbers",
             ["Feature.BetterUserMacro.LineNumbers.Help"] = "Feature.BetterUserMacro.LineNumbers.Help",
             ["Feature.BetterUserMacro.Tooltips"] = "Feature.BetterUserMacro.Tooltips",
@@ -51,9 +55,11 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
     private readonly List<TextNode>                                lineNumberNodes  = new(MACRO_LINE_COUNT);
     private readonly MacroDropTarget?[]                            macroDropTargets = new MacroDropTarget?[(int)MACRO_SLOTS_PER_PAGE];
     private readonly Dictionary<string, uint>                      actionCache      = new(StringComparer.OrdinalIgnoreCase);
-    private Hook<AddonActionBarBase.Delegates.ShowTooltip>?        ShowTooltipHook;
-    private Hook<AtkDragDropManager.Delegates.Drop>?               MacroDropHook;
-    private Hook<RaptureMacroModule.Delegates.SetSavePendingFlag>? MacroSaveHook;
+    private Hook<AddonActionBarBase.Delegates.ShowTooltip>?                      ShowTooltipHook;
+    private Hook<AtkDragDropManager.Delegates.Drop>?                             MacroDropHook;
+    private Hook<RaptureMacroModule.Delegates.SetSavePendingFlag>?               MacroSaveHook;
+    private Hook<RaptureHotbarModule.Delegates.DeleteMacroSlots>?                DeleteMacroSlotsHook;
+    private Hook<AtkModuleInterface.AtkEventInterface.Delegates.ReceiveEvent>?   MacroAgentReceiveEventHook;
     private delegate InputCallbackResult MacroInputCallbackDelegate
     (
         AtkUnitBase*      addon,
@@ -63,15 +69,12 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         int               eventKind
     );
     private Hook<MacroInputCallbackDelegate>? MacroInputCallbackHook;
-    private bool                              macroIconsDirty        = true;
+    private bool                              macroIconsDirty = true;
     private AddonMacro*                       lineNumberAddon;
     private bool                              macroInputRepositioned;
     private nint                              macroDropAddonAddress;
-    private MacroSlot                         pendingSource;
-    private MacroSlot                         pendingTarget;
-    private uint                              pendingSourceIcon;
-    private uint                              pendingTargetIcon;
-    private int                               pendingRefreshFrames;
+    private uint                              focusMacroRefreshIndex = MACRO_SLOTS_PER_PAGE;
+    private int                               suppressHotbarMacroDeleteDepth;
     private long                              macroScanRetryUntil;
 
     protected override void OnStart(FeatureLifetime activation)
@@ -79,13 +82,21 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         var lifetime = Activation;
         lifetime.Add(() =>
         {
-            ShowTooltipHook = null;
-            MacroDropHook   = null;
-            MacroSaveHook   = null;
+            ShowTooltipHook      = null;
+            MacroDropHook        = null;
+            MacroSaveHook        = null;
+            DeleteMacroSlotsHook = null;
+            MacroAgentReceiveEventHook?.Dispose();
+            MacroAgentReceiveEventHook = null;
             MacroInputCallbackHook?.Dispose();
-            MacroInputCallbackHook = null;
+            MacroInputCallbackHook         = null;
+            suppressHotbarMacroDeleteDepth = 0;
         });
-        lifetime.OnStopping(() => MacroInputCallbackHook?.Disable());
+        lifetime.OnStopping(() =>
+        {
+            MacroAgentReceiveEventHook?.Disable();
+            MacroInputCallbackHook?.Disable();
+        });
         ShowTooltipHook = DalamudServices.Hook.HookFromAddress<AddonActionBarBase.Delegates.ShowTooltip>(
             AddonActionBarBase.MemberFunctionPointers.ShowTooltip,
             OnShowTooltip);
@@ -104,6 +115,13 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         lifetime.Add(MacroSaveHook.Dispose);
         lifetime.OnStopping(MacroSaveHook.Disable);
         MacroSaveHook.Enable();
+        DeleteMacroSlotsHook = DalamudServices.Hook.HookFromAddress<RaptureHotbarModule.Delegates.DeleteMacroSlots>(
+            RaptureHotbarModule.MemberFunctionPointers.DeleteMacroSlots,
+            OnDeleteMacroSlots);
+        lifetime.Add(DeleteMacroSlotsHook.Dispose);
+        lifetime.OnStopping(DeleteMacroSlotsHook.Disable);
+        DeleteMacroSlotsHook.Enable();
+        EnsureMacroAgentHook();
         macroIconsDirty     = true;
         macroScanRetryUntil = Environment.TickCount64 + 30_000;
 
@@ -124,6 +142,12 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         addonEvents.Register(AddonEvent.PreRefresh, "Macro", OnMacroPreRefresh);
         addonEvents.Register(AddonEvent.PostRefresh, "Macro", OnMacroRefresh);
         addonEvents.Register(AddonEvent.PostRequestedUpdate, "Macro", OnMacroRefresh);
+
+        lifetime.OnStopping(() => UseActionManager.Instance().Unreg(OnPreUseAction));
+        if (!UseActionManager.Instance().RegPreUseAction(OnPreUseAction))
+        {
+            throw new InvalidOperationException("Better user macro action queue registration failed.");
+        }
 
         if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate, 250))
         {
@@ -179,31 +203,38 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
 
     private void OnFrameworkUpdate(IFramework _)
     {
-        if (Activation.IsStopping)
-            return;
-
-        if ((!config.CustomIcons || !macroIconsDirty) && pendingRefreshFrames <= 0)
-            return;
-        if (DalamudServices.Condition.IsBetweenAreas)
+        if (Activation.IsStopping || !config.CustomIcons || !macroIconsDirty || DalamudServices.Condition.IsBetweenAreas)
         {
             return;
         }
 
-        if (config.CustomIcons && macroIconsDirty)
+        if (ScanAllMacroCustomIcons() || Environment.TickCount64 >= macroScanRetryUntil)
         {
-            if (ScanAllMacroCustomIcons() || Environment.TickCount64 >= macroScanRetryUntil)
-                macroIconsDirty = false;
+            macroIconsDirty = false;
+        }
+    }
+
+    private void OnPreUseAction
+    (
+        ref bool                        isPrevented,
+        ref ActionType                  actionType,
+        ref uint                        actionID,
+        ref ulong                       targetID,
+        ref uint                        extraParam,
+        ref ActionManager.UseActionMode queueState,
+        ref uint                        comboRouteID
+    )
+    {
+        if (isPrevented ||
+            Activation.IsStopping ||
+            !config.EnableMacroQueueing ||
+            actionType != ActionType.Action ||
+            queueState != ActionManager.UseActionMode.Macro)
+        {
+            return;
         }
 
-        if (pendingRefreshFrames <= 0)
-            return;
-        if (!AddonHelper.TryGetByName("Macro", out AddonMacro* addon) || !IsMacroAddonVisible(addon))
-        {
-            pendingRefreshFrames = 0;
-            return;
-        }
-
-        RefreshPendingMacroSwap(addon);
+        queueState = ActionManager.UseActionMode.None;
     }
 
     private void OnShowTooltip
@@ -377,6 +408,7 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         if (Activation.IsStopping)
             return;
 
+        EnsureMacroAgentHook();
         EnsureMacroLineNumbers(addon);
         EnsureMacroDropTargets(addon);
         var input = (AtkComponentTextInput*)addon->GetComponentByNodeId(119);
@@ -400,8 +432,24 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
     private void OnMacroPreRefresh
     (
         AddonEvent _,
-        AddonArgs  unusedArgs
-    ) => ClearMacroDropTargets();
+        AddonArgs  args
+    )
+    {
+        ClearMacroDropTargets();
+        if (focusMacroRefreshIndex < MACRO_SLOTS_PER_PAGE &&
+            args is AddonRefreshArgs { AtkValueCount: >= 17, AtkValues: not 0 } refreshArgs)
+        {
+            var values = (AtkValue*)refreshArgs.AtkValues;
+            if (values[0].Type is AtkValueType.Int or AtkValueType.UInt &&
+                values[0].Int == 1 &&
+                values[4].Type is AtkValueType.Int or AtkValueType.UInt &&
+                (uint)values[4].Int == focusMacroRefreshIndex)
+            {
+                // AddonMacro::OnRefresh (0x1412D93E0) 仅在 17 参数刷新包 values[0] == 4 时同步白色选中框、预览图标与底栏序号。
+                values[0].Int = 4;
+            }
+        }
+    }
 
     private void OnMacroFinalize
     (
@@ -552,150 +600,63 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         bool                          canNotAccept
     )
     {
-        if (data is not null && data->DragDropInterface is not null &&
-            data->DragDropInterface->DragDropType == DragDropType.Macro)
+        var sourceInterface = GetSourceDragDropInterface(manager, data);
+        if (sourceInterface is not null && sourceInterface->DragDropType == DragDropType.Macro)
         {
             macroIconsDirty = true;
         }
 
         var addon = AddonHelper.GetByName<AddonMacro>("Macro");
-        var source = default(MacroSlot);
-        var target = default(MacroSlot);
-        var targetResolved = addon is not null &&
-                             data is not null &&
-                             TryGetMacroSlot(addon, data->DragDropInterface, out source) &&
-                             TryGetMacroDropTarget(addon, data, targetNode, source.Set, out target);
-
-        if (Activation.IsStopping || !config.DragSwap || !targetResolved || !TrySwapMacro(manager, addon, source, target))
+        if (Activation.IsStopping ||
+            !config.DragSwap ||
+            !TryResolveMacroDropSlots(addon, sourceInterface, data, targetNode, out var sourceIndex, out var targetIndex) ||
+            !TryMoveOrSwapMacro(manager, addon, sourceIndex, targetIndex))
         {
             MacroDropHook!.Original(manager, data, targetNode, acceptedType, canNotAccept);
-            return;
         }
-
-        ClearMacroDragDropTransientState(addon, source);
-        ClearMacroDragDropTransientState(addon, target);
     }
 
-    private static bool TryGetMacroSlot
+    private static AtkDragDropInterface* GetSourceDragDropInterface
     (
-        AddonMacro*           addon,
-        AtkDragDropInterface* dragDropInterface,
-        out MacroSlot         slot
+        AtkDragDropManager*           manager,
+        AtkEventData.AtkDragDropData* data
     )
     {
-        slot = default;
-        if (addon is null || dragDropInterface is null)
+        // AtkDragDropManager (0x140643950 / 0x140643CF0): data->DragDropInterface 指向浮动预览组件 DragDropS，
+        // 真实拖拽源接口保存在 manager->DragDrop1 (+0x98) 与 manager->DragDrop2 (+0xA0)。
+        if (manager is not null)
         {
-            return false;
-        }
-
-        var payload = dragDropInterface->GetPayloadContainer();
-        if (dragDropInterface->DragDropType == DragDropType.Macro &&
-            payload is not null &&
-            payload->Int1 is >= 0 and < (int)MACRO_PAGE_COUNT &&
-            payload->Int2 is >= 0 and < (int)MACRO_SLOTS_PER_PAGE)
-        {
-            slot = new((uint)payload->Int1, (uint)payload->Int2);
-            return true;
-        }
-
-        var set = GetCurrentMacroSet();
-        if (set >= MACRO_PAGE_COUNT)
-        {
-            return false;
-        }
-
-        for (var index = 0u; index < MACRO_SLOTS_PER_PAGE; index++)
-        {
-            var dragDrop = addon->DragDropComponent[(int)index].Value;
-            if (dragDrop is null || &dragDrop->AtkDragDropInterface != dragDropInterface)
+            if (manager->DragDrop1 is not null)
             {
-                continue;
+                return manager->DragDrop1;
             }
 
-            slot = new(set, index);
-            return true;
+            if (manager->DragDrop2 is not null)
+            {
+                return manager->DragDrop2;
+            }
         }
 
-        if (dragDropInterface->DragDropType != DragDropType.Macro)
-        {
-            return false;
-        }
-
-        if (payload is null)
-        {
-            return false;
-        }
-
-        if (payload->Int2 is >= 0 and < (int)MACRO_SLOTS_PER_PAGE)
-        {
-            slot = new(set, (uint)payload->Int2);
-            return true;
-        }
-
-        if (dragDropInterface->DragDropReferenceIndex is >= 0 and < (short)MACRO_SLOTS_PER_PAGE)
-        {
-            slot = new(set, (uint)dragDropInterface->DragDropReferenceIndex);
-            return true;
-        }
-
-        return false;
+        return data is null ? null : data->DragDropInterface;
     }
 
-    private static bool TryGetMacroDropTarget
+    private static bool TryResolveMacroDropSlots
     (
         AddonMacro*                   addon,
+        AtkDragDropInterface*         sourceInterface,
         AtkEventData.AtkDragDropData* data,
         AtkComponentNode*             targetNode,
-        uint                          set,
-        out MacroSlot                 slot
+        out uint                      sourceIndex,
+        out uint                      targetIndex
     )
     {
-        if (set >= MACRO_PAGE_COUNT)
-        {
-            slot = default;
-            return false;
-        }
-
-        if (TryGetMacroSlot(addon, targetNode, set, out slot))
-        {
-            return true;
-        }
-
-        var mouse = ImGui.GetIO().MousePos;
-        var mouseX = (short)Math.Clamp(mouse.X, short.MinValue, short.MaxValue);
-        var mouseY = (short)Math.Clamp(mouse.Y, short.MinValue, short.MaxValue);
-        for (var index = 0u; index < MACRO_SLOTS_PER_PAGE; index++)
-        {
-            var dragDrop = addon->DragDropComponent[(int)index].Value;
-            if (dragDrop is null || dragDrop->OwnerNode is null)
-            {
-                continue;
-            }
-
-            var node = &dragDrop->OwnerNode->AtkResNode;
-            if (!node->CheckCollisionAtCoords(mouseX, mouseY, true))
-            {
-                continue;
-            }
-
-            slot = new(set, index);
-            return true;
-        }
-
-        return TryGetMacroSlot(addon, data->ComponentNode, set, out slot);
-    }
-
-    private static bool TryGetMacroSlot
-    (
-        AddonMacro*       addon,
-        AtkComponentNode* componentNode,
-        uint              set,
-        out MacroSlot     slot
-    )
-    {
-        slot = default;
-        if (addon is null || componentNode is null)
+        sourceIndex = MACRO_SLOTS_PER_PAGE;
+        targetIndex = MACRO_SLOTS_PER_PAGE;
+        var hitNode = data is null ? null : (AtkResNode*)data->ComponentNode;
+        if (!IsMacroAddonVisible(addon) ||
+            sourceInterface is null ||
+            sourceInterface->DragDropType != DragDropType.Macro ||
+            (targetNode is null && hitNode is null))
         {
             return false;
         }
@@ -703,125 +664,150 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         for (var index = 0u; index < MACRO_SLOTS_PER_PAGE; index++)
         {
             var dragDrop = addon->DragDropComponent[(int)index].Value;
-            if (dragDrop is null || dragDrop->OwnerNode != componentNode)
+            if (dragDrop is null)
             {
                 continue;
             }
 
-            slot = new(set, index);
-            return true;
+            if (&dragDrop->AtkDragDropInterface == sourceInterface)
+            {
+                sourceIndex = index;
+            }
+
+            if ((targetNode is not null &&
+                 (dragDrop->OwnerNode == targetNode || dragDrop->AtkDragDropInterface.ActiveNode == (AtkResNode*)targetNode)) ||
+                (hitNode is not null &&
+                 (dragDrop->OwnerNode == (AtkComponentNode*)hitNode || dragDrop->AtkDragDropInterface.ActiveNode == hitNode)))
+            {
+                targetIndex = index;
+            }
         }
 
-        return false;
+        if (sourceIndex >= MACRO_SLOTS_PER_PAGE && sourceInterface->ComponentNode is not null)
+        {
+            for (var index = 0u; index < MACRO_SLOTS_PER_PAGE; index++)
+            {
+                var dragDrop = addon->DragDropComponent[(int)index].Value;
+                if (dragDrop is not null && dragDrop->OwnerNode == sourceInterface->ComponentNode)
+                {
+                    sourceIndex = index;
+                    break;
+                }
+            }
+        }
+
+        return sourceIndex < MACRO_SLOTS_PER_PAGE &&
+               targetIndex < MACRO_SLOTS_PER_PAGE &&
+               sourceIndex != targetIndex;
     }
 
-    private bool TrySwapMacro
+    private bool TryMoveOrSwapMacro
     (
         AtkDragDropManager* manager,
         AddonMacro*         addon,
-        MacroSlot           source,
-        MacroSlot           target
+        uint                sourceIndex,
+        uint                targetIndex
     )
     {
-        if (source == target || source.Set >= MACRO_PAGE_COUNT || target.Set >= MACRO_PAGE_COUNT ||
-            source.Index >= MACRO_SLOTS_PER_PAGE || target.Index >= MACRO_SLOTS_PER_PAGE)
+        var shellModule = RaptureShellModule.Instance();
+        if (shellModule is not null && shellModule->MacroLocked)
         {
             return false;
         }
-
-        var sourceIcon = GetCurrentMacroSlotIcon(addon, source);
-        var targetIcon = GetCurrentMacroSlotIcon(addon, target);
-        if (!SwapMacroData(source, target))
-        {
-            return false;
-        }
-
-        manager->CancelDragDrop(allowSoundEffect: false, suppressFlyBack: true);
-        ReloadMacroSlot(source.Set, source.Index);
-        ReloadMacroSlot(target.Set, target.Index);
-        var refreshedSourceIcon = GetMacroDisplayIcon(addon, source, false);
-        var refreshedTargetIcon = GetMacroDisplayIcon(addon, target, false);
-        RefreshMacroAddonSlot(addon, source.Set, source.Index, refreshedSourceIcon > 0 ? refreshedSourceIcon : targetIcon);
-        RefreshMacroAddonSlot(addon, target.Set, target.Index, refreshedTargetIcon > 0 ? refreshedTargetIcon : sourceIcon);
-        QueuePendingMacroRefresh(source, target, targetIcon, sourceIcon);
 
         var agent = AgentMacro.Instance();
-        if (agent is not null && (agent->SelectedMacroSet != target.Set || agent->SelectedMacroIndex != target.Index))
-        {
-            agent->OpenMacro(target.Set, target.Index);
-        }
-
-        return true;
-    }
-
-    private static bool SwapMacroData
-    (
-        MacroSlot sourceSlot,
-        MacroSlot targetSlot
-    )
-    {
         var macroModule = RaptureMacroModule.Instance();
-        if (macroModule is null)
+        if (agent is null || macroModule is null)
         {
             return false;
         }
 
-        var source = macroModule->GetMacro(sourceSlot.Set, sourceSlot.Index);
-        var target = macroModule->GetMacro(targetSlot.Set, targetSlot.Index);
+        var set = agent->SelectedMacroSet;
+        if (set >= MACRO_PAGE_COUNT)
+        {
+            return false;
+        }
+
+        var source = macroModule->GetMacro(set, sourceIndex);
+        var target = macroModule->GetMacro(set, targetIndex);
         if (source is null || target is null || !source->IsNotEmpty())
         {
             return false;
         }
 
-        var sourceSnapshot = MacroSnapshot.Capture(source);
-        var targetSnapshot = MacroSnapshot.Capture(target);
-        sourceSnapshot.WriteTo(target);
-        targetSnapshot.WriteTo(source);
-
-        macroModule->SetSavePendingFlag(true, sourceSlot.Set);
-        if (targetSlot.Set != sourceSlot.Set)
+        var targetWasEmpty = !target->IsNotEmpty();
+        if (!targetWasEmpty)
         {
-            macroModule->SetSavePendingFlag(true, targetSlot.Set);
+            SwapMacro(source, target);
+        }
+        else
+        {
+            target->Copy(source);
+            source->Clear();
+        }
+
+        var sourceCustomIcon = 0u;
+        var targetCustomIcon = 0u;
+        if (config.CustomIcons)
+        {
+            if (source->IsNotEmpty() && TryFindMacroCustomIcon(source, out sourceCustomIcon))
+            {
+                source->SetIcon(sourceCustomIcon);
+            }
+
+            if (TryFindMacroCustomIcon(target, out targetCustomIcon))
+            {
+                target->SetIcon(targetCustomIcon);
+            }
+        }
+
+        macroModule->SetSavePendingFlag(true, set);
+        if (targetWasEmpty)
+        {
+            MigrateMacroBindingsToEmptySlot(set, sourceIndex, targetIndex);
+        }
+
+        manager->CancelDragDrop(allowSoundEffect: false, suppressFlyBack: true);
+        ReloadMacroSlots(set, sourceIndex, targetIndex);
+
+        // 通过 AgentMacro 原生单槽位刷新同步起止槽位（含空槽锁定标记、底字序号、图标亮度与编辑器焦点）。
+        agent->OpenMacro(set, sourceIndex);
+        focusMacroRefreshIndex = targetIndex;
+        try
+        {
+            agent->OpenMacro(set, targetIndex);
+        }
+        finally
+        {
+            focusMacroRefreshIndex = MACRO_SLOTS_PER_PAGE;
+        }
+
+        if (sourceCustomIcon > 0)
+        {
+            ApplyCustomAddonSlotIcon(addon, set, sourceIndex, sourceCustomIcon);
+        }
+
+        if (targetCustomIcon > 0)
+        {
+            ApplyCustomAddonSlotIcon(addon, set, targetIndex, targetCustomIcon);
         }
 
         return true;
     }
 
-    private void QueuePendingMacroRefresh
+    private static void SwapMacro
     (
-        MacroSlot source,
-        MacroSlot target,
-        uint      sourceIcon,
-        uint      targetIcon
+        RaptureMacroModule.Macro* first,
+        RaptureMacroModule.Macro* second
     )
     {
-        pendingSource        = source;
-        pendingTarget        = target;
-        pendingSourceIcon    = sourceIcon;
-        pendingTargetIcon    = targetIcon;
-        pendingRefreshFrames = 30;
-    }
-
-    private void RefreshPendingMacroSwap(AddonMacro* addon)
-    {
-        if (pendingRefreshFrames <= 0)
+        (first->IconId, second->IconId)                 = (second->IconId, first->IconId);
+        (first->MacroIconRowId, second->MacroIconRowId) = (second->MacroIconRowId, first->MacroIconRowId);
+        Utf8String.Swap(ref first->Name, ref second->Name);
+        for (var index = 0; index < MACRO_LINE_COUNT; index++)
         {
-            return;
+            Utf8String.Swap(ref first->Lines[index], ref second->Lines[index]);
         }
-
-        var sourceIcon = GetMacroDisplayIcon(addon, pendingSource, false);
-        var targetIcon = GetMacroDisplayIcon(addon, pendingTarget, false);
-        RefreshMacroAddonSlot(
-            addon,
-            pendingSource.Set,
-            pendingSource.Index,
-            sourceIcon > 0 ? sourceIcon : pendingSourceIcon);
-        RefreshMacroAddonSlot(
-            addon,
-            pendingTarget.Set,
-            pendingTarget.Index,
-            targetIcon > 0 ? targetIcon : pendingTargetIcon);
-        pendingRefreshFrames--;
     }
 
     private void ScanSelectedMacroEditorIcon()
@@ -834,13 +820,18 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         var macroModule = RaptureMacroModule.Instance();
         var macro = macroModule is null ? null : macroModule->GetMacro(set, index);
         if (macroModule is null || macro is null ||
-            !Parser.TryFindCustomIcon(agent->RawMacroString.AsSpan(), out var iconID) ||
-            macro->IconId == iconID)
+            !Parser.TryFindCustomIcon(agent->RawMacroString.AsSpan(), out var iconID))
         {
             return;
         }
 
-        ApplyMacroIcon(agent, addon, macroModule, macro, set, index, iconID);
+        if (macro->IconId != iconID)
+        {
+            ApplyMacroIcon(agent, addon, macroModule, macro, set, index, iconID);
+            return;
+        }
+
+        ApplyCustomAddonSlotIcon(addon, set, index, iconID);
     }
 
     private void OnConditionChanged
@@ -859,8 +850,158 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
 
     private void OnLogin()
     {
+        EnsureMacroAgentHook();
         macroIconsDirty     = true;
         macroScanRetryUntil = Environment.TickCount64 + 30_000;
+    }
+
+    private void EnsureMacroAgentHook()
+    {
+        if (MacroAgentReceiveEventHook is not null || Activation.IsStopping)
+        {
+            return;
+        }
+
+        var agent = (AgentInterface*)AgentMacro.Instance();
+        if (agent is null || agent->VirtualTable is null || agent->VirtualTable->ReceiveEvent is null)
+        {
+            return;
+        }
+
+        MacroAgentReceiveEventHook = DalamudServices.Hook.HookFromAddress<AtkModuleInterface.AtkEventInterface.Delegates.ReceiveEvent>(
+            (nint)agent->VirtualTable->ReceiveEvent,
+            OnMacroAgentReceiveEvent);
+        MacroAgentReceiveEventHook.Enable();
+    }
+
+    private void OnDeleteMacroSlots
+    (
+        RaptureHotbarModule* hotbarModule,
+        byte                 macroSet,
+        byte                 macroIndex
+    )
+    {
+        if (suppressHotbarMacroDeleteDepth > 0)
+        {
+            return;
+        }
+
+        DeleteMacroSlotsHook!.Original(hotbarModule, macroSet, macroIndex);
+    }
+
+    private AtkValue* OnMacroAgentReceiveEvent
+    (
+        AtkModuleInterface.AtkEventInterface* thisPtr,
+        AtkValue*                             returnValue,
+        AtkValue*                             values,
+        uint                                  valueCount,
+        ulong                                 eventKind
+    )
+    {
+        var agent = AgentMacro.Instance();
+        if (Activation.IsStopping ||
+            !config.DragSwap ||
+            agent is null ||
+            thisPtr != (AtkModuleInterface.AtkEventInterface*)agent ||
+            !TryResolveMacroContextEvent(agent, eventKind, out var set, out var index, out var preserveBindings))
+        {
+            return MacroAgentReceiveEventHook!.Original(thisPtr, returnValue, values, valueCount, eventKind);
+        }
+
+        var commandID = EncodeMacroCommandID(set, index);
+        Span<bool> quickPanelMask = stackalloc bool[QUICK_PANEL_COUNT * QUICK_PANEL_SLOTS];
+        var hasQuickPanelMatches = preserveBindings && CaptureQuickPanelMacroMask(commandID, quickPanelMask);
+        if (preserveBindings)
+        {
+            suppressHotbarMacroDeleteDepth++;
+        }
+
+        AtkValue* result;
+        try
+        {
+            result = MacroAgentReceiveEventHook!.Original(thisPtr, returnValue, values, valueCount, eventKind);
+        }
+        finally
+        {
+            if (preserveBindings)
+            {
+                suppressHotbarMacroDeleteDepth--;
+            }
+        }
+
+        if (hasQuickPanelMatches)
+        {
+            RestoreQuickPanelMacroMask(commandID, quickPanelMask);
+        }
+
+        if (config.CustomIcons)
+        {
+            var macroModule = RaptureMacroModule.Instance();
+            var macro = macroModule is null ? null : macroModule->GetMacro(set, index);
+            if (macroModule is not null &&
+                macro is not null &&
+                macro->IsNotEmpty() &&
+                TryFindMacroCustomIcon(macro, out var customIcon))
+            {
+                if (macro->IconId != customIcon)
+                {
+                    macro->SetIcon(customIcon);
+                    macroModule->SetSavePendingFlag(true, set);
+                }
+
+                if (AddonHelper.TryGetByName("Macro", out AddonMacro* addon))
+                {
+                    ApplyCustomAddonSlotIcon(addon, set, index, customIcon);
+                }
+            }
+        }
+
+        ReloadMacroSlots(set, index, MACRO_SLOTS_PER_PAGE);
+        return result;
+    }
+
+    private static bool TryResolveMacroContextEvent
+    (
+        AgentMacro* agent,
+        ulong       eventKind,
+        out uint    set,
+        out uint    index,
+        out bool    preserveBindings
+    )
+    {
+        set              = MACRO_PAGE_COUNT;
+        index            = MACRO_SLOTS_PER_PAGE;
+        preserveBindings = false;
+
+        switch (eventKind)
+        {
+            case MACRO_EVENT_PASTE:
+            case MACRO_EVENT_CUT:
+                set              = agent->SelectedMacroSet;
+                index            = agent->SelectedMacroIndex;
+                preserveBindings = true;
+                return set < MACRO_PAGE_COUNT && index < MACRO_SLOTS_PER_PAGE;
+
+            case MACRO_EVENT_UNDO:
+            case MACRO_EVENT_REDO:
+                var historyIndex = eventKind == MACRO_EVENT_UNDO
+                    ? agent->CurrentHistoryIndex > 1 ? agent->CurrentHistoryIndex - 1 : 0
+                    : (uint)agent->CurrentHistoryIndex < MACRO_HISTORY_CAPACITY ? agent->CurrentHistoryIndex : 0;
+                ref var entry = ref agent->ChangeHistory[historyIndex];
+                if (!entry.IsValid ||
+                    entry.EventKind is not ((uint)MACRO_EVENT_PASTE or (uint)MACRO_EVENT_CUT or (uint)MACRO_EVENT_DELETE))
+                {
+                    return false;
+                }
+
+                set              = entry.Set;
+                index            = entry.Index;
+                preserveBindings = entry.EventKind != (uint)MACRO_EVENT_DELETE;
+                return set < MACRO_PAGE_COUNT && index < MACRO_SLOTS_PER_PAGE;
+
+            default:
+                return false;
+        }
     }
 
     private void OnMacroSavePending
@@ -904,17 +1045,21 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
                 }
 
                 anyMacro = true;
-                if (!TryFindMacroCustomIcon(macro, out var iconID) || macro->IconId == iconID)
+                if (!TryFindMacroCustomIcon(macro, out var iconID))
                 {
                     continue;
                 }
 
-                macro->SetIcon(iconID);
-                changedPage = true;
-                changed     = true;
+                if (macro->IconId != iconID)
+                {
+                    macro->SetIcon(iconID);
+                    changedPage = true;
+                    changed     = true;
+                }
+
                 if (addon is not null && currentSet == set)
                 {
-                    RefreshMacroAddonSlot(addon, set, index, iconID);
+                    ApplyCustomAddonSlotIcon(addon, set, index, iconID);
                 }
             }
 
@@ -938,6 +1083,8 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
             hotbarModule->ReloadAllMacroSlots();
         }
 
+        RefreshAllQuickPanelMacroSlots();
+        NotifyActionBarUpdate();
         return true;
     }
 
@@ -998,81 +1145,9 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
     {
         macro->SetIcon(iconID);
         macroModule->SetSavePendingFlag(true, set);
-        RefreshMacroAddonSlot(addon, set, index, iconID);
         agent->OpenMacro(set, index);
-        RefreshMacroAddonSlot(addon, set, index, iconID);
-        var hotbarModule = RaptureHotbarModule.Instance();
-        if (hotbarModule is not null)
-        {
-            hotbarModule->ReloadAllMacroSlots();
-        }
-    }
-
-    private static uint GetCurrentMacroSlotIcon
-    (
-        AddonMacro* addon,
-        MacroSlot   slot
-    )
-    {
-        if (addon is null || GetCurrentMacroSet() != slot.Set ||
-            slot.Index >= MACRO_SLOTS_PER_PAGE)
-        {
-            return 0;
-        }
-
-        var iconID = addon->MacroSetIcon[(int)slot.Index];
-        if (iconID > 0 && iconID != addon->DefaultIcon)
-        {
-            return (uint)iconID;
-        }
-
-        var dragDrop = addon->DragDropComponent[(int)slot.Index].Value;
-        var iconComponent = dragDrop is null ? null : dragDrop->AtkComponentIcon;
-        var componentIconID = iconComponent is null ? 0 : iconComponent->IconId;
-        return componentIconID > 0 && componentIconID != addon->DefaultIcon ? componentIconID : 0;
-    }
-
-    private static uint GetMacroDisplayIcon
-    (
-        AddonMacro* addon,
-        MacroSlot   slot,
-        bool        allowCachedNativeIcon
-    )
-    {
-        if (slot.Set >= MACRO_PAGE_COUNT || slot.Index >= MACRO_SLOTS_PER_PAGE)
-        {
-            return 0;
-        }
-
-        var macroModule = RaptureMacroModule.Instance();
-        var macro = macroModule is null ? null : macroModule->GetMacro(slot.Set, slot.Index);
-        if (macro is null || !macro->IsNotEmpty())
-        {
-            return 0;
-        }
-
-        if (macro->IconId > 0)
-        {
-            return macro->IconId;
-        }
-
-        var nativeIconID = ResolveNativeMacroIconID(macroModule, slot.Set, slot.Index);
-        if (nativeIconID > 0)
-        {
-            return nativeIconID;
-        }
-
-        if (allowCachedNativeIcon && addon is not null &&
-            GetCurrentMacroSet() == slot.Set)
-        {
-            var currentIconID = addon->MacroSetIcon[(int)slot.Index];
-            if (currentIconID > 0 && currentIconID != addon->DefaultIcon)
-            {
-                return (uint)currentIconID;
-            }
-        }
-
-        return 0;
+        ApplyCustomAddonSlotIcon(addon, set, index, iconID);
+        ReloadMacroSlots(set, index, MACRO_SLOTS_PER_PAGE);
     }
 
     internal static uint ResolveNativeMacroIconID
@@ -1111,284 +1186,370 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         return iconID > 0 ? (uint)iconID : 0;
     }
 
-    private static void RefreshMacroAddonSlot
+    private static void ApplyCustomAddonSlotIcon
     (
         AddonMacro* addon,
         uint        set,
         uint        index,
-        uint        forcedDisplayIconID = 0
+        uint        iconID
     )
     {
-        if (addon is null || GetCurrentMacroSet() != set ||
-            index >= MACRO_SLOTS_PER_PAGE)
+        if (!IsMacroAddonVisible(addon) || iconID == 0 || GetCurrentMacroSet() != set || index >= MACRO_SLOTS_PER_PAGE)
         {
             return;
         }
 
-        var macroModule = RaptureMacroModule.Instance();
-        var macro = macroModule is null ? null : macroModule->GetMacro(set, index);
         var dragDrop = addon->DragDropComponent[(int)index].Value;
-        if (macro is null || dragDrop is null)
+        if (dragDrop is not null)
+        {
+            if ((uint)dragDrop->GetIconId() != iconID)
+            {
+                dragDrop->LoadIcon(iconID);
+            }
+
+            if (dragDrop->AtkComponentIcon is not null && dragDrop->AtkComponentIcon->AtkComponentBase.OwnerNode is not null)
+            {
+                dragDrop->AtkComponentIcon->AtkComponentBase.OwnerNode->AtkResNode.ToggleVisibility(true);
+            }
+        }
+
+        var agent = AgentMacro.Instance();
+        if (agent is null || agent->SelectedMacroSet != set || agent->SelectedMacroIndex != index)
         {
             return;
         }
 
-        var isCreated = macro->IsNotEmpty();
-        var displayIconID = forcedDisplayIconID > 0
-            ? forcedDisplayIconID
-            : GetMacroDisplayIcon(addon, new MacroSlot(set, index), true);
-        addon->MacroCreated[(int)index] = isCreated;
-        if (!isCreated)
+        var preview = (AtkComponentIcon*)addon->GetComponentByNodeId(112);
+        if (preview is not null && preview->IconId != iconID)
         {
-            addon->MacroSetIcon[(int)index] = 0;
-        }
-        else if (displayIconID > 0)
-        {
-            addon->MacroSetIcon[(int)index] = (int)displayIconID;
-        }
-
-        addon->MacroName[(int)index].SetString(CopyNullTerminated(macro->Name.AsSpan()));
-        if (isCreated && displayIconID > 0)
-        {
-            ShowMacroDragDropIcon(dragDrop, displayIconID);
-        }
-        else if (!isCreated)
-        {
-            ClearMacroDragDropIcon(dragDrop);
-        }
-
-        MarkMacroDragDropDirty(dragDrop);
-        if (addon->AtkUnitBase.RootNode is not null)
-        {
-            addon->AtkUnitBase.RootNode->DrawFlags |= 0x1;
+            preview->LoadIcon(iconID);
         }
     }
 
-    private static void ReloadMacroSlot
+    private static uint EncodeMacroCommandID
     (
         uint set,
         uint index
+    ) => (set << 8) | index;
+
+    private static void MigrateMacroBindingsToEmptySlot
+    (
+        uint set,
+        uint sourceIndex,
+        uint targetIndex
     )
     {
-        if (set >= MACRO_PAGE_COUNT || index >= MACRO_SLOTS_PER_PAGE)
+        if (set >= MACRO_PAGE_COUNT ||
+            sourceIndex >= MACRO_SLOTS_PER_PAGE ||
+            targetIndex >= MACRO_SLOTS_PER_PAGE ||
+            sourceIndex == targetIndex)
+        {
+            return;
+        }
+
+        var sourceCommandID = EncodeMacroCommandID(set, sourceIndex);
+        var targetCommandID = EncodeMacroCommandID(set, targetIndex);
+
+        var hotbarModule = RaptureHotbarModule.Instance();
+        if (hotbarModule is not null)
+        {
+            var savedChanged = false;
+            for (var groupIndex = 0; groupIndex < hotbarModule->SavedHotbars.Length; groupIndex++)
+            {
+                ref var group = ref hotbarModule->SavedHotbars[groupIndex];
+                for (var barIndex = 0; barIndex < group.Hotbars.Length; barIndex++)
+                {
+                    ref var bar = ref group.Hotbars[barIndex];
+                    for (var slotIndex = 0; slotIndex < bar.Slots.Length; slotIndex++)
+                    {
+                        ref var slot = ref bar.Slots[slotIndex];
+                        if (slot.CommandType != RaptureHotbarModule.HotbarSlotType.Macro ||
+                            slot.CommandId != sourceCommandID)
+                        {
+                            continue;
+                        }
+
+                        slot.CommandId = targetCommandID;
+                        savedChanged   = true;
+                    }
+                }
+            }
+
+            if (savedChanged && hotbarModule->CharacterContentId != 0)
+            {
+                hotbarModule->HasChanges = true;
+            }
+
+            for (var barIndex = 0; barIndex < hotbarModule->Hotbars.Length; barIndex++)
+            {
+                ref var bar = ref hotbarModule->Hotbars[barIndex];
+                for (var slotIndex = 0; slotIndex < bar.Slots.Length; slotIndex++)
+                {
+                    ref var liveSlot = ref bar.Slots[slotIndex];
+                    if (liveSlot.CommandType != RaptureHotbarModule.HotbarSlotType.Macro ||
+                        liveSlot.CommandId != sourceCommandID)
+                    {
+                        continue;
+                    }
+
+                    liveSlot.Set(hotbarModule->UIModule, RaptureHotbarModule.HotbarSlotType.Macro, targetCommandID);
+                }
+            }
+        }
+
+        var quickPanelModule = QuickPanelModule.Instance();
+        if (quickPanelModule is not null)
+        {
+            var quickPanelChanged = false;
+            for (var panelIndex = 0; panelIndex < QUICK_PANEL_COUNT; panelIndex++)
+            {
+                GetQuickPanelSlots(quickPanelModule, panelIndex, out var types, out var commandIDs);
+                for (var slotIndex = 0; slotIndex < QUICK_PANEL_SLOTS; slotIndex++)
+                {
+                    if (types[slotIndex] != RaptureHotbarModule.HotbarSlotType.Macro ||
+                        commandIDs[slotIndex] != sourceCommandID)
+                    {
+                        continue;
+                    }
+
+                    commandIDs[slotIndex] = targetCommandID;
+                    quickPanelChanged     = true;
+                }
+            }
+
+            if (quickPanelChanged)
+            {
+                SaveQuickPanelIfChanged(quickPanelModule);
+            }
+        }
+
+        var activeQuickPanelSlots = GetActiveQuickPanelSlots(out _);
+        if (activeQuickPanelSlots is not null)
+        {
+            for (var slotIndex = 0; slotIndex < QUICK_PANEL_SLOTS; slotIndex++)
+            {
+                ref var slot = ref activeQuickPanelSlots[slotIndex];
+                if (slot.CommandType == RaptureHotbarModule.HotbarSlotType.Macro &&
+                    slot.CommandId == sourceCommandID)
+                {
+                    slot.CommandId = targetCommandID;
+                }
+            }
+        }
+    }
+
+    private static bool CaptureQuickPanelMacroMask
+    (
+        uint       commandID,
+        Span<bool> mask
+    )
+    {
+        var quickPanelModule = QuickPanelModule.Instance();
+        if (quickPanelModule is null)
+        {
+            return false;
+        }
+
+        var any = false;
+        for (var panelIndex = 0; panelIndex < QUICK_PANEL_COUNT; panelIndex++)
+        {
+            GetQuickPanelSlots(quickPanelModule, panelIndex, out var types, out var commandIDs);
+            var baseOffset = panelIndex * QUICK_PANEL_SLOTS;
+            for (var slotIndex = 0; slotIndex < QUICK_PANEL_SLOTS; slotIndex++)
+            {
+                if (types[slotIndex] != RaptureHotbarModule.HotbarSlotType.Macro ||
+                    commandIDs[slotIndex] != commandID)
+                {
+                    continue;
+                }
+
+                mask[baseOffset + slotIndex] = true;
+                any                          = true;
+            }
+        }
+
+        return any;
+    }
+
+    private static void RestoreQuickPanelMacroMask
+    (
+        uint               commandID,
+        ReadOnlySpan<bool> mask
+    )
+    {
+        var quickPanelModule = QuickPanelModule.Instance();
+        if (quickPanelModule is null)
+        {
+            return;
+        }
+
+        var restored = false;
+        for (var panelIndex = 0; panelIndex < QUICK_PANEL_COUNT; panelIndex++)
+        {
+            GetQuickPanelSlots(quickPanelModule, panelIndex, out var types, out var commandIDs);
+            var baseOffset = panelIndex * QUICK_PANEL_SLOTS;
+            for (var slotIndex = 0; slotIndex < QUICK_PANEL_SLOTS; slotIndex++)
+            {
+                if (!mask[baseOffset + slotIndex])
+                {
+                    continue;
+                }
+
+                types[slotIndex]      = RaptureHotbarModule.HotbarSlotType.Macro;
+                commandIDs[slotIndex] = commandID;
+                restored              = true;
+            }
+        }
+
+        if (restored)
+        {
+            SaveQuickPanelIfChanged(quickPanelModule);
+        }
+    }
+
+    private static void SaveQuickPanelIfChanged(QuickPanelModule* quickPanelModule)
+    {
+        quickPanelModule->HasChanges = true;
+        if (quickPanelModule->GetHasChanges())
+        {
+            quickPanelModule->SaveFile(false);
+        }
+    }
+
+    private static void GetQuickPanelSlots
+    (
+        QuickPanelModule*                           quickPanelModule,
+        int                                         panelIndex,
+        out Span<RaptureHotbarModule.HotbarSlotType> types,
+        out Span<uint>                              commandIDs
+    )
+    {
+        switch (panelIndex)
+        {
+            case 0:
+                types      = quickPanelModule->Panel0CommandTypes;
+                commandIDs = quickPanelModule->Panel0CommandIds;
+                return;
+            case 1:
+                types      = quickPanelModule->Panel1CommandTypes;
+                commandIDs = quickPanelModule->Panel1CommandIds;
+                return;
+            case 2:
+                types      = quickPanelModule->Panel2CommandTypes;
+                commandIDs = quickPanelModule->Panel2CommandIds;
+                return;
+            default:
+                types      = quickPanelModule->Panel3CommandTypes;
+                commandIDs = quickPanelModule->Panel3CommandIds;
+                return;
+        }
+    }
+
+    private static RaptureHotbarModule.HotbarSlot* GetActiveQuickPanelSlots(out UIModule* uiModule)
+    {
+        uiModule = UIModule.Instance();
+        var agentModule = AgentModule.Instance();
+        if (uiModule is null || agentModule is null)
+        {
+            return null;
+        }
+
+        var agent = agentModule->GetAgentByInternalId(AgentId.QuickPanel);
+        if (agent is null || !agent->IsAgentActive())
+        {
+            return null;
+        }
+
+        return *(RaptureHotbarModule.HotbarSlot**)((byte*)agent + AGENT_QUICK_PANEL_SLOTS_OFFSET);
+    }
+
+    private static void RefreshQuickPanelMacroSlot(uint commandID)
+    {
+        var slots = GetActiveQuickPanelSlots(out var uiModule);
+        if (slots is null)
+        {
+            return;
+        }
+
+        for (var index = 0; index < QUICK_PANEL_SLOTS; index++)
+        {
+            ref var slot = ref slots[index];
+            if (slot.CommandType != RaptureHotbarModule.HotbarSlotType.Macro || slot.CommandId != commandID)
+            {
+                continue;
+            }
+
+            slot.Clear();
+            slot.Set(uiModule, RaptureHotbarModule.HotbarSlotType.Macro, commandID);
+            slot.UsesGeneralDragDropType = true;
+        }
+    }
+
+    private static void RefreshAllQuickPanelMacroSlots()
+    {
+        var slots = GetActiveQuickPanelSlots(out var uiModule);
+        if (slots is null)
+        {
+            return;
+        }
+
+        for (var index = 0; index < QUICK_PANEL_SLOTS; index++)
+        {
+            ref var slot = ref slots[index];
+            if (slot.CommandType != RaptureHotbarModule.HotbarSlotType.Macro)
+            {
+                continue;
+            }
+
+            var commandID = slot.CommandId;
+            slot.Clear();
+            slot.Set(uiModule, RaptureHotbarModule.HotbarSlotType.Macro, commandID);
+            slot.UsesGeneralDragDropType = true;
+        }
+    }
+
+    private static void ReloadMacroSlots
+    (
+        uint set,
+        uint firstIndex,
+        uint secondIndex
+    )
+    {
+        if (set >= MACRO_PAGE_COUNT)
         {
             return;
         }
 
         var hotbarModule = RaptureHotbarModule.Instance();
-        if (hotbarModule is not null)
+        if (firstIndex < MACRO_SLOTS_PER_PAGE)
         {
-            hotbarModule->ReloadMacroSlots((byte)set, (byte)index);
+            if (hotbarModule is not null)
+            {
+                hotbarModule->ReloadMacroSlots((byte)set, (byte)firstIndex);
+            }
+
+            RefreshQuickPanelMacroSlot(EncodeMacroCommandID(set, firstIndex));
         }
+
+        if (secondIndex < MACRO_SLOTS_PER_PAGE && secondIndex != firstIndex)
+        {
+            if (hotbarModule is not null)
+            {
+                hotbarModule->ReloadMacroSlots((byte)set, (byte)secondIndex);
+            }
+
+            RefreshQuickPanelMacroSlot(EncodeMacroCommandID(set, secondIndex));
+        }
+
+        NotifyActionBarUpdate();
     }
 
-    private static void ClearMacroDragDropState(AtkComponentDragDrop* dragDrop)
+    private static void NotifyActionBarUpdate()
     {
-        if (dragDrop is null)
+        var raptureAtkModule = RaptureAtkModule.Instance();
+        if (raptureAtkModule is not null)
         {
-            return;
-        }
-
-        dragDrop->VisibilityFlags &= ~DragDropVisibilityFlag.HideAfterFlyBack;
-        if (dragDrop->OwnerNode is not null)
-        {
-            dragDrop->OwnerNode->AtkResNode.ToggleVisibility(true);
-        }
-
-        var iconComponent = dragDrop->AtkComponentIcon;
-        if (iconComponent is null)
-        {
-            return;
-        }
-
-        iconComponent->Flags &= ~(IconComponentFlags.IsBeingDragged | IconComponentFlags.IsDisabled);
-        iconComponent->SetIconImageDisableState(false);
-        if (iconComponent->AtkComponentBase.OwnerNode is not null)
-        {
-            iconComponent->AtkComponentBase.OwnerNode->AtkResNode.ToggleVisibility(true);
-        }
-    }
-
-    private static void ClearMacroDragDropTransientState
-    (
-        AddonMacro* addon,
-        MacroSlot   slot
-    )
-    {
-        if (addon is null || GetCurrentMacroSet() != slot.Set ||
-            slot.Index >= MACRO_SLOTS_PER_PAGE)
-        {
-            return;
-        }
-
-        ClearMacroDragDropState(addon->DragDropComponent[(int)slot.Index].Value);
-    }
-
-    private static void ClearMacroDragDropIcon(AtkComponentDragDrop* dragDrop)
-    {
-        if (dragDrop is null)
-        {
-            return;
-        }
-
-        dragDrop->SetQuantityText(string.Empty);
-        dragDrop->SetIconEnabled(false);
-        var iconComponent = dragDrop->AtkComponentIcon;
-        if (iconComponent is null)
-        {
-            return;
-        }
-
-        iconComponent->UnloadIcon();
-        iconComponent->IconId = 0;
-        iconComponent->SetIsMacro(false);
-        iconComponent->SetIconImageDisableState(false);
-        if (iconComponent->IconImage is not null)
-        {
-            iconComponent->IconImage->AtkResNode.ToggleVisibility(false);
-        }
-
-        if (iconComponent->FrameIcon is not null)
-        {
-            iconComponent->FrameIcon->AtkResNode.ToggleVisibility(false);
-        }
-
-        if (iconComponent->QuantityText is not null)
-        {
-            iconComponent->QuantityText->AtkResNode.ToggleVisibility(false);
-        }
-
-        if (iconComponent->FrameContainer is not null)
-        {
-            iconComponent->FrameContainer->ToggleVisibility(false);
-        }
-        MarkMacroDragDropDirty(dragDrop);
-    }
-
-    private static void ShowMacroDragDropIcon
-    (
-        AtkComponentDragDrop* dragDrop,
-        uint                  displayIconID
-    )
-    {
-        if (dragDrop is null)
-        {
-            return;
-        }
-
-        dragDrop->VisibilityFlags &= ~DragDropVisibilityFlag.HideAfterFlyBack;
-        dragDrop->LoadIcon(displayIconID);
-        dragDrop->SetQuantityText(string.Empty);
-        dragDrop->SetIconEnabled(false);
-        if (dragDrop->OwnerNode is not null)
-        {
-            dragDrop->OwnerNode->AtkResNode.ToggleVisibility(true);
-        }
-
-        var iconComponent = dragDrop->AtkComponentIcon;
-        if (iconComponent is null)
-        {
-            return;
-        }
-
-        iconComponent->Flags &= ~(IconComponentFlags.IsBeingDragged | IconComponentFlags.IsDisabled);
-        iconComponent->LoadIcon(displayIconID);
-        iconComponent->SetIsMacro(true);
-        iconComponent->SetIconImageDisableState(false);
-        iconComponent->UpdateIndicator();
-        if (iconComponent->AtkComponentBase.OwnerNode is not null)
-        {
-            iconComponent->AtkComponentBase.OwnerNode->AtkResNode.ToggleVisibility(true);
-        }
-
-        if (iconComponent->OuterResNode is not null)
-        {
-            iconComponent->OuterResNode->ToggleVisibility(true);
-        }
-
-        if (iconComponent->IconImage is not null)
-        {
-            iconComponent->IconImage->AtkResNode.ToggleVisibility(true);
-        }
-
-        if (iconComponent->FrameIcon is not null)
-        {
-            iconComponent->FrameIcon->AtkResNode.ToggleVisibility(true);
-        }
-
-        if (iconComponent->QuantityText is not null)
-        {
-            iconComponent->QuantityText->AtkResNode.ToggleVisibility(false);
-        }
-
-        if (iconComponent->FrameContainer is not null)
-        {
-            iconComponent->FrameContainer->ToggleVisibility(true);
-        }
-
-        if (iconComponent->Frame is not null)
-        {
-            iconComponent->Frame->ToggleVisibility(true);
-        }
-        MarkMacroDragDropDirty(dragDrop);
-    }
-
-    private static void MarkMacroDragDropDirty(AtkComponentDragDrop* dragDrop)
-    {
-        if (dragDrop is null)
-        {
-            return;
-        }
-
-        if (dragDrop->OwnerNode is not null)
-        {
-            dragDrop->OwnerNode->AtkResNode.DrawFlags |= 0x1;
-        }
-
-        var iconComponent = dragDrop->AtkComponentIcon;
-        if (iconComponent is null)
-        {
-            return;
-        }
-
-        if (iconComponent->AtkComponentBase.OwnerNode is not null)
-        {
-            iconComponent->AtkComponentBase.OwnerNode->AtkResNode.DrawFlags |= 0x1;
-        }
-
-        if (iconComponent->OuterResNode is not null)
-        {
-            iconComponent->OuterResNode->DrawFlags |= 0x1;
-        }
-
-        if (iconComponent->FrameContainer is not null)
-        {
-            iconComponent->FrameContainer->DrawFlags |= 0x1;
-        }
-
-        if (iconComponent->ComboBorder is not null)
-        {
-            iconComponent->ComboBorder->DrawFlags |= 0x1;
-        }
-
-        if (iconComponent->Frame is not null)
-        {
-            iconComponent->Frame->DrawFlags |= 0x1;
-        }
-
-        if (iconComponent->IconImage is not null)
-        {
-            iconComponent->IconImage->AtkResNode.DrawFlags |= 0x1;
-        }
-
-        if (iconComponent->FrameIcon is not null)
-        {
-            iconComponent->FrameIcon->AtkResNode.DrawFlags |= 0x1;
-        }
-
-        if (iconComponent->QuantityText is not null)
-        {
-            iconComponent->QuantityText->AtkResNode.DrawFlags |= 0x1;
+            raptureAtkModule->AgentUpdateFlag |= RaptureAtkModule.AgentUpdateFlags.ActionBarUpdate;
         }
     }
 
@@ -1427,33 +1588,12 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         remainingLineNode->SetWidth((ushort)(remainingLineNode->GetWidth() - offset.X));
     }
 
-    private static byte[] CopyNullTerminated(ReadOnlySpan<byte> value)
-    {
-        var length = value.IndexOf((byte)0);
-        if (length >= 0)
-        {
-            value = value[..length];
-        }
-
-        var result = new byte[value.Length + 1];
-        value.CopyTo(result);
-        return result;
-    }
-
     private void ClearMacroUI()
     {
         ClearMacroDropTargets();
         ClearMacroLineNumbers();
-        pendingRefreshFrames = 0;
-        pendingSourceIcon    = 0;
-        pendingTargetIcon    = 0;
+        focusMacroRefreshIndex = MACRO_SLOTS_PER_PAGE;
     }
-
-    private readonly record struct MacroSlot
-    (
-        uint Set,
-        uint Index
-    );
 
     private readonly struct MacroDropTarget
     {
@@ -1472,47 +1612,6 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         public DragDropType OriginalAcceptedType { get; }
     }
 
-    private sealed class MacroSnapshot
-    {
-        private readonly uint     iconID;
-        private readonly byte[]   name;
-        private readonly byte[][] lines;
-
-        private MacroSnapshot
-        (
-            uint     iconID,
-            byte[]   name,
-            byte[][] lines
-        )
-        {
-            this.iconID = iconID;
-            this.name   = name;
-            this.lines  = lines;
-        }
-
-        public static MacroSnapshot Capture(RaptureMacroModule.Macro* macro)
-        {
-            var lines = new byte[MACRO_LINE_COUNT][];
-            for (var index = 0; index < MACRO_LINE_COUNT; index++)
-            {
-                lines[index] = CopyNullTerminated(macro->Lines[index].AsSpan());
-            }
-
-            return new(macro->IconId, CopyNullTerminated(macro->Name.AsSpan()), lines);
-        }
-
-        public void WriteTo(RaptureMacroModule.Macro* macro)
-        {
-            macro->Clear();
-            macro->SetIcon(iconID);
-            macro->Name.SetString(name);
-            for (var index = 0; index < lines.Length; index++)
-            {
-                macro->Lines[index].SetString(lines[index]);
-            }
-        }
-    }
-
     #region 常量
 
     private const uint MACRO_PAGE_COUNT = 2;
@@ -1520,6 +1619,25 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
     private const uint MACRO_SLOTS_PER_PAGE = 100;
 
     private const int MACRO_LINE_COUNT = 15;
+
+    private const ulong MACRO_EVENT_PASTE = 9;
+
+    private const ulong MACRO_EVENT_CUT = 10;
+
+    private const ulong MACRO_EVENT_DELETE = 12;
+
+    private const ulong MACRO_EVENT_UNDO = 13;
+
+    private const ulong MACRO_EVENT_REDO = 14;
+
+    private const int MACRO_HISTORY_CAPACITY = 17;
+
+    private const int QUICK_PANEL_COUNT = 4;
+
+    private const int QUICK_PANEL_SLOTS = 25;
+
+    // ffxiv_dx11.exe 0x140C805D0 (AgentQuickPanel::ReloadMacroSlots): AgentQuickPanel + 0x28 指向当前激活面板的 HotbarSlot[25]。
+    private const int AGENT_QUICK_PANEL_SLOTS_OFFSET = 0x28;
 
     #endregion
 
@@ -1532,5 +1650,7 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
         public bool DragSwap { get; set; } = true;
 
         public bool CustomIcons { get; set; } = true;
+
+        public bool EnableMacroQueueing { get; set; } = true;
     }
 }

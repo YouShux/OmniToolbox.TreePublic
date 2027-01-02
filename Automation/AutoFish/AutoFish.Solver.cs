@@ -73,7 +73,10 @@ public readonly record struct FishSkillAvailability
     bool CanRest,
     bool CanAmbitiousLure,
     bool CanModestLure,
-    bool CanSparefulHand = false
+    bool CanSparefulHand         = false,
+    bool HasUnlockedSurfaceSlap  = false,
+    bool HasUnlockedSparefulHand = false,
+    bool CanFishEyes             = false
 );
 
 public readonly record struct FishSolverOptions
@@ -143,9 +146,17 @@ public readonly record struct FishSolverState
     int                   CurrentGathering              = 0,
     uint                  BestFoodItemID                = 0,
     bool                  HasGatheringFood              = false,
-    FishAwarenessLevel    AwarenessLevel                = FishAwarenessLevel.None,
-    bool                  IsLastPredatorBeforeIntuition = false,
-    bool                  CanHoldLastPredatorCollectable = false
+    FishAwarenessLevel    AwarenessLevel                 = FishAwarenessLevel.None,
+    bool                  IsLastPredatorBeforeIntuition  = false,
+    bool                  CanHoldLastPredatorCollectable = false,
+    FishCatalogEntry?     GoalFish                       = null,
+    bool                  HasFishEyes                    = false,
+    bool                  IsGoalWindowOpen               = true,
+    bool                  CanOpenGoalWithFishEyes        = false,
+    bool                  TargetRequiresCollectable      = false,
+    int                   LastHookPredictedYield         = 1,
+    int                   CurrentPerception              = 0,
+    bool                  NeedsStatFood                  = false
 );
 
 /// <summary>
@@ -165,6 +176,7 @@ public static class AutoFishSolver
     public const uint ACTION_PATIENCE         = 4102;
     public const uint ACTION_POWERFUL_HS      = 4103;
     public const uint ACTION_CHUM             = 4104;
+    public const uint ACTION_FISH_EYES        = 4105;
     public const uint ACTION_PATIENCE2        = 4106;
     public const uint ACTION_PRECISION_HS     = 4179;
     public const uint ACTION_SURFACE_SLAP     = 4595;
@@ -178,12 +190,14 @@ public static class AutoFishSolver
     public const uint ACTION_AMBITIOUS_LURE   = 37594;
     public const uint ACTION_MODEST_LURE      = 37595;
 
-    public const uint STATUS_WELL_FED          = 48;
-    public const uint STATUS_FISHERS_INTUITION = 568;
-    public const uint STATUS_SNAGGING          = 761;
-    public const uint STATUS_CHUM              = 763;
-    public const uint STATUS_COLLECTORS_GLOVE  = 805;
-    public const uint STATUS_ANGLERS_FORTUNE   = 850;
+    public const uint STATUS_WELL_FED            = 48;
+    public const uint STATUS_FISHERS_INTUITION   = 568;
+    public const uint STATUS_SNAGGING            = 761;
+    public const uint STATUS_FISH_EYES           = 762;
+    public const uint STATUS_CHUM                = 763;
+    public const uint STATUS_INEFFICIENT_HOOKING = 764;
+    public const uint STATUS_COLLECTORS_GLOVE    = 805;
+    public const uint STATUS_ANGLERS_FORTUNE     = 850;
     public const uint STATUS_SURFACE_SLAP      = 1803;
     public const uint STATUS_IDENTICAL_CAST    = 1804;
     public const uint STATUS_ANGLERS_ART       = 2778;
@@ -202,50 +216,98 @@ public static class AutoFishSolver
     public const uint GP_PRIZE_CATCH    = 200;
     public const uint GP_IDENTICAL_CAST = 350;
     public const uint GP_DOUBLE_HOOK    = 400;
+    public const uint GP_FISH_EYES      = 550;
     public const uint GP_PATIENCE2      = 560;
     public const uint GP_TRIPLE_HOOK    = 700;
 
-    public const long PRE_WINDOW_PREP_LEAD_SEC      = 300;
-    public const long PRE_WINDOW_SLAP_LEAD_SEC      = 150;
+    public const long PRE_WINDOW_MIN_LEAD_SEC       = 180;
+    public const long PRE_WINDOW_BIG_FISH_LEAD_SEC  = 360;
+    public const long PRE_WINDOW_LEGEND_LEAD_SEC    = 420;
+    public const long PRE_WINDOW_MOOCH_EXTRA_SEC    = 300;
+    public const long PRE_WINDOW_PREDATOR_EXTRA_SEC = 600;
+    public const long PRE_WINDOW_MAX_LEAD_SEC       = 1200;
+    public const long PRE_WINDOW_PREP_LEAD_SEC      = 360;
+    public const long PRE_WINDOW_SLAP_LEAD_SEC      = 210;
+    public const long PRE_WINDOW_FOOD_LEAD_SEC      = 120;
     public const uint PRE_WINDOW_SLAP_MIN_GP        = 400;
+
+    public static long ComputePreWindowLeadSeconds(FishTier tier, bool requiresPredators, bool requiresMooch)
+    {
+        var lead = tier switch
+        {
+            FishTier.LivingLegend => PRE_WINDOW_LEGEND_LEAD_SEC,
+            FishTier.BigFish      => PRE_WINDOW_BIG_FISH_LEAD_SEC,
+            _                     => 0L
+        };
+
+        if (requiresMooch)
+            lead += PRE_WINDOW_MOOCH_EXTRA_SEC;
+        if (requiresPredators)
+            lead += PRE_WINDOW_PREDATOR_EXTRA_SEC;
+
+        return Math.Clamp(Math.Max(lead, PRE_WINDOW_MIN_LEAD_SEC), PRE_WINDOW_MIN_LEAD_SEC, PRE_WINDOW_MAX_LEAD_SEC);
+    }
+
+    public static long ComputePreWindowLeadSeconds(FishCatalogEntry? entry) =>
+        entry is null
+            ? PRE_WINDOW_MIN_LEAD_SEC
+            : ComputePreWindowLeadSeconds(entry.Tier, entry.RequiresPredators, entry.RequiresMooch);
 
     public static FishExecutionPhase ResolvePhase(in FishSolverState s)
     {
         var target = s.TargetFish;
-        var windowClosed = !s.IsWindowOpen && s.Options.WaitForWindow && target is { HasWindowRestriction: true };
+        var goal = ResolveCurrentGoal(in s);
+        var windowClosed = !s.IsWindowOpen && s.Options.WaitForWindow && target is { HasEffectiveWindowRestriction: true };
 
         if (windowClosed)
         {
-            // 已弹出最后一条可收藏前置鱼的收藏品确认窗：保持窗前预备状态卡窗，等待开窗瞬间放行。
+            // 已弹出最后一批可收藏前置鱼的收藏品确认窗：保持窗前预备状态卡窗，等待本体开窗瞬间放行。
             if (s.Stage == FishSolverStage.ConfirmingCollectable &&
                 s.Options.UseCollectablePrepHold &&
-                s.IsLastPredatorBeforeIntuition &&
-                s.CanHoldLastPredatorCollectable)
+                ShouldHoldPredatorCollectableOnConfirm(in s))
                 return FishExecutionPhase.PreWindowPrep;
 
-            if (s.WindowStartsInSec is > 0 and <= PRE_WINDOW_PREP_LEAD_SEC)
+            var prepLeadSec = ComputePreWindowLeadSeconds(target);
+            if (s.WindowStartsInSec is > 0 && s.WindowStartsInSec <= prepLeadSec)
             {
                 if (s.IsHuntingPredator)
                 {
-                    if (!s.IsLastPredatorBeforeIntuition ||
-                        (s.Options.UseCollectablePrepHold && s.CanHoldLastPredatorCollectable))
+                    var predatorAccessible = s.IsGoalWindowOpen || s.HasFishEyes || (s.CanOpenGoalWithFishEyes && s.Skills.CanFishEyes);
+                    if (predatorAccessible)
+                    {
+                        var predictedYield = ComputeMaxSingleCatchYield(in s, goal, Math.Max(1, s.RemainingPredatorCount));
+                        if (s.RemainingPredatorCount > predictedYield ||
+                            (s.Options.UseCollectablePrepHold && s.CanHoldLastPredatorCollectable))
+                            return FishExecutionPhase.PreWindowPrep;
+                    }
+
+                    // 前置鱼自身尚未开窗（如 16-24 雷雨前的 ET 14-16）时，仍可提前把以小钓大垫刀鱼（如岩盐咸鱼）存入游动饵槽。
+                    var starterBankGoal = goal is { RequiresMooch: true } ? goal : target;
+                    var canPrepPredSwimbait = s.Skills.HasUnlockedSparefulHand || s.Skills.CanSparefulHand;
+                    if (starterBankGoal is { RequiresMooch: true } &&
+                        s.Options.UseSwimbait &&
+                        canPrepPredSwimbait &&
+                        CountSwimbaitSlots(in s) < 3 &&
+                        (!TryFindMatchingSwimbaitSlot(in s, starterBankGoal, out _) || s.WindowStartsInSec > 90))
                         return FishExecutionPhase.PreWindowPrep;
 
                     return FishExecutionPhase.WaitWindow;
                 }
 
-                // 窗前预存游动饵
+                // 窗前预存游动饵：未存到匹配游动饵时持续垂钓存饵；已有匹配饵且距开窗 >90s 时可继续补满 3 槽，最后 90s 静候回满 GP
+                var canPrepSwimbait = s.Skills.HasUnlockedSparefulHand || s.Skills.CanSparefulHand;
                 if (target!.RequiresMooch &&
                     s.Options.UseSwimbait &&
-                    s.Skills.CanSparefulHand &&
+                    canPrepSwimbait &&
                     CountSwimbaitSlots(in s) < 3 &&
-                    !TryFindMatchingSwimbaitSlot(in s, target, out _))
+                    (!TryFindMatchingSwimbaitSlot(in s, target, out _) || s.WindowStartsInSec > 90))
                     return FishExecutionPhase.PreWindowPrep;
 
-                // 窗前 150s 内可预拍击高权重杂鱼（已拍击则转 WaitWindow 静候开窗）
+                // 窗前预拍击高权重杂鱼（使用技能解锁态判定，避免首竿前因未钓获而误判不可预备；已拍击则转 WaitWindow 静候回满 GP）
+                var canPrepSlap = s.Skills.HasUnlockedSurfaceSlap || s.Skills.CanSurfaceSlapAction;
                 if (!target.RequiresMooch &&
                     s.Options.UseOptimalBuffs &&
-                    s.Skills.CanSurfaceSlapAction &&
+                    canPrepSlap &&
                     !s.HasSurfaceSlap &&
                     s.Competition.TotalFishOnBait >= 2 &&
                     s.WindowStartsInSec <= PRE_WINDOW_SLAP_LEAD_SEC &&
@@ -280,12 +342,11 @@ public static class AutoFishSolver
 
     private static FishSolverDecision DecideCollectable(in FishSolverState s, FishExecutionPhase phase)
     {
-        // 收藏品预备卡窗：开窗前卡住最后一条可收藏前置鱼的确认窗，开窗瞬间点“否”立即触发满时长鱼识。
+        // 收藏品预备卡窗：开窗前卡住足以触发直感的最后一批可收藏前置鱼（含双提 2/2 雕塑家），开窗瞬间点“否”转普通鱼立即触发满时长鱼识。
         if (s.Options.UseCollectablePrepHold &&
-            s.IsLastPredatorBeforeIntuition &&
-            s.CanHoldLastPredatorCollectable &&
+            ShouldHoldPredatorCollectableOnConfirm(in s) &&
             s.Options.WaitForWindow &&
-            s.TargetFish is { HasWindowRestriction: true })
+            s.TargetFish is { HasEffectiveWindowRestriction: true })
         {
             if (!s.IsWindowOpen)
                 return new FishSolverDecision(FishSolverActionKind.Wait, 0, "hold_collectable_for_window", FishExecutionPhase.PreWindowPrep);
@@ -296,7 +357,7 @@ public static class AutoFishSolver
         if (!s.Options.AutoConfirmCollectable)
             return new FishSolverDecision(FishSolverActionKind.Wait, 0, "wait", phase);
 
-        var accept = !s.IsHuntingPredator && (s.HasCollectorsGlove || s.TargetFish is { IsCollectable: true });
+        var accept = !s.IsHuntingPredator && (s.TargetRequiresCollectable || s.HasCollectorsGlove);
         return new FishSolverDecision(
             FishSolverActionKind.ConfirmCollectable,
             accept ? 1u : 0u,
@@ -313,9 +374,20 @@ public static class AutoFishSolver
         if (s.AwarenessLevel == FishAwarenessLevel.Soft && phase != FishExecutionPhase.IntuitionBurst)
             return new FishSolverDecision(FishSolverActionKind.TriggerAwarenessReset, ACTION_QUIT, "awareness_soft_reset", phase);
 
-        // 0.5 守窗等待阶段：不抛竿、不浪费食物与技能
+        var needsFood = s.Options.AutoEatFood &&
+                        s.BestFoodItemID != 0 &&
+                        (s.NeedsStatFood ||
+                         (s.TargetFish is { EffectiveMinGathering: > 0 } &&
+                          s.CurrentGathering > 0 &&
+                          s.CurrentGathering < s.TargetFish.EffectiveMinGathering &&
+                          !s.HasGatheringFood));
+
+        // 0.5 守窗等待阶段：临近开窗前 2 分钟内自动补获得力/鉴别力食物，其余时间不抛竿、不浪费技能
         if (phase == FishExecutionPhase.WaitWindow)
         {
+            if (needsFood && s.WindowStartsInSec is > 0 and <= PRE_WINDOW_FOOD_LEAD_SEC)
+                return new FishSolverDecision(FishSolverActionKind.UseItem, s.BestFoodItemID, "eat_gathering_food", phase);
+
             var reason = s.IsHuntingPredator && s.IsLastPredatorBeforeIntuition
                 ? "wait_window_before_last_predator"
                 : s.HasSurfaceSlap
@@ -326,54 +398,66 @@ public static class AutoFishSolver
 
         var target = s.TargetFish;
         var active = s.ActiveStepFish ?? target;
-        var currentGoal = s.IsHuntingPredator ? active : target;
+        var currentGoal = ResolveCurrentGoal(in s);
         var effectiveRemaining = s.IsHuntingPredator
             ? Math.Max(1, s.RemainingPredatorCount)
             : Math.Max(1, s.RemainingTargetCount);
-        var isBigFishGoal = !s.IsHuntingPredator && target is { IsBigFish: true };
+        var isBigFishGoal = currentGoal is { IsBigFish: true };
         var isMoochGoal = currentGoal is { RequiresMooch: true };
+        var predatorAccessibleNow = !s.IsHuntingPredator || s.IsGoalWindowOpen || s.HasFishEyes;
+        var onlyBankingSwimbaitPreWindow = phase == FishExecutionPhase.PreWindowPrep &&
+                                           (!s.IsHuntingPredator || !predatorAccessibleNow);
+        var hooksetReserve = s.HasPatience ? GP_HOOKSET : 0u;
+        var multiHookReserve = ComputeMultiHookGPReserve(in s, currentGoal, effectiveRemaining);
 
-        // 1. 获得力阈值自动吃食：当前获得力低于目标鱼门槛、尚未吃到获得力食物且背包有增益食物时优先补食
-        if (s.Options.AutoEatFood &&
-            target is { MinGathering: > 0 } &&
-            s.CurrentGathering > 0 &&
-            s.CurrentGathering < target.MinGathering &&
-            s.BestFoodItemID != 0 &&
-            !s.HasGatheringFood)
-        {
+        // 1. 获得力 / 鉴别力阈值自动吃食
+        if (needsFood)
             return new FishSolverDecision(FishSolverActionKind.UseItem, s.BestFoodItemID, "eat_gathering_food", phase);
-        }
 
-        // 2. 强心剂与熟练妙招（优先补足采集力；鱼识爆发期更积极补满）
+        // 2. 沙利亚克之恩宠与强心剂（鱼识爆发期或当前阶段需多提/鱼眼补足采集力时积极触发）
         var missingGP = s.MaxGP > s.CurrentGP ? s.MaxGP - s.CurrentGP : 0u;
         if (s.Skills.CanThaliaksFavor && s.AnglersArtStacks >= 3 && missingGP >= 150)
             return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_THALIAKS_FAVOR, "thaliaks_favor", phase);
 
+        var burstNeed = ComputeBurstGPNeed(in s, currentGoal, effectiveRemaining, isBigFishGoal, phase, multiHookReserve);
         if (s.Options.UseCordials &&
             s.IsCordialReady &&
             s.BestCordialItemID != 0 &&
-            s.BestCordialRestoreGP > 0 &&
-            phase != FishExecutionPhase.PreWindowPrep)
+            s.BestCordialRestoreGP > 0)
         {
-            var burstNeed = ComputeBurstGPNeed(in s, currentGoal, effectiveRemaining, isBigFishGoal, phase);
+            var allowTopOffCordial = phase != FishExecutionPhase.PreWindowPrep;
             var threshold = phase == FishExecutionPhase.IntuitionBurst
                 ? (uint)MathF.Ceiling(s.BestCordialRestoreGP * 0.65f)
                 : (uint)MathF.Ceiling(s.BestCordialRestoreGP * 0.85f);
-            if (missingGP >= threshold || (burstNeed > s.CurrentGP && missingGP >= 150))
+            if ((allowTopOffCordial && missingGP >= threshold) || (burstNeed > s.CurrentGP && missingGP >= 150))
                 return new FishSolverDecision(FishSolverActionKind.UseItem, s.BestCordialItemID, "cordial", phase);
         }
 
-        // 3. 必备前置状态：钓组 / 收藏品手套（收藏品目标或窗前最后一条前置鱼卡窗开启；离开该状态后自动关闭手套）
-        var needsSnagging = (target is { RequiresSnagging: true } || active is { RequiresSnagging: true });
+        // 3. 必备前置状态：钓组 / 鱼眼 / 收藏品手套
+        var needsSnagging = target is { RequiresSnagging: true } ||
+                            currentGoal is { RequiresSnagging: true } ||
+                            active is { RequiresSnagging: true };
         if (needsSnagging && !s.HasSnagging && s.Skills.CanSnagging)
             return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_SNAGGING, "snagging", phase);
 
+        if (s.CanOpenGoalWithFishEyes &&
+            !s.HasFishEyes &&
+            s.Skills.CanFishEyes &&
+            s.CurrentGP >= GP_FISH_EYES + hooksetReserve)
+        {
+            return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_FISH_EYES, "fish_eyes", phase);
+        }
+
+        var predictedPredatorYield = s.IsHuntingPredator
+            ? ComputeMaxSingleCatchYield(in s, currentGoal, effectiveRemaining)
+            : 1;
         var needsPrepGlove = phase == FishExecutionPhase.PreWindowPrep &&
                              s.IsHuntingPredator &&
-                             s.IsLastPredatorBeforeIntuition &&
+                             predatorAccessibleNow &&
                              s.CanHoldLastPredatorCollectable &&
-                             s.Options.UseCollectablePrepHold;
-        var needsTargetGlove = !s.IsHuntingPredator && target is { IsCollectable: true };
+                             s.Options.UseCollectablePrepHold &&
+                             effectiveRemaining <= predictedPredatorYield;
+        var needsTargetGlove = !s.IsHuntingPredator && s.TargetRequiresCollectable;
         if ((needsPrepGlove || needsTargetGlove) && !s.HasCollectorsGlove && s.Skills.CanCollectorsGlove)
         {
             return new FishSolverDecision(
@@ -386,47 +470,77 @@ public static class AutoFishSolver
         if (!needsPrepGlove && !needsTargetGlove && s.HasCollectorsGlove && target is not null && s.Skills.CanCollectorsGlove)
             return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_COLLECTORS_GLOVE, "disable_collectors_glove", phase);
 
-        // 4. 游动饵存鱼（熟练渔技 / Spareful Hand）：前置鱼阶段或窗前预备阶段钓到本体以小钓大垫刀鱼时优先存入游动饵槽
+        // 4. 游动饵存鱼（熟练渔技 / Spareful Hand）与「鱼篓专一」双倍垫刀机制：
+        //    a) 窗前预备或跨阶段捕获本体垫刀鱼时直接入篓；
+        //    b) 正式追猎/直感期钓获大尺寸垫刀鱼且采集力足以覆盖「熟练妙招 100 + 专一垂钓 350 + 下游多提/提钩保留」时，
+        //       先入篓保留第 1 条游动饵，紧接下一拍释放专一垂钓复制第 2 条垫刀鱼（1 条垫刀鱼 -> 2 次以小钓大机会）。
+        var matchesGoalMooch = currentGoal is { RequiresMooch: true } && IsMoochStepMatch(currentGoal, s.LastCaughtItemID);
+        var matchesTargetMooch = target is { RequiresMooch: true } && IsMoochStepMatch(target, s.LastCaughtItemID);
         if (s.Options.UseSwimbait &&
-            (s.IsHuntingPredator || phase == FishExecutionPhase.PreWindowPrep) &&
-            target is { RequiresMooch: true } &&
+            s.SelectedSwimBaitSlot < 0 &&
             s.CanMoochPrevious &&
-            IsMoochStepMatch(target, s.LastCaughtItemID) &&
+            (matchesGoalMooch || matchesTargetMooch) &&
             CountSwimbaitSlots(in s) < 3 &&
             s.Skills.CanSparefulHand &&
-            s.CurrentGP >= GP_SPAREFUL_HAND)
+            s.CurrentGP >= GP_SPAREFUL_HAND + hooksetReserve)
         {
-            return new FishSolverDecision(
-                FishSolverActionKind.UseAction,
-                ACTION_SPAREFUL_HAND,
-                phase == FishExecutionPhase.PreWindowPrep ? "bank_swimbait_pre_window" : "bank_swimbait_for_intuition",
-                phase);
+            var bankForPreWindow = onlyBankingSwimbaitPreWindow;
+            var bankTargetWhilePredator = s.IsHuntingPredator && matchesTargetMooch && !matchesGoalMooch;
+            var canSwimbaitIdenticalCombo = !bankForPreWindow &&
+                                            matchesGoalMooch &&
+                                            s.Options.UseOptimalBuffs &&
+                                            !s.HasIdenticalCast &&
+                                            s.CanIdenticalCastPrevious &&
+                                            s.Skills.CanIdenticalCastAction &&
+                                            (s.WindowEndsInSec <= 0 || s.WindowEndsInSec >= 75) &&
+                                            s.CurrentGP >= GP_SPAREFUL_HAND + GP_IDENTICAL_CAST + hooksetReserve &&
+                                            EstimateEffectiveGPAfterCast(in s, GP_SPAREFUL_HAND + GP_IDENTICAL_CAST) >= multiHookReserve + hooksetReserve;
+
+            if (bankForPreWindow || bankTargetWhilePredator || canSwimbaitIdenticalCombo)
+            {
+                var bankReason = bankForPreWindow
+                    ? "bank_swimbait_pre_window"
+                    : canSwimbaitIdenticalCombo
+                        ? "bank_swimbait_identical_combo"
+                        : "bank_swimbait_for_intuition";
+                return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_SPAREFUL_HAND, bankReason, phase);
+            }
         }
 
-        // 5. 消耗已存入的游动饵（窗前预备非前置鱼阶段保留游动饵待开窗再消耗）
-        if (s.Options.UseSwimbait &&
-            !(phase == FishExecutionPhase.PreWindowPrep && !s.IsHuntingPredator) &&
+        var hasLiveMoochReady = isMoochGoal &&
+                                currentGoal is not null &&
+                                !onlyBankingSwimbaitPreWindow &&
+                                IsMoochChainOrSelfMatch(currentGoal, s.LastCaughtItemID) &&
+                                (s.CanMoochPrevious ||
+                                 s.HasMakeshiftBait ||
+                                 (s.CanMooch2Previous &&
+                                  ((s.Skills.CanMooch2 && s.CurrentGP >= GP_MOOCH2 + hooksetReserve) ||
+                                   (s.Skills.CanMakeshiftBait && s.AnglersArtStacks >= 5))));
+
+        // 4.5 「鱼篓专一」第二拍 / 普通尺寸垫刀鱼专一复制：刚存入游动饵或以小钓大II冷却中时，用专一垂钓再锁定 1 条垫刀鱼。
+        if (s.Options.UseOptimalBuffs &&
             isMoochGoal &&
             currentGoal is not null &&
-            TryFindMatchingSwimbaitSlot(in s, currentGoal, out var swimSlot))
+            !hasLiveMoochReady &&
+            s.SelectedSwimBaitSlot < 0 &&
+            !s.HasIdenticalCast &&
+            s.CanIdenticalCastPrevious &&
+            s.Skills.CanIdenticalCastAction &&
+            IsMoochStepMatch(currentGoal, s.LastCaughtItemID) &&
+            (!onlyBankingSwimbaitPreWindow || CountSwimbaitSlots(in s) < 3) &&
+            (s.WindowEndsInSec <= 0 || s.WindowEndsInSec >= 60) &&
+            s.CurrentGP >= GP_IDENTICAL_CAST + hooksetReserve &&
+            EstimateEffectiveGPAfterCast(in s, GP_IDENTICAL_CAST) >= multiHookReserve + hooksetReserve)
         {
-            if (s.SelectedSwimBaitSlot != swimSlot)
-                return new FishSolverDecision(FishSolverActionKind.SelectSwimbait, (uint)swimSlot, "select_swimbait", phase);
-
-            if (s.Options.UseOptimalBuffs &&
-                !s.HasChum &&
-                s.Skills.CanChum &&
-                s.CurrentGP >= GP_CHUM + (s.HasPatience ? GP_HOOKSET : 0u))
-                return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_CHUM, "chum_swimbait", phase);
-
-            return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_CAST, "cast_swimbait", phase);
+            return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_IDENTICAL_CAST, "identical_cast_mooch_starter", phase);
         }
 
-        // 6. 即时以小钓大链优先消费（窗前预备非前置鱼阶段若无法存游动饵则不消耗于空窗）
-        if (!(phase == FishExecutionPhase.PreWindowPrep && !s.IsHuntingPredator) &&
+        // 5. 即时以小钓大链优先消费（置于消费游动饵之前，防止选游动饵冲掉刚钓上的即时以小钓大机会）
+        if (!onlyBankingSwimbaitPreWindow &&
+            s.SelectedSwimBaitSlot < 0 &&
             isMoochGoal &&
             currentGoal is not null &&
-            IsMoochStepMatch(currentGoal, s.LastCaughtItemID))
+            IsMoochChainOrSelfMatch(currentGoal, s.LastCaughtItemID))
         {
             if (s.CanMoochPrevious && s.Skills.CanMooch)
                 return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_MOOCH, "mooch", phase);
@@ -434,47 +548,90 @@ public static class AutoFishSolver
             if (s.HasMakeshiftBait && s.Skills.CanMooch)
                 return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_MOOCH, "makeshift_mooch", phase);
 
-            if (s.CanMooch2Previous && s.Skills.CanMooch2 && s.CurrentGP >= GP_MOOCH2)
-                return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_MOOCH2, "mooch2", phase);
-
             if (s.Skills.CanMakeshiftBait && !s.HasMakeshiftBait && s.AnglersArtStacks >= 5 && s.CanMooch2Previous)
                 return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_MAKESHIFT_BAIT, "makeshift_bait", phase);
+
+            if (s.CanMooch2Previous && s.Skills.CanMooch2 && s.CurrentGP >= GP_MOOCH2 + hooksetReserve)
+                return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_MOOCH2, "mooch2", phase);
         }
 
-        // 7. 可解释 EV 增益决策（专一垂钓 / 拍击水面 / 撒饵 / 耐心）
+        // 6. 消耗已存入的游动饵（专一垂钓生效中不切换游动饵，避免覆盖专一状态；需多提时确保投出游动饵后够多提 GP）
+        if (s.Options.UseSwimbait &&
+            !onlyBankingSwimbaitPreWindow &&
+            !s.HasIdenticalCast &&
+            isMoochGoal &&
+            currentGoal is not null &&
+            TryFindMatchingSwimbaitSlot(in s, currentGoal, out var swimSlot))
+        {
+            var canAffordSwimbaitHook = multiHookReserve == 0 ||
+                                        EstimateEffectiveGPAfterCast(in s, 0) >= multiHookReserve ||
+                                        (s.WindowEndsInSec is > 0 and <= 45);
+            if (canAffordSwimbaitHook)
+            {
+                if (s.SelectedSwimBaitSlot != swimSlot)
+                    return new FishSolverDecision(FishSolverActionKind.SelectSwimbait, (uint)swimSlot, "select_swimbait", phase);
+
+                if (s.Options.UseOptimalBuffs &&
+                    !s.HasChum &&
+                    s.Skills.CanChum &&
+                    s.CurrentGP >= GP_CHUM + hooksetReserve &&
+                    EstimateEffectiveGPAfterCast(in s, GP_CHUM) >= multiHookReserve + hooksetReserve)
+                    return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_CHUM, "chum_swimbait", phase);
+
+                return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_CAST, "cast_swimbait", phase);
+            }
+        }
+
+        // 7. 可解释 EV 增益决策（大鱼猎手 / 耐心 / 专一垂钓 / 拍击水面 / 撒饵）
         if (s.Options.UseOptimalBuffs && currentGoal is not null)
         {
             if (isMoochGoal)
             {
-                if (!s.HasPrizeCatch && !s.HasPatience && s.Skills.CanPrizeCatch && s.CurrentGP >= GP_PRIZE_CATCH + GP_MOOCH2)
+                // 大鱼猎手无提钩成功率惩罚（不附加 764 状态），与多提（如双提雕塑家）和专一垂钓完全兼容
+                var prizeReserve = multiHookReserve > 0 ? multiHookReserve : 0u;
+                if (!s.HasPrizeCatch &&
+                    !s.HasPatience &&
+                    s.Skills.CanPrizeCatch &&
+                    s.CurrentGP >= GP_PRIZE_CATCH + hooksetReserve &&
+                    EstimateEffectiveGPAfterCast(in s, GP_PRIZE_CATCH) >= prizeReserve + hooksetReserve &&
+                    (s.HasIdenticalCast || !s.Skills.CanMooch2 || s.CurrentGP >= GP_PRIZE_CATCH + prizeReserve + 100u))
+                {
                     return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_PRIZE_CATCH, "prize_catch_mooch", phase);
+                }
 
-                if (!s.HasPatience && !s.HasPrizeCatch && s.Skills.CanPatience2 && s.CurrentGP >= GP_PATIENCE2 + GP_HOOKSET)
-                    return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_PATIENCE2, "patience2_mooch", phase);
+                // 计划使用双重/三重提钩（multiHookReserve > 0）时严禁开启耐心/耐心II，避免 764 状态导致多提大概率脱钩
+                if (multiHookReserve == 0 && !s.HasPatience && !s.HasPrizeCatch)
+                {
+                    if (s.Skills.CanPatience2 && s.CurrentGP >= GP_PATIENCE2 + GP_HOOKSET)
+                        return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_PATIENCE2, "patience2_mooch", phase);
 
-                if (!s.HasPatience && !s.HasPrizeCatch && s.Skills.CanPatience && s.CurrentGP >= GP_PATIENCE + GP_HOOKSET)
-                    return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_PATIENCE, "patience_mooch", phase);
+                    if (s.Skills.CanPatience && s.CurrentGP >= GP_PATIENCE + GP_HOOKSET)
+                        return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_PATIENCE, "patience_mooch", phase);
+                }
 
-                var slapMooch = AutoFishEVModel.EvaluateSurfaceSlap(in s, currentGoal, effectiveRemaining, isBigFishGoal, phase);
+                var slapMooch = AutoFishEVModel.EvaluateSurfaceSlap(in s, active ?? currentGoal, effectiveRemaining, isBigFishGoal, phase, multiHookReserve);
                 if (slapMooch.Recommended)
                     return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_SURFACE_SLAP, "surface_slap_mooch", phase);
+
+                var chumMooch = AutoFishEVModel.EvaluateChum(in s, active ?? currentGoal, effectiveRemaining, isBigFishGoal, phase, multiHookReserve);
+                if (chumMooch.Recommended)
+                    return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_CHUM, chumMooch.Reason, phase);
             }
             else
             {
-                // 7a. 专一垂钓（普通鱼与直感前置鱼均可专一+双/三提；鱼王/收藏品/最后一条卡窗前置鱼禁用）
+                // 7a. 专一垂钓（所有非鱼王普通鱼/直感前置鱼均可专一+双/三提；最后一批已满额卡窗的前置鱼若单提即满则无需专一）
                 if (!isBigFishGoal &&
-                    !currentGoal.IsCollectable &&
-                    !needsPrepGlove &&
+                    !s.TargetRequiresCollectable &&
                     !s.HasIdenticalCast &&
                     s.CanIdenticalCastPrevious &&
                     s.LastCaughtItemID == currentGoal.ItemID &&
                     effectiveRemaining >= 2 &&
                     s.Skills.CanIdenticalCastAction &&
-                    s.CurrentGP >= GP_IDENTICAL_CAST)
+                    s.CurrentGP >= GP_IDENTICAL_CAST + hooksetReserve)
                 {
-                    var canAffordTriple = effectiveRemaining >= 3 && s.Skills.CanTripleHook &&
+                    var canAffordTriple = effectiveRemaining >= 3 && !s.HasPatience && s.Skills.CanTripleHook &&
                                           EstimateEffectiveGPAfterCast(in s, GP_IDENTICAL_CAST) >= GP_TRIPLE_HOOK;
-                    var canAffordDouble = effectiveRemaining >= 2 && s.Skills.CanDoubleHook &&
+                    var canAffordDouble = effectiveRemaining >= 2 && !s.HasPatience && s.Skills.CanDoubleHook &&
                                           EstimateEffectiveGPAfterCast(in s, GP_IDENTICAL_CAST) >= GP_DOUBLE_HOOK;
 
                     if (canAffordTriple || canAffordDouble || s.Competition.SameTugCompetitors > 0)
@@ -482,12 +639,12 @@ public static class AutoFishSolver
                 }
 
                 // 7b. 拍击水面（由 EV 模型基于实测权重与阶段判断是否正收益）
-                var slapDecision = AutoFishEVModel.EvaluateSurfaceSlap(in s, currentGoal, effectiveRemaining, isBigFishGoal, phase);
+                var slapDecision = AutoFishEVModel.EvaluateSurfaceSlap(in s, currentGoal, effectiveRemaining, isBigFishGoal, phase, multiHookReserve);
                 if (slapDecision.Recommended)
                     return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_SURFACE_SLAP, slapDecision.Reason, phase);
 
                 // 7c. 撒饵（由 EV 模型综合剩余窗口、爆发阶段与 GP 保留评估）
-                var chumDecision = AutoFishEVModel.EvaluateChum(in s, currentGoal, effectiveRemaining, isBigFishGoal, phase);
+                var chumDecision = AutoFishEVModel.EvaluateChum(in s, currentGoal, effectiveRemaining, isBigFishGoal, phase, multiHookReserve);
                 if (chumDecision.Recommended)
                     return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_CHUM, chumDecision.Reason, phase);
             }
@@ -500,20 +657,42 @@ public static class AutoFishSolver
     private static FishSolverDecision DecideInWater(in FishSolverState s, FishExecutionPhase phase)
     {
         var active = s.ActiveStepFish ?? s.TargetFish;
+        var currentGoal = ResolveCurrentGoal(in s);
+        var effectiveRemaining = s.IsHuntingPredator
+            ? Math.Max(1, s.RemainingPredatorCount)
+            : Math.Max(1, s.RemainingTargetCount);
+        var hooksetReserve = s.HasPatience ? GP_HOOKSET : 0u;
+        var multiHookReserve = ComputeMultiHookGPReserve(in s, currentGoal, effectiveRemaining);
 
-        // 1. 诱饵技能（雄心/谦逊之诱；已触发必咬音效后停止再叠诱饵）
+        // 1. 诱饵技能（7.0 显式要求或老版本鱼种在采集力充裕且存在反向提钩竞争鱼时择机触发；严格保留耐心提钩 50 GP 与多提预算）
         if (s.Options.UseLureSkills &&
             active is not null &&
-            active.LureType != FishLureType.None &&
             !s.HasIdenticalCast &&
             !s.HasGuaranteedBite)
         {
+            var lureType = active.LureType;
             var desiredStacks = Math.Max((byte)1, active.LureStack);
-            if (s.LureStacksApplied < desiredStacks && s.CurrentGP >= GP_LURE)
+            var minRequiredGP = GP_LURE + hooksetReserve;
+
+            if (lureType == FishLureType.None &&
+                s.LureStacksApplied == 0 &&
+                phase is FishExecutionPhase.TargetCatch or FishExecutionPhase.IntuitionBurst &&
+                (active.IsBigFish || phase == FishExecutionPhase.IntuitionBurst) &&
+                s.Competition.OppositeHooksetBiteRate >= 0.12f)
             {
-                if (active.LureType == FishLureType.Ambitious && s.Skills.CanAmbitiousLure)
+                lureType      = active.Hookset == FishHookset.Precision ? FishLureType.Modest : active.Hookset == FishHookset.Powerful ? FishLureType.Ambitious : FishLureType.None;
+                desiredStacks = 1;
+                minRequiredGP = Math.Max(450u, s.MaxGP > 200u ? s.MaxGP - 200u : 350u) + hooksetReserve;
+            }
+
+            if (lureType != FishLureType.None &&
+                s.LureStacksApplied < desiredStacks &&
+                s.CurrentGP >= minRequiredGP &&
+                (multiHookReserve == 0 || s.CurrentGP >= GP_LURE + multiHookReserve + hooksetReserve))
+            {
+                if (lureType == FishLureType.Ambitious && s.Skills.CanAmbitiousLure)
                     return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_AMBITIOUS_LURE, "ambitious_lure", phase);
-                if (active.LureType == FishLureType.Modest && s.Skills.CanModestLure)
+                if (lureType == FishLureType.Modest && s.Skills.CanModestLure)
                     return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_MODEST_LURE, "modest_lure", phase);
             }
         }
@@ -538,38 +717,99 @@ public static class AutoFishSolver
     private static FishSolverDecision DecideOnBite(in FishSolverState s, FishExecutionPhase phase)
     {
         var active = s.ActiveStepFish ?? s.TargetFish;
+        var currentGoal = ResolveCurrentGoal(in s);
+        var isGoalStep = active is not null && currentGoal is not null && active.ItemID == currentGoal.ItemID;
         var isTargetStep = !s.IsHuntingPredator && (active is null || s.TargetFish is null || active.ItemID == s.TargetFish.ItemID);
-        var isBigFishStep = isTargetStep && active is { IsBigFish: true };
+        var isBigFishStep = active is { IsBigFish: true } || (isTargetStep && s.TargetFish is { IsBigFish: true });
         var effectiveRemaining = s.IsHuntingPredator
             ? Math.Max(1, s.RemainingPredatorCount)
             : Math.Max(1, s.RemainingTargetCount);
+        var wantsMultiHookHere = isGoalStep &&
+                                 !isBigFishStep &&
+                                 !s.HasPatience &&
+                                 effectiveRemaining >= 2 &&
+                                 (!s.TargetRequiresCollectable || s.IsHuntingPredator);
 
         // 窗前预备仅做预拍水时：咬钩一律直接单提以便拿到高权重杂鱼后立刻拍击水面
         if (phase == FishExecutionPhase.PreWindowPrep && !s.IsHuntingPredator && s.TargetFish is { RequiresMooch: false })
             return ChooseSingleHook(in s, active, phase);
 
-        // 1. 专一垂钓生效：100% 锁定当前阶段目标鱼
+        // 1. 专一垂钓生效：100% 锁定当前阶段鱼种
         if (s.HasIdenticalCast && !isBigFishStep)
-            return ChooseOptimalHookForConfirmedTarget(in s, active, effectiveRemaining, isBigFishStep, phase);
-
-        // 2. 放竿跳过评估（错竿型 / 明显超时或鱼王过早咬钩；必咬生效时永不跳过）
-        var skipDecision = AutoFishEVModel.EvaluateBiteSkip(in s, active, isBigFishStep);
-        if (skipDecision.Recommended)
-            return new FishSolverDecision(FishSolverActionKind.Wait, 0, skipDecision.Reason, phase);
-
-        // 3. 目标竿型唯一且非鱼王：免专一直出双/三提
-        if (!isBigFishStep &&
-            !s.IsMoochCast &&
-            s.Options.UseOptimalBuffs &&
-            s.Competition.TargetTugIsUnique &&
-            active is not null &&
-            s.BiteTug == active.Tug)
         {
-            return ChooseOptimalHookForConfirmedTarget(in s, active, effectiveRemaining, isBigFishStep, phase);
+            return isGoalStep
+                ? ChooseOptimalHookForConfirmedTarget(in s, active, effectiveRemaining, isBigFishStep, phase)
+                : ChooseSingleHook(in s, active, phase);
         }
 
-        // 4. 单提（耐心下严格按精准/强力提钩，非耐心下常规提钩）
+        // 2. 窗内高权重杂鱼预采样拍水（如 spot=30 黎明少女窗内尚未拍水时，先提 1 条 39% 绯红鳟/樱鳟立即触发拍击水面）
+        if (ShouldHookCompetitorForSurfaceSlap(in s, active, phase))
+            return ChooseSingleHook(in s, null, phase, reasonOverride: "hook_for_surface_slap");
+
+        // 3. 放竿跳过评估（错竿型 / 同竿型干扰鱼早咬或超时；命中跳过时优先释放「平息」0.8s 瞬断，免等 10s 脱竿）
+        var skipDecision = AutoFishEVModel.EvaluateBiteSkip(in s, active, isBigFishStep, wantsMultiHookHere);
+        if (skipDecision.Recommended)
+        {
+            return s.Skills.CanRest
+                ? new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_REST, skipDecision.Reason, phase)
+                : new FishSolverDecision(FishSolverActionKind.Wait, 0, skipDecision.Reason, phase);
+        }
+
+        // 4. 非鱼王目标鱼（含以小钓大前置鱼如雕塑家 ×2、唯一竿型或高占比直感前置鱼）：通过咬钩窗过滤后直出双/三提
+        if (wantsMultiHookHere &&
+            s.Options.UseOptimalBuffs &&
+            active is not null &&
+            (active.Tug == FishTug.Unknown || s.BiteTug == active.Tug))
+        {
+            var confirmedOrMoochGoal = s.Competition.TargetTugIsUnique ||
+                                       s.IsMoochCast ||
+                                       (s.IsHuntingPredator &&
+                                        (!s.Skills.CanIdenticalCastAction ||
+                                         (s.Competition.HasEmpiricalRates && s.Competition.TargetBiteRate >= 0.55f)));
+            if (confirmedOrMoochGoal)
+                return ChooseOptimalHookForConfirmedTarget(in s, active, effectiveRemaining, isBigFishStep, phase);
+        }
+
+        // 5. 单提（耐心/764 状态下严格按精准/强力提钩，非耐心下常规提钩）
         return ChooseSingleHook(in s, active, phase);
+    }
+
+    private static bool ShouldHookCompetitorForSurfaceSlap
+    (
+        in FishSolverState s,
+        FishCatalogEntry?  active,
+        FishExecutionPhase phase
+    )
+    {
+        if (active is null ||
+            s.HasSurfaceSlap ||
+            s.HasIdenticalCast ||
+            s.HasGuaranteedBite ||
+            s.IsMoochCast ||
+            s.CanSurfaceSlapPrevious ||
+            !s.Options.UseOptimalBuffs ||
+            !s.Skills.CanSurfaceSlapAction ||
+            phase is not (FishExecutionPhase.TargetCatch or FishExecutionPhase.IntuitionBurst))
+            return false;
+
+        if (!active.IsBigFish && phase != FishExecutionPhase.IntuitionBurst)
+            return false;
+
+        if (s.WindowEndsInSec is > 0 and < 55)
+            return false;
+
+        var hooksetCost = s.HasPatience ? GP_HOOKSET : 0u;
+        if (s.CurrentGP < GP_SURFACE_SLAP + GP_CHUM + hooksetCost)
+            return false;
+
+        if (!s.Competition.HasEmpiricalRates || s.Competition.MaxCompetitorBiteRate < 0.25f)
+            return false;
+
+        if (active.Tug == FishTug.Unknown || s.BiteTug == FishTug.Unknown || s.BiteTug == active.Tug)
+            return false;
+
+        return s.Competition.BestSurfaceSlapFishTug == FishTug.Unknown ||
+               s.BiteTug == s.Competition.BestSurfaceSlapFishTug;
     }
 
     private static FishSolverDecision ChooseOptimalHookForConfirmedTarget
@@ -581,7 +821,8 @@ public static class AutoFishSolver
         FishExecutionPhase phase
     )
     {
-        var canMulti = !isBigFishStep && (active is null || !active.IsCollectable);
+        var willAcceptCollectable = !s.IsHuntingPredator && (s.TargetRequiresCollectable || s.HasCollectorsGlove);
+        var canMulti = !isBigFishStep && !s.HasPatience && !willAcceptCollectable;
         if (canMulti && s.Options.UseOptimalBuffs)
         {
             if (effectiveRemaining >= 3 && s.Skills.CanTripleHook && s.CurrentGP >= GP_TRIPLE_HOOK)
@@ -594,7 +835,13 @@ public static class AutoFishSolver
         return ChooseSingleHook(in s, active, phase);
     }
 
-    private static FishSolverDecision ChooseSingleHook(in FishSolverState s, FishCatalogEntry? active, FishExecutionPhase phase)
+    private static FishSolverDecision ChooseSingleHook
+    (
+        in FishSolverState s,
+        FishCatalogEntry?  active,
+        FishExecutionPhase phase,
+        string?            reasonOverride = null
+    )
     {
         if (s.HasPatience && s.CurrentGP >= GP_HOOKSET)
         {
@@ -606,13 +853,67 @@ public static class AutoFishSolver
             }
 
             if (hookset == FishHookset.Precision && s.Skills.CanPrecisionHookset)
-                return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_PRECISION_HS, "precision_hookset", phase);
+                return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_PRECISION_HS, reasonOverride ?? "precision_hookset", phase);
 
             if (hookset == FishHookset.Powerful && s.Skills.CanPowerfulHookset)
-                return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_POWERFUL_HS, "powerful_hookset", phase);
+                return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_POWERFUL_HS, reasonOverride ?? "powerful_hookset", phase);
         }
 
-        return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_HOOK, "hook", phase);
+        return new FishSolverDecision(FishSolverActionKind.UseAction, ACTION_HOOK, reasonOverride ?? "hook", phase);
+    }
+
+    private static FishCatalogEntry? ResolveCurrentGoal(in FishSolverState s)
+    {
+        if (s.GoalFish is not null)
+            return s.GoalFish;
+
+        return s.IsHuntingPredator ? (s.ActiveStepFish ?? s.TargetFish) : s.TargetFish;
+    }
+
+    private static bool ShouldHoldPredatorCollectableOnConfirm(in FishSolverState s)
+    {
+        if (!s.CanHoldLastPredatorCollectable)
+            return false;
+
+        if (s.IsLastPredatorBeforeIntuition)
+            return true;
+
+        var yield = Math.Max(1, s.LastHookPredictedYield);
+        return s.IsHuntingPredator && s.RemainingPredatorCount > 0 && s.RemainingPredatorCount <= yield;
+    }
+
+    private static int ComputeMaxSingleCatchYield(in FishSolverState s, FishCatalogEntry? goal, int effectiveRemaining)
+    {
+        if (goal is { IsBigFish: true } || s.HasPatience || !s.Options.UseOptimalBuffs)
+            return 1;
+
+        var maxRecoverableGP = EstimateEffectiveGPAfterCast(in s, 0);
+        if (effectiveRemaining >= 3 && s.Skills.CanTripleHook && maxRecoverableGP >= GP_TRIPLE_HOOK)
+            return 3;
+        if (effectiveRemaining >= 2 && s.Skills.CanDoubleHook && maxRecoverableGP >= GP_DOUBLE_HOOK)
+            return 2;
+
+        return 1;
+    }
+
+    private static uint ComputeMultiHookGPReserve(in FishSolverState s, FishCatalogEntry? goal, int effectiveRemaining)
+    {
+        if (goal is null || goal.IsBigFish || s.HasPatience || !s.Options.UseOptimalBuffs || effectiveRemaining < 2)
+            return 0;
+
+        var willAcceptCollectable = !s.IsHuntingPredator && (s.TargetRequiresCollectable || s.HasCollectorsGlove);
+        if (willAcceptCollectable)
+            return 0;
+
+        if (goal.RequiresMooch || s.HasIdenticalCast || s.Competition.TargetTugIsUnique)
+        {
+            if (effectiveRemaining >= 3 && s.Skills.CanTripleHook && s.MaxGP >= GP_TRIPLE_HOOK)
+                return GP_TRIPLE_HOOK;
+            if (s.Skills.CanDoubleHook && s.MaxGP >= GP_DOUBLE_HOOK)
+                return GP_DOUBLE_HOOK;
+        }
+
+        return 0;
     }
 
     private static uint ComputeBurstGPNeed
@@ -621,11 +922,18 @@ public static class AutoFishSolver
         FishCatalogEntry?  goal,
         int                effectiveRemaining,
         bool               isBigFishGoal,
-        FishExecutionPhase phase
+        FishExecutionPhase phase,
+        uint               multiHookReserve
     )
     {
+        if (s.CanOpenGoalWithFishEyes && !s.HasFishEyes && s.Skills.CanFishEyes)
+            return GP_FISH_EYES;
+
         if (phase == FishExecutionPhase.IntuitionBurst)
             return GP_SURFACE_SLAP + GP_CHUM;
+
+        if (multiHookReserve > 0)
+            return multiHookReserve;
 
         if (isBigFishGoal)
             return GP_CHUM;
@@ -638,7 +946,7 @@ public static class AutoFishSolver
                 return GP_DOUBLE_HOOK;
         }
 
-        if (goal is { RequiresMooch: false, IsCollectable: false } &&
+        if (goal is { RequiresMooch: false, IsBigFish: false } &&
             effectiveRemaining >= 2 &&
             s.LastCaughtItemID == goal.ItemID &&
             s.CanIdenticalCastPrevious)
@@ -710,4 +1018,8 @@ public static class AutoFishSolver
 
         return false;
     }
+
+    private static bool IsMoochChainOrSelfMatch(FishCatalogEntry target, uint caughtItemID) =>
+        IsMoochStepMatch(target, caughtItemID) ||
+        (target.IsBitingSelf && caughtItemID != 0 && caughtItemID == target.ItemID);
 }

@@ -38,14 +38,13 @@ public readonly record struct FishScheduleCandidate
     bool                HasUsableBait,
     bool                CanAutoBuyBait,
     FishingWindowStatus Window,
-    long                CooldownUntilUnixSec = 0
+    long                CooldownUntilUnixSec = 0,
+    bool                RequiresMooch        = false
 )
 {
     public bool HasWindowRestriction => HasTimeRestriction || HasWeatherRestriction;
 
-    public long PrepLeadSec => RequiresPredators
-        ? AutoFishSolver.PRE_WINDOW_PREP_LEAD_SEC
-        : AutoFishSolver.PRE_WINDOW_SLAP_LEAD_SEC;
+    public long PrepLeadSec => AutoFishSolver.ComputePreWindowLeadSeconds(Tier, RequiresPredators, RequiresMooch);
 
     public FishScheduleSkipReason GetStaticSkipReason()
     {
@@ -87,7 +86,7 @@ public readonly record struct OrderedFishScheduleEntry
 /// </summary>
 public static class AutoFishScheduler
 {
-    public const long MIN_OPEN_REMAIN_SEC        = 45;
+    public const long MIN_OPEN_REMAIN_SEC        = 90;
     public const int  PREEMPT_HYSTERESIS_MARGIN  = 120;
     public const int  TIER_A_OPEN_BAND           = 1000;
     public const int  TIER_A_PREP_BAND           = 850;
@@ -227,7 +226,10 @@ public static class AutoFishScheduler
         }
 
         if (c.Window.HasWindow && c.Window.StartsInSeconds > 0 && c.Window.StartsInSeconds <= c.PrepLeadSec)
-            return TIER_A_PREP_BAND + baseScore + scarcity + predatorBonus;
+        {
+            var proximity = (int)Math.Clamp((c.PrepLeadSec - c.Window.StartsInSeconds) / 30L, 0L, 30L);
+            return TIER_A_PREP_BAND + baseScore + scarcity + predatorBonus + proximity;
+        }
 
         return 0;
     }

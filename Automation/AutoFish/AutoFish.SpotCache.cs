@@ -25,7 +25,8 @@ public readonly record struct FishShoreCandidate
     Vector3 Position,
     float?  PreferredRotation,
     bool    FromCache,
-    bool    IsShoreEdge = false
+    bool    IsShoreEdge  = false,
+    bool    CastVerified = false
 );
 
 /// <summary>
@@ -49,8 +50,8 @@ internal static class AutoFishShorePlanner
 
     internal static List<float> BuildRadialSteps(float spotRadius)
     {
-        ReadOnlySpan<float> template = [10f, 18f, 28f, 40f, 56f, 76f, 100f, 128f, 160f, 196f, 236f, 280f];
-        var maxRadius = Math.Clamp(spotRadius * 1.15f, 36f, 300f);
+        ReadOnlySpan<float> template = [10f, 18f, 28f, 40f, 56f, 76f, 100f, 128f, 160f, 196f, 236f, 280f, 330f, 390f, 460f, 540f, 600f];
+        var maxRadius = Math.Clamp(spotRadius * 1.15f, 36f, 600f);
         var steps = new List<float>(template.Length + 1);
         for (var i = 0; i < template.Length; i++)
         {
@@ -91,6 +92,9 @@ internal static class AutoFishShorePlanner
             if (a.Candidate.FromCache != b.Candidate.FromCache)
                 return a.Candidate.FromCache ? -1 : 1;
 
+            if (a.Candidate.CastVerified != b.Candidate.CastVerified)
+                return a.Candidate.CastVerified ? -1 : 1;
+
             if (a.Candidate.IsShoreEdge != b.Candidate.IsShoreEdge)
                 return a.Candidate.IsShoreEdge ? -1 : 1;
 
@@ -129,7 +133,30 @@ internal static class AutoFishShorePlanner
 
 public sealed partial class AutoFish
 {
-    private const int MAX_CACHED_SPOTS = 512;
+    private const int   MAX_CACHED_SPOTS        = 512;
+    private const ulong WATER_MATERIAL_BIT      = 0x8000;
+    private const ulong CAST_BLOCK_MATERIAL_BIT = 0x4000;
+    private const ulong NON_WALKABLE_MATERIAL   = 0x200000;
+    private const float MAX_WALKABLE_SLOPE_COS  = 0.57357645f; // cos(55°)
+    private const float CAST_RAY_DISTANCE       = 89.44272f;   // sqrt(40^2 + 80^2)
+
+    private static readonly RaycastHelper.RaycastOptions WalkableGroundOptions = new()
+    {
+        LayerMask = 1
+    };
+
+    private static readonly RaycastHelper.RaycastOptions WaterSurfaceOptions = new()
+    {
+        LayerMask     = 1,
+        MaterialMask  = WATER_MATERIAL_BIT,
+        MaterialValue = WATER_MATERIAL_BIT
+    };
+
+    private static readonly RaycastHelper.RaycastOptions CastBlockerOptions = new()
+    {
+        MaterialMask  = CAST_BLOCK_MATERIAL_BIT,
+        MaterialValue = CAST_BLOCK_MATERIAL_BIT
+    };
 
     /// <summary>
     ///     首次在某钓场成功进入钓鱼状态后记录实际可抛竿的地面坐标与朝向，后续优先复用。
@@ -183,10 +210,30 @@ public sealed partial class AutoFish
             saveConfig();
     }
 
+    internal static Vector3 ResolveSpotTeleportReference
+    (
+        uint                                           spotID,
+        uint                                           territoryID,
+        Vector3                                        waterCenter,
+        IReadOnlyDictionary<uint, CachedFishingPosition> cachedSpots
+    )
+    {
+        if (spotID != 0 &&
+            cachedSpots.TryGetValue(spotID, out var cached) &&
+            cached.TerritoryID == territoryID)
+            return cached.ToVector3();
+
+        if (spotID != 0 &&
+            OmniFishCatalog.TryGetSpotShoreAnchors(spotID, out var anchors) &&
+            anchors.Length > 0)
+            return anchors[0].Position;
+
+        return waterCenter;
+    }
+
     /// <summary>
-    ///     远距接近点解析（仅依赖全图 NavMesh，不依赖局部碰撞网格）：
-    ///     优先复用已缓存成功钓位；否则沿水域中心朝向玩家的近侧射线外扩搜索首个干燥水陆交界点，
-    ///     保证首次赴钓场直接飞向最近岸边而非水域中央。
+    ///     远距接近点解析（仅依赖全图 NavMesh 与已验证岸点，不依赖局部碰撞网格）：
+    ///     优先复用已缓存成功钓位与离线实测岸点锚点；无锚点钓场在受控 IPC 预算内沿近侧射线搜索干燥水陆交界点。
     /// </summary>
     private Vector3 ResolveSpotApproachPoint(uint spotID, uint territoryID, Vector3 waterCenter, float spotRadius, Vector3 playerPos)
     {
@@ -195,30 +242,68 @@ public sealed partial class AutoFish
             cached.TerritoryID == territoryID)
             return cached.ToVector3();
 
-        if (NavexIPC.IsPluginEnabled() && NavexIPC.IsGroundReady)
+        var navReady = NavexIPC.IsPluginEnabled() && NavexIPC.IsGroundReady;
+
+        if (spotID != 0 &&
+            OmniFishCatalog.TryGetSpotShoreAnchors(spotID, out var anchors) &&
+            anchors.Length > 0)
+        {
+            var bestAnchor = anchors[0].Position;
+            var bestDistSq = float.MaxValue;
+            for (var i = 0; i < anchors.Length; i++)
+            {
+                var pos = anchors[i].Position;
+                var dx = pos.X - playerPos.X;
+                var dz = pos.Z - playerPos.Z;
+                var dSq = dx * dx + dz * dz;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    bestAnchor = pos;
+                }
+            }
+
+            if (navReady &&
+                TryQueryNearestFloorWithin(bestAnchor, 6f, maxVerticalDelta: 8.5f) is { } snappedAnchor &&
+                !NavexIPC.QueryIsUnderwater(snappedAnchor))
+            {
+                return snappedAnchor;
+            }
+
+            return bestAnchor;
+        }
+
+        if (navReady)
         {
             var approachAngle = AutoFishShorePlanner.ComputeApproachAngle(waterCenter, playerPos);
             var radialSteps = AutoFishShorePlanner.BuildRadialSteps(spotRadius);
             var angleOffsets = AutoFishShorePlanner.NearSideAngleOffsets;
+
+            var centerIsOnDryLand = NavexIPC.QueryGroundContains(waterCenter, 64f) &&
+                                    !NavexIPC.QueryIsUnderwater(waterCenter);
 
             Vector3? bestEdge = null;
             var bestEdgeDistSq = float.MaxValue;
             Vector3? bestDry = null;
             var bestDryDistSq = float.MaxValue;
             var edgeHits = 0;
+            var ipcProbes = 0;
+            const int MAX_APPROACH_IPC_PROBES = 32;
+            var baseProbeY = MathF.Abs(waterCenter.Y) > 0.01f ? waterCenter.Y : playerPos.Y;
 
             var testedFloors = new List<Vector3>(32);
 
-            for (var aIdx = 0; aIdx < angleOffsets.Length && edgeHits < 4; aIdx++)
+            for (var aIdx = 0; aIdx < angleOffsets.Length && edgeHits < 2 && ipcProbes < MAX_APPROACH_IPC_PROBES; aIdx++)
             {
                 var angle = approachAngle + angleOffsets[aIdx];
                 var (sin, cos) = MathF.SinCos(angle);
 
-                for (var rIdx = 0; rIdx < radialSteps.Count; rIdx++)
+                for (var rIdx = 0; rIdx < radialSteps.Count && ipcProbes < MAX_APPROACH_IPC_PROBES; rIdx++)
                 {
+                    ipcProbes++;
                     var r = radialSteps[rIdx];
-                    var probe = new Vector3(waterCenter.X + cos * r, playerPos.Y, waterCenter.Z + sin * r);
-                    if (TryQueryNearestFloorWithin(probe, 8f) is not { } floor ||
+                    var probe = new Vector3(waterCenter.X + cos * r, baseProbeY, waterCenter.Z + sin * r);
+                    if (TryQueryNearestFloorWithin(probe, 8f, maxVerticalDelta: 48f) is not { } floor ||
                         NavexIPC.QueryIsUnderwater(floor))
                         continue;
 
@@ -233,7 +318,11 @@ public sealed partial class AutoFish
                     }
 
                     if (duplicateFloor)
-                        break;
+                    {
+                        if (!centerIsOnDryLand)
+                            break;
+                        continue;
+                    }
 
                     testedFloors.Add(floor);
 
@@ -249,15 +338,18 @@ public sealed partial class AutoFish
                             bestEdgeDistSq = pDistSq;
                             bestEdge       = floor;
                         }
+
+                        break;
                     }
-                    else if (pDistSq < bestDryDistSq)
+
+                    if (pDistSq < bestDryDistSq)
                     {
                         bestDryDistSq = pDistSq;
                         bestDry       = floor;
                     }
 
-                    // 每条射线在命中首个干燥地面后即停止继续向内陆延伸，只锁定水陆边缘带。
-                    break;
+                    if (!centerIsOnDryLand)
+                        break;
                 }
             }
 
@@ -267,8 +359,8 @@ public sealed partial class AutoFish
             if (bestDry is { } dryPoint)
                 return dryPoint;
 
-            var searchExtent = Math.Clamp(spotRadius * 1.4f, 65f, 360f);
-            if (NavexNavigation.QueryNearestPointOnMesh(waterCenter, searchExtent, 1024f) is { } nearMesh &&
+            var searchExtent = Math.Clamp(spotRadius * 1.4f, 65f, 620f);
+            if (NavexNavigation.QueryNearestPointOnMesh(waterCenter, searchExtent, 64f) is { } nearMesh &&
                 !NavexIPC.QueryIsUnderwater(nearMesh))
                 return nearMesh;
 
@@ -282,7 +374,10 @@ public sealed partial class AutoFish
 
     /// <summary>
     ///     在玩家抵达钓场附近且局部碰撞网格已加载后，构建安全干燥岸点列表：
-    ///     优先纳入已缓存钓位、玩家当前立足近岸、接近点与近侧水陆边界点，并严格按近侧岸边优先排序。
+    ///     1. 优先复用已缓存钓位；
+    ///     2. 直接通过 BGCollision 钓鱼水面材质 (0x8000) 探测河道/湖面并吸附至紧邻水面的可走河岸，
+    ///        再以客户端同款抛竿射线验证可入水与正对水域朝向；
+    ///     3. 若为沙海/云海/熔岩等无 0x8000 材质钓场，回退近侧水陆边界扫描并保留林荫/栈桥下地面点。
     /// </summary>
     private List<FishShoreCandidate> BuildShoreCandidates
     (
@@ -296,12 +391,14 @@ public sealed partial class AutoFish
     )
     {
         var cachedCandidates = new List<FishShoreCandidate>(1);
+        var castVerifiedSamples = new List<FishShoreCandidate>(8);
         var primarySamples = new List<FishShoreCandidate>(10);
         var groundOnlySamples = new List<FishShoreCandidate>(8);
-        var testedPoints = new List<Vector3>(32);
+        var testedPoints = new List<Vector3>(48);
         var rejectCounts = new Dictionary<string, int>(8);
         var navHits = 0;
         var underwaterSkips = 0;
+        var waterSurfaceHits = 0;
 
         void RecordReject(string reason)
         {
@@ -320,7 +417,87 @@ public sealed partial class AutoFish
             return false;
         }
 
-        bool TryAcceptCandidate(Vector3 candidate, out bool acceptedAsShoreEdge)
+        var navReady = NavexIPC.IsPluginEnabled() && NavexIPC.IsGroundReady;
+        var ipcCalls = 0;
+        const int MAX_SHORE_IPC_CALLS = 44;
+
+        bool TryAcceptCastVerifiedBank(Vector3 probe, float startYOffset = 1.5f, float? preferredRotHint = null)
+        {
+            for (var i = 0; i < testedPoints.Count; i++)
+            {
+                if (Vector3.DistanceSquared(testedPoints[i], probe) < 2.5f * 2.5f)
+                    return false;
+            }
+            testedPoints.Add(probe);
+
+            // 先执行微秒级原生碰撞与抛竿入水射线，仅在均通过后才做跨插件 NavMesh IPC 校验，避免单帧数百次 IPC 卡顿。
+            if (!TryFindWalkableGround(probe, probe.Y + startYOffset, out var bankGround, out var submerged))
+            {
+                RecordReject("walkable");
+                return false;
+            }
+
+            if (submerged)
+            {
+                underwaterSkips++;
+                return false;
+            }
+
+            float exactRot;
+            if (preferredRotHint.HasValue && CanCastIntoWater(bankGround, preferredRotHint.Value))
+            {
+                exactRot = preferredRotHint.Value;
+            }
+            else
+            {
+                if (!TryFindBestCastWaterRotation(bankGround, rayCount: 8, out _, out var hits) || hits <= 0)
+                    return false;
+
+                TryFindBestCastWaterRotation(bankGround, rayCount: 16, out exactRot, out _);
+            }
+
+            if (NavexIPC.IsPluginEnabled() && ipcCalls < MAX_SHORE_IPC_CALLS)
+            {
+                navHits++;
+                ipcCalls++;
+                if (NavexIPC.QueryIsUnderwater(bankGround))
+                {
+                    underwaterSkips++;
+                    return false;
+                }
+
+                if (navReady)
+                {
+                    ipcCalls++;
+                    if (!NavexIPC.QueryGroundContains(bankGround, 2.5f))
+                    {
+                        RecordReject("mesh_contains");
+                        return false;
+                    }
+                }
+            }
+
+            if (!IsDuplicate(castVerifiedSamples, bankGround))
+                castVerifiedSamples.Add(new FishShoreCandidate(bankGround, PreferredRotation: exactRot, FromCache: false, IsShoreEdge: true, CastVerified: true));
+            return true;
+        }
+
+        bool HasEnoughCastVerifiedDiversity()
+        {
+            if (castVerifiedSamples.Count < 4)
+                return false;
+
+            // 确保至少保留 2 个相距 >= 11m 的可抛岸点，供警戒换位使用
+            var first = castVerifiedSamples[0].Position;
+            for (var i = 1; i < castVerifiedSamples.Count; i++)
+            {
+                if (Vector3.DistanceSquared(first, castVerifiedSamples[i].Position) >= 11f * 11f)
+                    return castVerifiedSamples.Count >= 6;
+            }
+            return false;
+        }
+
+        bool TryAcceptCandidate(Vector3 candidate, out bool acceptedAsShoreEdge, float? fallbackRotation = null)
         {
             acceptedAsShoreEdge = false;
             for (var i = 0; i < testedPoints.Count; i++)
@@ -330,7 +507,11 @@ public sealed partial class AutoFish
             }
             testedPoints.Add(candidate);
 
+            if (ipcCalls >= MAX_SHORE_IPC_CALLS)
+                return false;
+
             navHits++;
+            ipcCalls++;
             if (NavexIPC.IsPluginEnabled() && NavexIPC.QueryIsUnderwater(candidate))
             {
                 underwaterSkips++;
@@ -339,21 +520,62 @@ public sealed partial class AutoFish
 
             if (IsValidDryGroundCandidate(candidate, inFlightCheck: true, out var verifiedFlight, out var flightReject))
             {
-                acceptedAsShoreEdge = IsNearWaterOrMeshBoundary(verifiedFlight, waterCenter);
-                if (!IsDuplicate(primarySamples, verifiedFlight))
-                    primarySamples.Add(new FishShoreCandidate(verifiedFlight, PreferredRotation: null, FromCache: false, IsShoreEdge: acceptedAsShoreEdge));
+                var castOk = TryFindBestCastWaterRotation(verifiedFlight, rayCount: 16, out var castRot, out _);
+                acceptedAsShoreEdge = castOk || fallbackRotation.HasValue || (ipcCalls < MAX_SHORE_IPC_CALLS && IsNearWaterOrMeshBoundary(verifiedFlight, waterCenter));
+                if (!castOk && !fallbackRotation.HasValue)
+                    ipcCalls += 4;
+                var entry = new FishShoreCandidate(
+                    verifiedFlight,
+                    PreferredRotation: castOk ? castRot : fallbackRotation,
+                    FromCache: false,
+                    IsShoreEdge: acceptedAsShoreEdge,
+                    CastVerified: castOk);
+                if (castOk)
+                {
+                    if (!IsDuplicate(castVerifiedSamples, verifiedFlight))
+                        castVerifiedSamples.Add(entry);
+                }
+                else if (!IsDuplicate(primarySamples, verifiedFlight))
+                {
+                    primarySamples.Add(entry);
+                }
                 return true;
             }
 
             RecordReject(flightReject);
 
-            // 树冠/栈桥/屋檐下等位置飞行足迹或视线可能被顶棚遮挡，允许保留通过地面级干燥校验的走位点作为次选。
-            if (groundOnlySamples.Count < 6 &&
-                IsValidDryGroundCandidate(candidate, inFlightCheck: false, out var verifiedGround, out _))
+            // 树冠/栈桥/洞穴顶棚下飞行足迹可能被遮挡，保留通过地面级/可走地面校验的岸点。
+            Vector3 verifiedGround;
+            var hasGround = IsValidDryGroundCandidate(candidate, inFlightCheck: false, out verifiedGround, out _);
+            if (!hasGround &&
+                TryFindWalkableGround(candidate, candidate.Y + 1.5f, out verifiedGround, out var submerged) &&
+                !submerged &&
+                (!navReady || (++ipcCalls <= MAX_SHORE_IPC_CALLS && NavexIPC.QueryGroundContains(verifiedGround, 2.5f))))
             {
-                acceptedAsShoreEdge = IsNearWaterOrMeshBoundary(verifiedGround, waterCenter);
-                if (!IsDuplicate(groundOnlySamples, verifiedGround))
-                    groundOnlySamples.Add(new FishShoreCandidate(verifiedGround, PreferredRotation: null, FromCache: false, IsShoreEdge: acceptedAsShoreEdge));
+                hasGround = true;
+            }
+
+            if (hasGround)
+            {
+                var castOk = TryFindBestCastWaterRotation(verifiedGround, rayCount: 16, out var castRot, out _);
+                acceptedAsShoreEdge = castOk || fallbackRotation.HasValue || (ipcCalls < MAX_SHORE_IPC_CALLS && IsNearWaterOrMeshBoundary(verifiedGround, waterCenter));
+                if (!castOk && !fallbackRotation.HasValue)
+                    ipcCalls += 4;
+                var entry = new FishShoreCandidate(
+                    verifiedGround,
+                    PreferredRotation: castOk ? castRot : fallbackRotation,
+                    FromCache: false,
+                    IsShoreEdge: acceptedAsShoreEdge,
+                    CastVerified: castOk);
+                if (castOk)
+                {
+                    if (!IsDuplicate(castVerifiedSamples, verifiedGround))
+                        castVerifiedSamples.Add(entry);
+                }
+                else if (groundOnlySamples.Count < 6 && !IsDuplicate(groundOnlySamples, verifiedGround))
+                {
+                    groundOnlySamples.Add(entry);
+                }
                 return true;
             }
 
@@ -366,88 +588,236 @@ public sealed partial class AutoFish
         {
             var cachedPos = cached.ToVector3();
             if (IsValidDryGroundCandidate(cachedPos, inFlightCheck: true, out var verifiedCached, out _) ||
-                IsValidDryGroundCandidate(cachedPos, inFlightCheck: false, out verifiedCached, out _))
+                IsValidDryGroundCandidate(cachedPos, inFlightCheck: false, out verifiedCached, out _) ||
+                (TryFindWalkableGround(cachedPos, cachedPos.Y + 1.5f, out verifiedCached, out var sub) && !sub))
             {
-                cachedCandidates.Add(new FishShoreCandidate(verifiedCached, cached.Rotation, FromCache: true, IsShoreEdge: true));
+                cachedCandidates.Add(new FishShoreCandidate(verifiedCached, cached.Rotation, FromCache: true, IsShoreEdge: true, CastVerified: true));
             }
-            else if (!NavexIPC.IsPluginEnabled() || !NavexIPC.IsGroundReady)
+            else if (!navReady)
             {
-                cachedCandidates.Add(new FishShoreCandidate(cachedPos, cached.Rotation, FromCache: true, IsShoreEdge: true));
+                cachedCandidates.Add(new FishShoreCandidate(cachedPos, cached.Rotation, FromCache: true, IsShoreEdge: true, CastVerified: true));
             }
         }
 
-        var navReady = NavexIPC.IsPluginEnabled() && NavexIPC.IsGroundReady;
-        var baseRadius = Math.Clamp(spotRadius, 16f, 280f);
+        if (spotID != 0 && OmniFishCatalog.TryGetSpotShoreAnchors(spotID, out var catalogAnchors))
+        {
+            for (var i = 0; i < catalogAnchors.Length; i++)
+            {
+                var anchor = catalogAnchors[i];
+                if (!TryAcceptCastVerifiedBank(anchor.Position, startYOffset: 2.0f, preferredRotHint: anchor.Rotation))
+                    TryAcceptCandidate(anchor.Position, out _, fallbackRotation: anchor.Rotation);
+            }
+        }
 
-        // 先测玩家当前立足点与近岸接近点：若已在钓场有效水边，直接原地起竿而不多余奔跑。
+        var baseRadius = Math.Clamp(spotRadius, 20f, 560f);
+        var maxSpotDist = MathF.Max(baseRadius * 1.45f, 120f);
+        var maxSpotDistSq = maxSpotDist * maxSpotDist;
+
+        // 1. 先测玩家当前立足点与接近点：若已处于可抛竿水边，直接原地起竿。
         var playerDistToWater = Vector2.Distance(new(playerPos.X, playerPos.Z), new(waterCenter.X, waterCenter.Z));
-        if (playerDistToWater <= MathF.Max(baseRadius * 1.25f, 45f))
-            TryAcceptCandidate(playerPos, out _);
+        if (playerDistToWater <= maxSpotDist)
+            TryAcceptCastVerifiedBank(playerPos);
 
         if (approachPos != Vector3.Zero)
-            TryAcceptCandidate(approachPos, out _);
+            TryAcceptCastVerifiedBank(approachPos);
 
-        if (navReady)
+        // 2. 以 0x8000 钓鱼水面材质过滤射线穿透树冠直接探测周边河道/湖面，再向近岸吸附并验证可抛竿。
+        var discoveredWater = new List<(Vector3 Point, float PlayerDistSq)>(16);
+        var minDiscoveredWaterY = float.PositiveInfinity;
+        if (!HasEnoughCastVerifiedDiversity())
         {
-            if (playerDistToWater <= MathF.Max(baseRadius * 1.25f, 45f) &&
-                NavexNavigation.QueryNearestPointOnMesh(playerPos, 18f, 48f) is { } nearPlayer)
-                TryAcceptCandidate(nearPlayer, out _);
+            ReadOnlySpan<float> waterProbeRadii = [8f, 18f, 32f, 48f, 68f, 92f];
+            const int WATER_PROBE_ANGLES = 12;
+            var hasKnownCenterY = MathF.Abs(waterCenter.Y) > 0.01f;
+            var lowProbeTopY = hasKnownCenterY ? waterCenter.Y + 14f : float.NaN;
+            var highProbeTopY = MathF.Max(playerPos.Y, hasKnownCenterY ? waterCenter.Y : playerPos.Y) + 55f;
 
-            if (approachPos != Vector3.Zero &&
-                NavexNavigation.QueryNearestPointOnMesh(approachPos, 18f, 48f) is { } nearApproachMesh)
-                TryAcceptCandidate(nearApproachMesh, out _);
-        }
-
-        // 沿水域中心朝向玩家的近侧扇区逐射线外扩扫描水陆交界，兼顾小池塘与 200m+ 宽海港/大湖。
-        var approachAngle = AutoFishShorePlanner.ComputeApproachAngle(waterCenter, playerPos);
-        var radialSteps = AutoFishShorePlanner.BuildRadialSteps(baseRadius);
-        var angleOffsets = AutoFishShorePlanner.NearSideAngleOffsets;
-
-        for (var aIdx = 0; aIdx < angleOffsets.Length && primarySamples.Count < 8; aIdx++)
-        {
-            var angle = approachAngle + angleOffsets[aIdx];
-            var (sin, cos) = MathF.SinCos(angle);
-            var dryHitsOnRay = 0;
-
-            for (var rIdx = 0; rIdx < radialSteps.Count && primarySamples.Count < 8; rIdx++)
+            for (var rIdx = 0; rIdx < waterProbeRadii.Length; rIdx++)
             {
-                var r = radialSteps[rIdx];
-                var probeY = MathF.Abs(waterCenter.Y) > 0.01f ? waterCenter.Y + 25f : playerPos.Y + 25f;
-                var probeXZ = new Vector3(waterCenter.X + cos * r, probeY, waterCenter.Z + sin * r);
-
-                Vector3? resolved = null;
-                if (navReady)
+                var r = waterProbeRadii[rIdx];
+                for (var aIdx = 0; aIdx < WATER_PROBE_ANGLES; aIdx++)
                 {
-                    resolved = TryQueryNearestFloorWithin(probeXZ, 8f);
-                }
-                else if (BGCollisionModule.RaycastMaterialFilter(probeXZ, -Vector3.UnitY, out var hit, 120f))
-                {
-                    resolved = hit.Point;
-                }
+                    var ang = aIdx * (MathF.Tau / WATER_PROBE_ANGLES);
+                    var (sin, cos) = MathF.SinCos(ang);
+                    var wx = playerPos.X + cos * r;
+                    var wz = playerPos.Z + sin * r;
 
-                if (resolved is not { } candidate)
-                    continue;
+                    var wdx = wx - waterCenter.X;
+                    var wdz = wz - waterCenter.Z;
+                    if (wdx * wdx + wdz * wdz > maxSpotDistSq)
+                        continue;
 
-                if (TryAcceptCandidate(candidate, out var isEdge))
-                {
-                    dryHitsOnRay++;
-                    // 命中水边或本射线已采得 2 个有效干燥点时即停止向内陆深探
-                    if (isEdge || dryHitsOnRay >= 2)
-                        break;
+                    RaycastHit wHit;
+                    var hitWater = false;
+                    if (!float.IsNaN(lowProbeTopY) && highProbeTopY > lowProbeTopY + 10f)
+                        hitWater = RaycastHelper.TryRaycast(new Vector3(wx, lowProbeTopY, wz), -Vector3.UnitY, out wHit, 60f, WaterSurfaceOptions);
+                    else
+                        wHit = default;
+
+                    if (!hitWater && !RaycastHelper.TryRaycast(new Vector3(wx, highProbeTopY, wz), -Vector3.UnitY, out wHit, 180f, WaterSurfaceOptions))
+                        continue;
+
+                    waterSurfaceHits++;
+                    if (wHit.Point.Y < minDiscoveredWaterY)
+                        minDiscoveredWaterY = wHit.Point.Y;
+
+                    var dupWater = false;
+                    for (var i = 0; i < discoveredWater.Count; i++)
+                    {
+                        if (Vector3.DistanceSquared(discoveredWater[i].Point, wHit.Point) < 10f * 10f)
+                        {
+                            dupWater = true;
+                            break;
+                        }
+                    }
+
+                    if (!dupWater)
+                    {
+                        var pdx = wHit.Point.X - playerPos.X;
+                        var pdz = wHit.Point.Z - playerPos.Z;
+                        discoveredWater.Add((wHit.Point, pdx * pdx + pdz * pdz));
+                    }
                 }
             }
         }
 
-        if (primarySamples.Count == 0 && groundOnlySamples.Count == 0 && navReady)
+        if (discoveredWater.Count > 0)
         {
-            var fallbackExtent = Math.Clamp(baseRadius * 1.5f, 80f, 360f);
-            if (NavexNavigation.QueryNearestPointOnMesh(waterCenter, fallbackExtent, 1024f) is { } nearWater)
-                TryAcceptCandidate(nearWater, out _);
+            discoveredWater.Sort(static (a, b) => a.PlayerDistSq.CompareTo(b.PlayerDistSq));
+            waterCenter = waterCenter with { Y = discoveredWater[0].Point.Y };
+
+            var waterBudget = Math.Min(8, discoveredWater.Count);
+            ReadOnlySpan<float> bankAngles = [0f, 0.95f, -0.95f];
+            ReadOnlySpan<float> bankDists = [4.0f, 8.5f];
+
+            for (var wIdx = 0; wIdx < waterBudget && !HasEnoughCastVerifiedDiversity(); wIdx++)
+            {
+                var wPt = discoveredWater[wIdx].Point;
+
+                if (navReady && ipcCalls < MAX_SHORE_IPC_CALLS &&
+                    TryQueryNearestFloorWithin(wPt, 18f, maxVerticalDelta: 8.5f) is { } nearBank)
+                {
+                    ipcCalls++;
+                    TryAcceptCastVerifiedBank(nearBank);
+                }
+
+                var toPlayerX = playerPos.X - wPt.X;
+                var toPlayerZ = playerPos.Z - wPt.Z;
+                var baseAng = toPlayerX * toPlayerX + toPlayerZ * toPlayerZ > 0.25f
+                    ? MathF.Atan2(toPlayerZ, toPlayerX)
+                    : 0f;
+
+                for (var bAng = 0; bAng < bankAngles.Length && !HasEnoughCastVerifiedDiversity(); bAng++)
+                {
+                    var (bsin, bcos) = MathF.SinCos(baseAng + bankAngles[bAng]);
+                    for (var bDist = 0; bDist < bankDists.Length && !HasEnoughCastVerifiedDiversity(); bDist++)
+                    {
+                        var probe = new Vector3(wPt.X + bcos * bankDists[bDist], wPt.Y + 1.8f, wPt.Z + bsin * bankDists[bDist]);
+                        TryAcceptCastVerifiedBank(probe, startYOffset: 2.2f);
+                    }
+                }
+            }
+
+            // 洞穴/峡谷水面（如圣洁池 #112）朝向玩家一侧可能为岩壁，全向 360° 贴水面高度扫描洞内平缓岸边，严禁穿透洞顶吸附至山顶。
+            if (castVerifiedSamples.Count < 2)
+            {
+                const int FULL_BANK_ANGLES = 12;
+                ReadOnlySpan<float> fullBankDists = [3.5f, 7.5f, 12.5f, 18.5f];
+                var fullWaterBudget = Math.Min(6, discoveredWater.Count);
+                for (var wIdx = 0; wIdx < fullWaterBudget && !HasEnoughCastVerifiedDiversity(); wIdx++)
+                {
+                    var wPt = discoveredWater[wIdx].Point;
+                    for (var aIdx = 0; aIdx < FULL_BANK_ANGLES && !HasEnoughCastVerifiedDiversity(); aIdx++)
+                    {
+                        var (bsin, bcos) = MathF.SinCos(aIdx * (MathF.Tau / FULL_BANK_ANGLES));
+                        for (var dIdx = 0; dIdx < fullBankDists.Length && !HasEnoughCastVerifiedDiversity(); dIdx++)
+                        {
+                            var probe = new Vector3(wPt.X + bcos * fullBankDists[dIdx], wPt.Y + 1.8f, wPt.Z + bsin * fullBankDists[dIdx]);
+                            TryAcceptCastVerifiedBank(probe, startYOffset: 2.5f);
+                        }
+                    }
+                }
+            }
         }
 
-        var pool = new List<FishShoreCandidate>(cachedCandidates.Count + Math.Max(primarySamples.Count, groundOnlySamples.Count));
+        // 3. 非 0x8000 材质钓场（沙海/云海/熔岩/宇宙）或水面尚超出 92m 时的补充扫描
+        if (castVerifiedSamples.Count < 2 && ipcCalls < MAX_SHORE_IPC_CALLS)
+        {
+            var maxAllowedDryY = waterSurfaceHits > 0 && float.IsFinite(minDiscoveredWaterY)
+                ? minDiscoveredWaterY + 12f
+                : float.PositiveInfinity;
+
+            if (playerDistToWater <= maxSpotDist && playerPos.Y <= maxAllowedDryY)
+                TryAcceptCandidate(playerPos, out _);
+
+            if (approachPos != Vector3.Zero && approachPos.Y <= maxAllowedDryY)
+                TryAcceptCandidate(approachPos, out _);
+
+            var approachAngle = AutoFishShorePlanner.ComputeApproachAngle(waterCenter, playerPos);
+            var radialSteps = AutoFishShorePlanner.BuildRadialSteps(baseRadius);
+            var angleOffsets = AutoFishShorePlanner.NearSideAngleOffsets;
+            var maxFloorDeltaY = waterSurfaceHits > 0 ? 10f : 36f;
+
+            for (var aIdx = 0; aIdx < angleOffsets.Length && primarySamples.Count + castVerifiedSamples.Count < 8 && ipcCalls < MAX_SHORE_IPC_CALLS; aIdx++)
+            {
+                var angle = approachAngle + angleOffsets[aIdx];
+                var (sin, cos) = MathF.SinCos(angle);
+                var dryHitsOnRay = 0;
+
+                for (var rIdx = 0; rIdx < radialSteps.Count && primarySamples.Count + castVerifiedSamples.Count < 8 && ipcCalls < MAX_SHORE_IPC_CALLS; rIdx++)
+                {
+                    var r = radialSteps[rIdx];
+                    var baseY = MathF.Abs(waterCenter.Y) > 0.01f ? waterCenter.Y : playerPos.Y;
+                    var probeXZ = new Vector3(waterCenter.X + cos * r, baseY + 4f, waterCenter.Z + sin * r);
+
+                    Vector3? resolved = null;
+                    if (navReady)
+                    {
+                        ipcCalls++;
+                        resolved = TryQueryNearestFloorWithin(probeXZ, 8f, maxFloorDeltaY);
+                    }
+                    else if (BGCollisionModule.RaycastMaterialFilter(probeXZ + new Vector3(0f, 20f, 0f), -Vector3.UnitY, out var hit, 120f))
+                    {
+                        resolved = hit.Point;
+                    }
+
+                    if (resolved is not { } candidate || candidate.Y > maxAllowedDryY)
+                        continue;
+
+                    if (TryAcceptCandidate(candidate, out var isEdge))
+                    {
+                        dryHitsOnRay++;
+                        if (isEdge || dryHitsOnRay >= 2)
+                            break;
+                    }
+                }
+            }
+
+            if (castVerifiedSamples.Count == 0 && primarySamples.Count == 0 && groundOnlySamples.Count == 0 && navReady && waterSurfaceHits == 0)
+            {
+                var fallbackExtent = Math.Clamp(baseRadius * 1.5f, 80f, 620f);
+                if (NavexNavigation.QueryNearestPointOnMesh(waterCenter, fallbackExtent, 64f) is { } nearWater)
+                    TryAcceptCandidate(nearWater, out _);
+            }
+        }
+
+        if (waterSurfaceHits > 0 && float.IsFinite(minDiscoveredWaterY))
+        {
+            var roofCutoffY = minDiscoveredWaterY + 12f;
+            primarySamples.RemoveAll(c => !c.CastVerified && c.Position.Y > roofCutoffY);
+            groundOnlySamples.RemoveAll(c => !c.CastVerified && c.Position.Y > roofCutoffY);
+        }
+
+        var pool = new List<FishShoreCandidate>(cachedCandidates.Count + castVerifiedSamples.Count + primarySamples.Count + groundOnlySamples.Count);
         pool.AddRange(cachedCandidates);
-        pool.AddRange(primarySamples.Count > 0 ? primarySamples : groundOnlySamples);
+        pool.AddRange(castVerifiedSamples);
+        // 保留树荫/栈桥下地面点与开阔点同池按水边优先级排序，避免开阔内陆点挤掉树荫河岸。
+        if (castVerifiedSamples.Count < 4)
+        {
+            pool.AddRange(primarySamples);
+            pool.AddRange(groundOnlySamples);
+        }
+
         var ranked = AutoFishShorePlanner.RankShoreCandidates(pool, playerPos, waterCenter, maxCount: 10);
 
         var topReject = "none";
@@ -462,56 +832,192 @@ public sealed partial class AutoFish
         }
 
         var edgeCount = 0;
+        var castOkCount = 0;
         for (var i = 0; i < ranked.Count; i++)
         {
             if (ranked[i].IsShoreEdge)
                 edgeCount++;
+            if (ranked[i].CastVerified)
+                castOkCount++;
         }
 
         diagnosticSummary =
             $"center=({waterCenter.X:F1},{waterCenter.Y:F1},{waterCenter.Z:F1}) r={baseRadius:F1} " +
-            $"playerDistXZ={playerDistToWater:F1} navHits={navHits} uw={underwaterSkips} " +
-            $"primary={primarySamples.Count} ground={groundOnlySamples.Count} edge={edgeCount} " +
-            $"topReject={topReject}({topRejectCount})";
+            $"playerDistXZ={playerDistToWater:F1} waterHits={waterSurfaceHits} castOk={castOkCount} " +
+            $"navHits={navHits} uw={underwaterSkips} primary={primarySamples.Count} ground={groundOnlySamples.Count} " +
+            $"edge={edgeCount} topReject={topReject}({topRejectCount})";
 
         return ranked;
     }
 
-    /// <summary>
-    ///     判断干燥点是否贴近钓场水陆交界：向水域中心方向前探 4m/8m/12m，命中水体或离开可行走地面网格即视为水边。
-    /// </summary>
-    private static bool IsNearWaterOrMeshBoundary(Vector3 dryPoint, Vector3 waterCenter)
-    {
-        var dx = waterCenter.X - dryPoint.X;
-        var dz = waterCenter.Z - dryPoint.Z;
-        var distSq = dx * dx + dz * dz;
-        if (distSq <= 16f * 16f)
-            return true;
+    private static bool IsWaterMaterial(ulong material) =>
+        (material & WATER_MATERIAL_BIT) != 0;
 
-        if (!NavexIPC.IsPluginEnabled() || !NavexIPC.IsGroundReady)
+    private static bool IsWalkableTerrainHit(in RaycastHit hit)
+    {
+        if ((hit.Material & 0x1F) == 17 || (hit.Material & NON_WALKABLE_MATERIAL) != 0)
             return false;
 
-        var invDist = 1f / MathF.Sqrt(distSq);
-        var dirX = dx * invDist;
-        var dirZ = dz * invDist;
-        ReadOnlySpan<float> stepDistances = [4f, 8f, 12f];
-        for (var i = 0; i < stepDistances.Length; i++)
+        return AutoMount.TryResolveHitNormal(in hit, out var normal) && normal.Y >= MAX_WALKABLE_SLOPE_COS;
+    }
+
+    internal static bool TryFindWalkableGround(Vector3 position, float startY, out Vector3 groundPos, out bool submergedInWater)
+    {
+        groundPos        = default;
+        submergedInWater = false;
+        if (!float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z))
+            return false;
+
+        var origin = new Vector3(position.X, MathF.Max(position.Y, startY) + 2f, position.Z);
+        var highestWaterY = float.NegativeInfinity;
+
+        for (var step = 0; step < 6; step++)
         {
-            var d = stepDistances[i];
-            var inward = new Vector3(dryPoint.X + dirX * d, dryPoint.Y, dryPoint.Z + dirZ * d);
-            if (NavexIPC.QueryIsUnderwater(inward) || !NavexIPC.QueryGroundContains(inward, 8f))
-                return true;
+            if (!RaycastHelper.TryRaycast(origin, -Vector3.UnitY, out var hit, 256f, WalkableGroundOptions))
+                return false;
+
+            if (IsWaterMaterial(hit.Material))
+            {
+                if (hit.Point.Y > highestWaterY)
+                    highestWaterY = hit.Point.Y;
+                origin = hit.Point + new Vector3(0f, -0.05f, 0f);
+                continue;
+            }
+
+            if (!IsWalkableTerrainHit(in hit))
+            {
+                origin = hit.Point + new Vector3(0f, -0.05f, 0f);
+                continue;
+            }
+
+            submergedInWater = highestWaterY > hit.Point.Y + 0.35f;
+            groundPos        = hit.Point + new Vector3(0f, 0.05f, 0f);
+            return true;
         }
 
         return false;
     }
 
     /// <summary>
-    ///     沿站立点周向 16 方位外探水体、离岸网格边界与下坡方向（兼顾水域、沙海、云海与河谷），
-    ///     平滑求取开阔水域/河道正中朝向，避免径朝 FishingSpot 图标中心导致背水原地转圈。
+    ///     使用 FFXIV 客户端抛竿几何（眼高 0.87m -> 竿尖前 2m 高 2m 避障 + 前 40m 下 80m 射线命中 0x8000 水面材质）
+    ///     校验某站立坐标与朝向能否直接入水抛竿。
+    /// </summary>
+    internal static bool CanCastIntoWater(Vector3 standPos, float rotation)
+    {
+        var (sin, cos) = MathF.SinCos(rotation);
+        var forward = new Vector3(sin, 0f, cos);
+        var eyeOrigin = standPos + new Vector3(0f, 0.87f, 0f);
+        var castOrigin = standPos + new Vector3(0f, 2.0f, 0f) + forward * 2.0f;
+
+        if (RaycastHelper.TryRaycastBetween(eyeOrigin, castOrigin, out _, CastBlockerOptions))
+            return false;
+
+        var castDir = Vector3.Normalize(forward * 40f - Vector3.UnitY * 80f);
+        return RaycastHelper.TryRaycast(castOrigin, castDir, out var hit, CAST_RAY_DISTANCE) &&
+               IsWaterMaterial(hit.Material);
+    }
+
+    internal static bool TryFindBestCastWaterRotation(Vector3 standPos, int rayCount, out float bestRotation, out int hitCount)
+    {
+        bestRotation = 0f;
+        hitCount     = 0;
+        if (rayCount <= 0 || rayCount > 32)
+            return false;
+
+        Span<bool> hits = stackalloc bool[rayCount];
+        var step = MathF.Tau / rayCount;
+        for (var i = 0; i < rayCount; i++)
+        {
+            if (CanCastIntoWater(standPos, i * step))
+            {
+                hits[i] = true;
+                hitCount++;
+            }
+        }
+
+        if (hitCount == 0)
+            return false;
+
+        var bestStart = 0;
+        var bestLen = 0;
+        if (hitCount == rayCount)
+        {
+            bestLen = rayCount;
+        }
+        else
+        {
+            for (var i = 0; i < rayCount; i++)
+            {
+                if (!hits[i] || hits[(i + rayCount - 1) % rayCount])
+                    continue;
+
+                var len = 0;
+                while (len < rayCount && hits[(i + len) % rayCount])
+                    len++;
+
+                if (len > bestLen)
+                {
+                    bestLen   = len;
+                    bestStart = i;
+                }
+            }
+        }
+
+        var centerIdx = bestStart + (bestLen - 1) * 0.5f;
+        var rot = (centerIdx * step) % MathF.Tau;
+        if (rot > MathF.PI)
+            rot -= MathF.Tau;
+        bestRotation = rot;
+        return true;
+    }
+
+    /// <summary>
+    ///     判断干燥点是否贴近钓场水陆交界：沿朝向水域中心及正交四方向前探 4.5m/9.5m，
+    ///     命中水体或离开可行走地面网格即视为水边（兼顾蜿蜒河道）。
+    /// </summary>
+    private static bool IsNearWaterOrMeshBoundary(Vector3 dryPoint, Vector3 waterCenter)
+    {
+        if (!NavexIPC.IsPluginEnabled() || !NavexIPC.IsGroundReady)
+            return false;
+
+        var dx = waterCenter.X - dryPoint.X;
+        var dz = waterCenter.Z - dryPoint.Z;
+        var distSq = dx * dx + dz * dz;
+        var dirX = distSq > 0.25f ? dx / MathF.Sqrt(distSq) : 1f;
+        var dirZ = distSq > 0.25f ? dz / MathF.Sqrt(distSq) : 0f;
+
+        Span<Vector2> dirs =
+        [
+            new(dirX, dirZ),
+            new(-dirZ, dirX),
+            new(dirZ, -dirX),
+            new(-dirX, -dirZ)
+        ];
+        ReadOnlySpan<float> stepDistances = [4.5f, 9.5f];
+
+        for (var dIdx = 0; dIdx < dirs.Length; dIdx++)
+        {
+            for (var sIdx = 0; sIdx < stepDistances.Length; sIdx++)
+            {
+                var d = stepDistances[sIdx];
+                var probe = new Vector3(dryPoint.X + dirs[dIdx].X * d, dryPoint.Y, dryPoint.Z + dirs[dIdx].Y * d);
+                if (NavexIPC.QueryIsUnderwater(probe) || !NavexIPC.QueryGroundContains(probe, 8f))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    ///     优先使用 FFXIV 抛竿水面射线 (0x8000) 求取开阔水面正中朝向；
+    ///     若为沙海/云海/熔岩等无 0x8000 材质钓场，回退 16 方位 NavMesh 边界与下坡探测。
     /// </summary>
     private static float ResolveBestWaterFacingRotation(Vector3 standPos, Vector3 waterCenter)
     {
+        if (TryFindBestCastWaterRotation(standPos, rayCount: 16, out var exactWaterRot, out _))
+            return exactWaterRot;
+
         var wdx = waterCenter.X - standPos.X;
         var wdz = waterCenter.Z - standPos.Z;
         var waterLenSq = wdx * wdx + wdz * wdz;
@@ -598,14 +1104,20 @@ public sealed partial class AutoFish
         return bestRot > MathF.PI ? bestRot - MathF.Tau : bestRot;
     }
 
-    private static Vector3? TryQueryNearestFloorWithin(Vector3 probe, float halfExtentXZ)
+    internal static bool IsFloorWithinBounds(Vector3 probe, Vector3 floor, float halfExtentXZ, float maxVerticalDelta)
     {
-        if (NavexIPC.QueryGroundNearestPoint(probe, halfExtentXZ, 2048f) is not { } floor)
-            return null;
-
         var dx = floor.X - probe.X;
         var dz = floor.Z - probe.Z;
-        return dx * dx + dz * dz <= halfExtentXZ * halfExtentXZ ? floor : null;
+        return dx * dx + dz * dz <= halfExtentXZ * halfExtentXZ &&
+               MathF.Abs(floor.Y - probe.Y) <= maxVerticalDelta;
+    }
+
+    private static Vector3? TryQueryNearestFloorWithin(Vector3 probe, float halfExtentXZ, float maxVerticalDelta = 24f)
+    {
+        if (NavexIPC.QueryGroundNearestPoint(probe, halfExtentXZ, maxVerticalDelta) is not { } floor)
+            return null;
+
+        return IsFloorWithinBounds(probe, floor, halfExtentXZ, maxVerticalDelta) ? floor : null;
     }
 
     private static bool IsValidDryGroundCandidate
@@ -656,6 +1168,12 @@ public sealed partial class AutoFish
         var worldX = world2D.X;
         var worldZ = world2D.Y;
         var worldY = 0f;
+
+        if (OmniFishCatalog.TryGetSpotShoreAnchors(spotID, out var anchors) && anchors.Length > 0)
+        {
+            worldCenter = new Vector3(worldX, anchors[0].Position.Y, worldZ);
+            return true;
+        }
 
         if (DalamudServices.ClientState.TerritoryType == territoryID)
         {

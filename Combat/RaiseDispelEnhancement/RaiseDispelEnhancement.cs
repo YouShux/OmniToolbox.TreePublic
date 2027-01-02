@@ -1,9 +1,12 @@
 using System.Collections.Frozen;
+using Dalamud.Hooking;
 using OmniToolbox.UI.Widgets;
 using Dalamud.Interface.Textures;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Game.Group;
+using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Info;
@@ -16,6 +19,7 @@ using OmniToolbox.Common.Module.Enums;
 using OmniToolbox.Common.Module.Models;
 using OmniToolbox.Game;
 using OmniToolbox.UI.Theme;
+using LuminaAction = Lumina.Excel.Sheets.Action;
 using LuminaStatus = Lumina.Excel.Sheets.Status;
 
 namespace OmniToolbox.TreePublic;
@@ -40,6 +44,8 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
             ["Feature.RaiseDispelEnhancement.CasterName"] = "Feature.RaiseDispelEnhancement.CasterName",
             ["Feature.RaiseDispelEnhancement.CastingDispel"] = "Feature.RaiseDispelEnhancement.CastingDispel",
             ["Feature.RaiseDispelEnhancement.CastingDispelWithCaster"] = "Feature.RaiseDispelEnhancement.CastingDispelWithCaster",
+            ["Feature.RaiseDispelEnhancement.CastingLimitBreak"] = "Feature.RaiseDispelEnhancement.CastingLimitBreak",
+            ["Feature.RaiseDispelEnhancement.CastingLimitBreakWithCaster"] = "Feature.RaiseDispelEnhancement.CastingLimitBreakWithCaster",
             ["Feature.RaiseDispelEnhancement.CastingRaise"] = "Feature.RaiseDispelEnhancement.CastingRaise",
             ["Feature.RaiseDispelEnhancement.CastingRaiseWithCaster"] = "Feature.RaiseDispelEnhancement.CastingRaiseWithCaster",
             ["Feature.RaiseDispelEnhancement.Dispel"] = "Feature.RaiseDispelEnhancement.Dispel",
@@ -49,6 +55,8 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
             ["Feature.RaiseDispelEnhancement.DisplayRange.Partial"] = "Feature.RaiseDispelEnhancement.DisplayRange.Partial",
             ["Feature.RaiseDispelEnhancement.DisplayRangeHelp"] = "Feature.RaiseDispelEnhancement.DisplayRangeHelp",
             ["Feature.RaiseDispelEnhancement.IconScale"] = "Feature.RaiseDispelEnhancement.IconScale",
+            ["Feature.RaiseDispelEnhancement.LimitBreak"] = "Feature.RaiseDispelEnhancement.LimitBreak",
+            ["Feature.RaiseDispelEnhancement.LimitBreakListColor"] = "Feature.RaiseDispelEnhancement.LimitBreakListColor",
             ["Feature.RaiseDispelEnhancement.List"] = "Feature.RaiseDispelEnhancement.List",
             ["Feature.RaiseDispelEnhancement.NeedDispel"] = "Feature.RaiseDispelEnhancement.NeedDispel",
             ["Feature.RaiseDispelEnhancement.OtherRaiseWorldColor"] = "Feature.RaiseDispelEnhancement.OtherRaiseWorldColor",
@@ -70,27 +78,44 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
 
     private static readonly FrozenSet<uint>                           PartialDisplayJobs =
         new uint[] { 23, 24, 25, 27, 28, 31, 33, 35, 36, 40 }.ToFrozenSet();
-    private static readonly string[]                                DisplayColumns     =
+    private static readonly string[]                                  DisplayColumns     =
         ["Party", "Alliance", "ShowWorldIcon", "ShowWorldText", "CasterName", "CastProgress", "List"];
-    private readonly Dictionary<ulong, ActorState>                  states             = [];
-    private readonly Dictionary<ulong, string>                      names              = [];
-    private readonly Dictionary<ulong, (int Index, ulong ObjectID)> actorObjects       = [];
-    private readonly Dictionary<uint, ISharedImmediateTexture>      statusIconTextures = [];
-    private readonly Dictionary<uint, (bool CanDispel, uint IconID)> statusMetadata     = [];
-    private ISharedImmediateTexture?                                dispelIcon;
-    private uint                                                    defaultRaiseIconID;
+    private readonly Dictionary<ulong, ActorState>                    states             = [];
+    private readonly Dictionary<ulong, string>                        names              = [];
+    private readonly Dictionary<ulong, (int Index, ulong ObjectID)>   actorObjects       = [];
+    private readonly Dictionary<uint, long>                           activeLimitBreaks  = [];
+    private readonly Dictionary<uint, byte>                           actionCategories   = [];
+    private readonly Dictionary<uint, ISharedImmediateTexture>        statusIconTextures = [];
+    private readonly Dictionary<uint, (bool CanDispel, uint IconID)>  statusMetadata     = [];
+    private ISharedImmediateTexture?                                  dispelIcon;
+    private ISharedImmediateTexture?                                  limitBreakIcon;
+    private uint                                                      defaultRaiseIconID;
+
+    private Hook<ActionEffectHandler.Delegates.Receive>? ReceiveHook;
 
     protected override void OnStart(FeatureLifetime activation)
     {
-        dispelIcon ??= DalamudServices.TextureProvider.GetFromGameIcon(new GameIconLookup(DISPEL_ICON_ID));
-        defaultRaiseIconID = LuminaGetter.TryGetRow<LuminaStatus>(RAISE_STATUS_ID, out var status) ? status.Icon : 0;
+        dispelIcon         ??= DalamudServices.TextureProvider.GetFromGameIcon(new GameIconLookup(DISPEL_ICON_ID));
+        limitBreakIcon     ??= DalamudServices.TextureProvider.GetFromGameIcon(new GameIconLookup(LIMIT_BREAK_ICON_ID));
+        defaultRaiseIconID =   LuminaGetter.TryGetRow<LuminaStatus>(RAISE_STATUS_ID, out var status) ? status.Icon : 0;
         var lifetime = Activation;
         lifetime.Add(() =>
         {
             Clear();
             statusMetadata.Clear();
+            actionCategories.Clear();
             CombatCharacterSnapshot.Clear();
         });
+        ReceiveHook = DalamudServices.Hook.HookFromAddress<ActionEffectHandler.Delegates.Receive>(
+            ActionEffectHandler.MemberFunctionPointers.Receive,
+            ReceiveDetour);
+        lifetime.Add(() =>
+        {
+            ReceiveHook.Dispose();
+            ReceiveHook = null;
+        });
+        lifetime.OnStopping(() => ReceiveHook?.Disable());
+        ReceiveHook.Enable();
         if (!FrameworkManager.Instance().Reg(OnFrameworkUpdate, 80))
         {
             throw new InvalidOperationException("Raise/dispel enhancement update registration failed.");
@@ -109,14 +134,23 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         var matrixWidth = ImGui.GetFontSize() * 5f;
         foreach (var key in DisplayColumns)
             matrixWidth = MathF.Max(matrixWidth, OmniTextMeasurements.Measure(OmniLoc.Get(this, $"Feature.RaiseDispelEnhancement.{key}")).X);
-        var detailLayout = ImGui.GetContentRegionAvail().X < (matrixWidth + ImGui.GetStyle().CellPadding.X * 2f) * 8f;
+        var kindWidth = MathF.Max(
+            OmniTheme.Scale(78f),
+            MathF.Ceiling(MathF.Max(
+                OmniTextMeasurements.Measure(OmniLoc.Get(this, "Feature.RaiseDispelEnhancement.Raise")).X,
+                MathF.Max(
+                    OmniTextMeasurements.Measure(OmniLoc.Get(this, "Feature.RaiseDispelEnhancement.Dispel")).X,
+                    OmniTextMeasurements.Measure(OmniLoc.Get(this, "Feature.RaiseDispelEnhancement.LimitBreak")).X)) +
+                OmniTheme.Scale(12f)));
+        var detailLayout = ImGui.GetContentRegionAvail().X <
+                           kindWidth + (matrixWidth + ImGui.GetStyle().CellPadding.X * 2f) * DisplayColumns.Length;
         using (var table = ImRaii.Table("##raiseDispelMatrix", detailLayout ? 1 : 8,
                    ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchSame,
                    new Vector2(ImGui.GetContentRegionAvail().X, 0f)))
         {
             if (table)
             {
-                ImGui.TableSetupColumn("##kind", detailLayout ? ImGuiTableColumnFlags.WidthStretch : ImGuiTableColumnFlags.WidthFixed, OmniTheme.Scale(78f));
+                ImGui.TableSetupColumn("##kind", detailLayout ? ImGuiTableColumnFlags.WidthStretch : ImGuiTableColumnFlags.WidthFixed, kindWidth);
                 if (!detailLayout)
                 {
                     foreach (var key in DisplayColumns)
@@ -134,6 +168,8 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
                 changed |= DrawMatrixCheckbox("raiseList", config.ShowRaiseOnList, value => config.ShowRaiseOnList = value);
                 changed |= DrawReminderRow("Dispel", config.GetDispelOptions());
                 changed |= DrawMatrixCheckbox("dispelList", config.ShowDispelOnList, value => config.ShowDispelOnList = value);
+                changed |= DrawReminderRow("LimitBreak", config.GetLimitBreakOptions());
+                changed |= DrawMatrixCheckbox("limitBreakList", config.ShowLimitBreakOnList, value => config.ShowLimitBreakOnList = value);
             }
         }
 
@@ -181,25 +217,31 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
                     value => config.WorldTextScale = value);
             }
         }
-        ReadOnlySpan<string> colorLabels = [OmniLoc.Get(this, "Feature.RaiseDispelEnhancement.RaiseListColor"),
+        ReadOnlySpan<string> colorLabels =
+        [
+            OmniLoc.Get(this, "Feature.RaiseDispelEnhancement.RaiseListColor"),
             OmniLoc.Get(this, "Feature.RaiseDispelEnhancement.DispelListColor"),
+            OmniLoc.Get(this, "Feature.RaiseDispelEnhancement.LimitBreakListColor"),
             OmniLoc.Get(this, "Feature.RaiseDispelEnhancement.SelfRaiseWorldColor"),
-            OmniLoc.Get(this, "Feature.RaiseDispelEnhancement.OtherRaiseWorldColor")];
+            OmniLoc.Get(this, "Feature.RaiseDispelEnhancement.OtherRaiseWorldColor")
+        ];
         var colorSize = new Vector2(ImGui.GetFrameHeight());
         Span<Vector2> colorGroups = stackalloc Vector2[colorLabels.Length];
         for (var index = 0; index < colorLabels.Length; index++)
             colorGroups[index] = OmniControls.MeasureGroup([OmniTextMeasurements.Measure(colorLabels[index]), colorSize], OmniTheme.Scale(8f));
-        using (var table = OmniControls.SettingsTable("##raiseDispelColors", colorGroups, colorLabels, columnsPerRow: 4))
+        using (var table = OmniControls.SettingsTable("##raiseDispelColors", colorGroups, colorLabels, columnsPerRow: 3))
         {
             if (table)
             {
-                ImGui.TableNextRow();
                 ImGui.TableNextColumn();
                 changed |= DrawColorEdit(config.RaiseListColor, "Feature.RaiseDispelEnhancement.RaiseListColor", "RaiseListColor",
                     value => config.RaiseListColor = value);
                 ImGui.TableNextColumn();
                 changed |= DrawColorEdit(config.DispelListColor, "Feature.RaiseDispelEnhancement.DispelListColor", "DispelListColor",
                     value => config.DispelListColor = value);
+                ImGui.TableNextColumn();
+                changed |= DrawColorEdit(config.LimitBreakListColor, "Feature.RaiseDispelEnhancement.LimitBreakListColor", "LimitBreakListColor",
+                    value => config.LimitBreakListColor = value);
                 ImGui.TableNextColumn();
                 changed |= DrawColorEdit(config.SelfRaiseBackgroundColor, "Feature.RaiseDispelEnhancement.SelfRaiseWorldColor", "SelfRaiseBackgroundColor",
                     value => config.SelfRaiseBackgroundColor = value);
@@ -255,7 +297,7 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
                 "ShowAllianceFrame" => "Alliance",
                 "ShowCasterName" => "CasterName",
                 "ShowCastProgress" => "CastProgress",
-                "raiseList" or "dispelList" => "List",
+                "raiseList" or "dispelList" or "limitBreakList" => "List",
                 _ => id
             };
             using var wrap = ImRaii.TextWrapPos(0f);
@@ -378,14 +420,15 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
     {
         var drawRaise = config.GetRaiseOptions().Enabled && (state.HasRaisedStatus || state.Type == CastType.Raise);
         var drawDispel = config.GetDispelOptions().Enabled && (state.HasDispellableStatus || state.Type == CastType.Dispel);
-        if (!drawRaise && !drawDispel)
+        var drawLimitBreak = config.GetLimitBreakOptions().Enabled && state.IsUsingLimitBreak;
+        if (!drawRaise && !drawDispel && !drawLimitBreak)
         {
             return;
         }
 
-        if (TryGetListColor(actorKey, state, out var listColor, out var listType))
+        if (TryGetListColor(actorKey, state, out var listColor, out var listType, out var hudPosition))
         {
-            DrawFrameMarker(drawList, actorKey, state, listColor, listType);
+            DrawFrameMarker(drawList, actorKey, state, listColor, listType, hudPosition);
         }
 
         if (!actorObjects.TryGetValue(actorKey, out var actor))
@@ -397,32 +440,34 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         if (gameObject != null && gameObject.GameObjectID == actor.ObjectID &&
             DalamudServices.GameGUI.WorldToScreen(gameObject.Position, out var screenPosition))
         {
-            DrawWorldMarker(drawList, screenPosition, state);
+            DrawWorldMarker(drawList, actorKey, screenPosition, state);
         }
     }
 
     private void DrawWorldMarker
     (
         ImDrawListPtr drawList,
+        ulong         actorKey,
         Vector2       screenPosition,
         ActorState    state
     )
     {
-        var (type, text) = GetWorldText(state);
+        var (type, text) = GetWorldText(actorKey, state);
         if (type == CastType.None)
         {
             return;
         }
 
-        var options = type == CastType.Raise ? config.GetRaiseOptions() : config.GetDispelOptions();
+        var options = GetDisplayOptions(type);
         var scale = Math.Clamp(config.IconScale <= 0f ? 1f : config.IconScale, 0.3f, 3f) * ImGui.GetIO().FontGlobalScale;
-        var iconSize = new Vector2(40.5f, 54.3f) * scale;
+        var iconSize = (type == CastType.LimitBreak ? new Vector2(48f, 48f) : new Vector2(40.5f, 54.3f)) * scale;
         if (options.ShowWorldIcon)
         {
             var iconHandle = GetWorldIconHandle(type, state);
             if (iconHandle != nint.Zero)
             {
-                var iconMin = new Vector2(screenPosition.X - iconSize.X / 2f, screenPosition.Y - iconSize.Y);
+                var bottomGap = type == CastType.LimitBreak ? 3f * scale : 0f;
+                var iconMin = new Vector2(screenPosition.X - iconSize.X / 2f, screenPosition.Y - iconSize.Y - bottomGap);
                 drawList.AddImage(iconHandle, iconMin, iconMin + iconSize);
             }
         }
@@ -439,11 +484,17 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
             screenPosition.X - textSize.X / 2f - padding.X,
             screenPosition.Y);
         var textMax = textMin + textSize + padding * 2f;
-        var backgroundColor = state.Caster == 0 && state.HasRaisedStatus
+        var backgroundColor = type == CastType.Raise && state.Caster == 0 && state.HasRaisedStatus
             ? state.RaisedByLocalPlayer
                 ? config.SelfRaiseBackgroundColor
                 : config.OtherRaiseBackgroundColor
             : ImGui.ColorConvertFloat4ToU32(new(0.15f, 0.13f, 0.23f, 0.96f));
+        var borderColor = type switch
+        {
+            CastType.LimitBreak => config.LimitBreakWorldColor,
+            CastType.Dispel => config.DispelWorldColor,
+            _ => config.RaiseWorldColor
+        };
         drawList.AddRectFilled(
             textMin,
             textMax,
@@ -452,7 +503,7 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         drawList.AddRect(
             textMin,
             textMax,
-            type == CastType.Dispel ? config.DispelWorldColor : config.RaiseWorldColor,
+            borderColor,
             6f * textScale,
             ImDrawFlags.None,
             1.5f * textScale);
@@ -461,41 +512,43 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
 
     private void DrawFrameMarker
     (
-        ImDrawListPtr drawList,
-        ulong         actorKey,
-        ActorState    state,
-        uint          color,
-        CastType      type
+        ImDrawListPtr     drawList,
+        ulong             actorKey,
+        ActorState        state,
+        uint              color,
+        CastType          type,
+        PartyListPosition position
     )
     {
-        var position = GetHudPosition(actorKey);
-        if (position is null)
+        var options = GetDisplayOptions(type);
+        var casterName = type switch
         {
-            return;
-        }
-
-        var options = type == CastType.Raise ? config.GetRaiseOptions() : config.GetDispelOptions();
-        var matchingCast = state.Type == type;
-        var casterName = matchingCast && options.ShowCasterName ? GetCasterDisplayName(state) : string.Empty;
-        var progress = matchingCast && options.ShowCastProgress ? state.Percentage : (byte)100;
-        switch (position.Value.GroupNumber)
+            CastType.LimitBreak => options.ShowCasterName ? GetActorDisplayName(actorKey) : string.Empty,
+            _ => state.Type == type && options.ShowCasterName ? GetCasterDisplayName(state) : string.Empty
+        };
+        var progress = type switch
+        {
+            CastType.LimitBreak => options.ShowCastProgress ? state.LimitBreakPercentage : (byte)100,
+            _ => state.Type == type && options.ShowCastProgress ? state.Percentage : (byte)100
+        };
+        switch (position.GroupNumber)
         {
             case 0 when options.ShowPartyFrame:
-                DrawPartyRect(drawList, position.Value.MemberIndex, color, progress, casterName);
+                DrawPartyRect(drawList, position.MemberIndex, color, progress, casterName);
                 break;
             case 1 when options.ShowAllianceFrame:
-                DrawAllianceRect(drawList, "_AllianceList1", position.Value.MemberIndex, color, progress, casterName);
+                DrawAllianceRect(drawList, "_AllianceList1", position.MemberIndex, color, progress, casterName);
                 break;
             case 2 when options.ShowAllianceFrame:
-                DrawAllianceRect(drawList, "_AllianceList2", position.Value.MemberIndex, color, progress, casterName);
+                DrawAllianceRect(drawList, "_AllianceList2", position.MemberIndex, color, progress, casterName);
                 break;
             default:
-                if (position.Value.CrossWorld && options.ShowAllianceFrame)
+                if (position.CrossWorld && options.ShowAllianceFrame)
                 {
                     DrawCrossWorldAllianceRect(
                         drawList,
-                        position.Value.GroupNumber,
-                        position.Value.MemberIndex,
+                        position.GroupNumber,
+                        position.MemberIndex,
                         color,
                         progress,
                         casterName);
@@ -695,6 +748,48 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         drawList.AddText(font, fontSize, position, 0xFFFFFFFF, text);
     }
 
+    private void ReceiveDetour
+    (
+        uint                               casterEntityID,
+        Character*                         caster,
+        Vector3*                           targetPosition,
+        ActionEffectHandler.Header*        header,
+        ActionEffectHandler.TargetEffects* effects,
+        GameObjectId*                      targetEntityIDs
+    )
+    {
+        try
+        {
+            if (casterEntityID is not (0 or INVALID_ENTITY_ID) &&
+                header != null &&
+                (ActionType)header->ActionType == ActionType.Action &&
+                caster != null &&
+                (caster->ObjectKind == ObjectKind.Pc ||
+                 caster->ObjectKind == ObjectKind.BattleNpc && caster->BattleNpcSubKind == BattleNpcSubKind.NpcPartyMember))
+            {
+                var category = GetActionCategory(header->ActionId);
+                if (category == LIMIT_BREAK_ACTION_CATEGORY)
+                {
+                    if (config.GetLimitBreakOptions().Enabled)
+                    {
+                        activeLimitBreaks[casterEntityID] =
+                            Environment.TickCount64 + GetLimitBreakLockDurationMilliseconds(header->ActionId);
+                    }
+                }
+                else if (activeLimitBreaks.Count > 0 && category is >= 2 and <= 4)
+                {
+                    activeLimitBreaks.Remove(casterEntityID);
+                }
+            }
+        }
+        catch (Exception catchEx)
+        {
+            DalamudServices.PluginLog.Debug(catchEx, "Ignored exception.");
+        }
+
+        ReceiveHook!.Original(casterEntityID, caster, targetPosition, header, effects, targetEntityIDs);
+    }
+
     private void OnFrameworkUpdate(IFramework _)
     {
         if (!DalamudServices.ClientState.IsLoggedIn || GameState.IsInPVPArea)
@@ -705,12 +800,6 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
 
         try
         {
-            if (config.DisplayRange == RaiseDispelDisplayRange.Partial &&
-                !PartialDisplayJobs.Contains(DalamudServices.ObjectTable.LocalPlayer?.ClassJob.RowId ?? 0))
-            {
-                Clear();
-                return;
-            }
             ScanActors();
         }
         catch (Exception catchEx)
@@ -725,52 +814,171 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         names.Clear();
         actorObjects.Clear();
 
-        var raiseEnabled = config.GetRaiseOptions().Enabled;
-        var dispelEnabled = config.GetDispelOptions().Enabled;
-        if (!raiseEnabled && !dispelEnabled)
+        var localPlayer = DalamudServices.ObjectTable.LocalPlayer;
+        var allowRaiseDispel = config.DisplayRange == RaiseDispelDisplayRange.All ||
+                               PartialDisplayJobs.Contains(localPlayer?.ClassJob.RowId ?? 0);
+        var raiseEnabled = allowRaiseDispel && config.GetRaiseOptions().Enabled;
+        var dispelEnabled = allowRaiseDispel && config.GetDispelOptions().Enabled;
+        var limitBreakEnabled = config.GetLimitBreakOptions().Enabled;
+        if (!raiseEnabled && !dispelEnabled && !limitBreakEnabled)
+        {
+            activeLimitBreaks.Clear();
             return;
+        }
+
+        var now = Environment.TickCount64;
+        if (!limitBreakEnabled)
+        {
+            activeLimitBreaks.Clear();
+        }
+        else if (activeLimitBreaks.Count > 0)
+        {
+            PruneExpiredLimitBreaks(now);
+        }
 
         CombatCharacterSnapshot.Refresh();
-        var localPlayerEntityID = DalamudServices.ObjectTable.LocalPlayer?.EntityID ?? 0;
+        var localPlayerEntityID = localPlayer?.EntityID ?? 0;
+        var localPlayerKey = localPlayer != null ? GetActorKey(localPlayer) : 0;
         foreach (var player in CombatCharacterSnapshot.Players)
         {
-            var actorKey = GetActorKey(player);
-            names[actorKey]        = player.Name;
-            actorObjects[actorKey] = (player.ObjectIndex, player.GameObjectID);
-
-            if (player.IsDead)
+            ScanCharacter(player, localPlayerEntityID, localPlayerKey, raiseEnabled, dispelEnabled, limitBreakEnabled, now);
+            if (states.Count >= 96)
             {
-                if (raiseEnabled && TryGetRaiseStatus(player, out var raiseIconID, out var raiseSourceID))
-                {
-                    MarkRaised(
-                        actorKey,
-                        raiseIconID,
-                        localPlayerEntityID != 0 && raiseSourceID == localPlayerEntityID);
-                }
+                return;
             }
-            else
-            {
-                if (dispelEnabled && HasDispellableStatus(player))
-                {
-                    MarkDispellable(actorKey);
-                }
+        }
 
-                var castType = player.IsCasting ? GetCastType(player.CastActionType, player.CastActionID) : CastType.None;
-                if (player.IsCasting &&
-                    (castType == CastType.Raise && raiseEnabled || castType == CastType.Dispel && dispelEnabled))
-                {
-                    var targetKey = GetCastTargetKey(player);
-                    if (targetKey != 0)
-                    {
-                        MarkCast(targetKey, actorKey, castType, GetCastPercentage(player));
-                    }
-                }
+        var groupManager = GroupManager.Instance();
+        var infoProxy = InfoProxyCrossRealm.Instance();
+        var agentHud = AgentHUD.Instance();
+        if (groupManager == null || infoProxy == null || agentHud == null ||
+            groupManager->MainGroup.MemberCount > 0 || infoProxy->IsCrossRealm || agentHud->PartyMemberCount <= 0)
+        {
+            return;
+        }
+
+        var count = Math.Min((int)agentHud->PartyMemberCount, 8);
+        for (var index = 0; index < count; index++)
+        {
+            var member = agentHud->PartyMembers[index];
+            if (member.EntityId is 0 or INVALID_ENTITY_ID || member.EntityId == localPlayerEntityID ||
+                CombatCharacterSnapshot.Find(0, member.EntityId) is not IBattleChara npcAlly ||
+                npcAlly is IPlayerCharacter)
+            {
+                continue;
             }
 
+            ScanCharacter(npcAlly, localPlayerEntityID, localPlayerKey, raiseEnabled, dispelEnabled, limitBreakEnabled, now);
             if (states.Count >= 96)
             {
                 break;
             }
+        }
+    }
+
+    private void ScanCharacter
+    (
+        IBattleChara character,
+        uint         localPlayerEntityID,
+        ulong        localPlayerKey,
+        bool         raiseEnabled,
+        bool         dispelEnabled,
+        bool         limitBreakEnabled,
+        long         now
+    )
+    {
+        var actorKey = GetActorKey(character);
+        names[actorKey]        = character.Name;
+        actorObjects[actorKey] = (character.ObjectIndex, character.GameObjectID);
+
+        if (character.IsDead)
+        {
+            if (character.EntityID != 0 && activeLimitBreaks.Count > 0)
+            {
+                activeLimitBreaks.Remove(character.EntityID);
+            }
+
+            if (raiseEnabled && TryGetRaiseStatus(character, out var raiseIconID, out var raiseSourceID))
+            {
+                MarkRaised(
+                    actorKey,
+                    raiseIconID,
+                    localPlayerEntityID != 0 && raiseSourceID == localPlayerEntityID);
+            }
+
+            return;
+        }
+
+        if (dispelEnabled && HasDispellableStatus(character))
+        {
+            MarkDispellable(actorKey);
+        }
+
+        var castType = character.IsCasting ? GetCastType(character.CastActionType, character.CastActionID) : CastType.None;
+        if (character.IsCasting)
+        {
+            if (castType == CastType.LimitBreak)
+            {
+                if (limitBreakEnabled && IsLimitBreakEligibleActor(actorKey, localPlayerKey))
+                {
+                    MarkLimitBreak(actorKey, GetCastPercentage(character));
+                }
+
+                return;
+            }
+
+            if (character.EntityID != 0 && activeLimitBreaks.Count > 0)
+            {
+                activeLimitBreaks.Remove(character.EntityID);
+            }
+
+            if (castType == CastType.Raise && raiseEnabled || castType == CastType.Dispel && dispelEnabled)
+            {
+                var targetKey = GetCastTargetKey(character);
+                if (targetKey != 0)
+                {
+                    MarkCast(targetKey, actorKey, castType, GetCastPercentage(character));
+                }
+            }
+        }
+        else if (limitBreakEnabled && character.EntityID != 0 &&
+                 activeLimitBreaks.TryGetValue(character.EntityID, out var expireTick))
+        {
+            if (expireTick > now)
+            {
+                if (IsLimitBreakEligibleActor(actorKey, localPlayerKey))
+                {
+                    MarkLimitBreak(actorKey, 100);
+                }
+            }
+            else
+            {
+                activeLimitBreaks.Remove(character.EntityID);
+            }
+        }
+    }
+
+    private void PruneExpiredLimitBreaks(long now)
+    {
+        Span<uint> expired = stackalloc uint[16];
+        var expiredCount = 0;
+        foreach (var pair in activeLimitBreaks)
+        {
+            if (pair.Value > now)
+            {
+                continue;
+            }
+
+            expired[expiredCount++] = pair.Key;
+            if (expiredCount == expired.Length)
+            {
+                break;
+            }
+        }
+
+        for (var index = 0; index < expiredCount; index++)
+        {
+            activeLimitBreaks.Remove(expired[index]);
         }
     }
 
@@ -816,21 +1024,69 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         };
     }
 
+    private void MarkLimitBreak
+    (
+        ulong actorKey,
+        byte  percentage
+    )
+    {
+        var state = GetState(actorKey);
+        states[actorKey] = state with
+        {
+            IsUsingLimitBreak = true,
+            LimitBreakPercentage = percentage
+        };
+    }
+
     private ActorState GetState(ulong actorKey) =>
         states.TryGetValue(actorKey, out var state)
             ? state
-            : new(0, CastType.None, false, false, false, 100, 0);
+            : new(0, CastType.None, false, false, false, false, 100, 100, 0);
+
+    private RaiseDispelDisplayOptions GetDisplayOptions(CastType type) =>
+        type switch
+        {
+            CastType.LimitBreak => config.GetLimitBreakOptions(),
+            CastType.Dispel => config.GetDispelOptions(),
+            _ => config.GetRaiseOptions()
+        };
+
+    private bool IsLimitBreakEligibleActor
+    (
+        ulong actorKey,
+        ulong localPlayerKey
+    ) =>
+        actorKey != 0 && (actorKey == localPlayerKey || GetHudPosition(actorKey) is not null);
 
     private bool TryGetListColor
     (
-        ulong        actorKey,
-        ActorState   state,
-        out uint     color,
-        out CastType type
+        ulong                 actorKey,
+        ActorState            state,
+        out uint              color,
+        out CastType          type,
+        out PartyListPosition hudPosition
     )
     {
-        var hud = GetHudPosition(actorKey);
-        var isParty = hud?.GroupNumber == 0;
+        if (GetHudPosition(actorKey) is not { } hud)
+        {
+            hudPosition = default;
+            type        = CastType.None;
+            color       = 0;
+            return false;
+        }
+
+        hudPosition = hud;
+        var isParty = hud.GroupNumber == 0;
+        var limitBreak = config.GetLimitBreakOptions();
+        if (config.ShowLimitBreakOnList &&
+            (isParty ? limitBreak.ShowPartyFrame : limitBreak.ShowAllianceFrame) &&
+            state.IsUsingLimitBreak)
+        {
+            type  = CastType.LimitBreak;
+            color = config.LimitBreakListColor;
+            return true;
+        }
+
         var dispel = config.GetDispelOptions();
         var raise = config.GetRaiseOptions();
         if (config.ShowDispelOnList && (isParty ? dispel.ShowPartyFrame : dispel.ShowAllianceFrame) && (state.HasDispellableStatus || state.Type == CastType.Dispel))
@@ -858,6 +1114,11 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         ActorState state
     )
     {
+        if (type == CastType.LimitBreak)
+        {
+            return limitBreakIcon?.GetWrapOrDefault()?.Handle ?? default;
+        }
+
         var iconID = type == CastType.Dispel
             ? DISPEL_ICON_ID
             : state.RaiseIconID != 0 ? state.RaiseIconID : defaultRaiseIconID;
@@ -880,8 +1141,25 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         return texture?.GetWrapOrDefault()?.Handle ?? default;
     }
 
-    private (CastType Type, string Text) GetWorldText(ActorState state)
+    private (CastType Type, string Text) GetWorldText
+    (
+        ulong      actorKey,
+        ActorState state
+    )
     {
+        var limitBreakOptions = config.GetLimitBreakOptions();
+        if (state.IsUsingLimitBreak && (limitBreakOptions.ShowWorldIcon || limitBreakOptions.ShowWorldText))
+        {
+            var lbCasterName = limitBreakOptions.ShowCasterName ? GetActorDisplayName(actorKey) : string.Empty;
+            return (
+                CastType.LimitBreak,
+                string.IsNullOrWhiteSpace(lbCasterName)
+                    ? OmniLoc.Get(this, "Feature.RaiseDispelEnhancement.CastingLimitBreak")
+                    : string.Format(
+                        OmniLoc.Get(this, "Feature.RaiseDispelEnhancement.CastingLimitBreakWithCaster"),
+                        lbCasterName));
+        }
+
         var options = state.Type == CastType.Raise ? config.GetRaiseOptions() : config.GetDispelOptions();
         var casterName = options.ShowCasterName ? GetCasterDisplayName(state) : string.Empty;
         if (state.Caster != 0)
@@ -922,8 +1200,11 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         return (CastType.None, string.Empty);
     }
 
+    private string GetActorDisplayName(ulong actorKey) =>
+        actorKey != 0 && names.TryGetValue(actorKey, out var name) ? name : string.Empty;
+
     private string GetCasterDisplayName(ActorState state) =>
-        state.Caster != 0 && names.TryGetValue(state.Caster, out var name) ? name : string.Empty;
+        GetActorDisplayName(state.Caster);
 
     private PartyListPosition? GetHudPosition(ulong actorKey)
     {
@@ -971,6 +1252,19 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
                 !infoProxy->IsInAllianceRaid,
                 member->GroupIndex,
                 member->MemberIndex);
+        }
+        else if (agentHud->PartyMemberCount > 0)
+        {
+            var count = Math.Min((int)agentHud->PartyMemberCount, 8);
+            for (var index = 0; index < count; index++)
+            {
+                var member = agentHud->PartyMembers[index];
+                if (member.EntityId is not (0 or INVALID_ENTITY_ID) &&
+                    (actorKey == member.ContentId || actorKey == member.EntityId))
+                {
+                    return new(false, 0, member.Index < 8 ? member.Index : index);
+                }
+            }
         }
 
         return null;
@@ -1031,25 +1325,64 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         return true;
     }
 
-    private static CastType GetCastType(ActionType actionType, uint actionID) =>
-        actionType != ActionType.Action
-            ? CastType.None
-            : actionID switch
-            {
-                173 or 125 or 3603 or 18317 or 208 or 4247 or 4248 or 24859 or 7523 or 22345 or 20730 or 12996 or 24287 or 41634 => CastType.Raise,
-                7568 or 3561 or 18318 => CastType.Dispel,
-                _ => CastType.None
-            };
+    private byte GetActionCategory(uint actionID)
+    {
+        if (actionCategories.TryGetValue(actionID, out var category))
+            return category;
+        category = LuminaGetter.TryGetRow<LuminaAction>(actionID, out var row)
+            ? (byte)row.ActionCategory.RowId
+            : (byte)0;
+        actionCategories[actionID] = category;
+        return category;
+    }
 
-    private static ulong GetCastTargetKey(IBattleChara player)
+    private bool IsLimitBreakAction(uint actionID) =>
+        actionID != 0 && GetActionCategory(actionID) == LIMIT_BREAK_ACTION_CATEGORY;
+
+    private CastType GetCastType(ActionType actionType, uint actionID)
+    {
+        if (actionType != ActionType.Action)
+        {
+            return CastType.None;
+        }
+
+        if (IsLimitBreakAction(actionID))
+        {
+            return CastType.LimitBreak;
+        }
+
+        return actionID switch
+        {
+            173 or 125 or 3603 or 18317 or 7523 or 22345 or 20730 or 12996 or 24287 or 41634 => CastType.Raise,
+            7568 or 3561 or 18318 => CastType.Dispel,
+            _ => CastType.None
+        };
+    }
+
+    private static long GetLimitBreakLockDurationMilliseconds(uint actionID) =>
+        actionID switch
+        {
+            197 => 1930,
+            206 => 2100,
+            203 or 4238 or 4239 or 17993 or 17994 or 17995 => 3100,
+            202 or 4242 or 4243 or 4244 or 4245 or 7801 or 7861 or 17106 or 24858 or 34866 => 3700,
+            198 or 199 or 200 or 201 or 4240 or 4241 or 17105 or 17997 or 17998 => 3860,
+            204 or 17996 => 5100,
+            207 => 5130,
+            205 or 208 or 4246 or 4247 or 4248 or 7862 or 24859 or 25529 or 34867 => 8100,
+            _ => 3700
+        };
+
+    private ulong GetCastTargetKey(IBattleChara player)
     {
         if (player.CastTargetObjectID == 0 ||
-            CombatCharacterSnapshot.Find(player.CastTargetObjectID, 0) is not IPlayerCharacter target)
+            CombatCharacterSnapshot.Find(player.CastTargetObjectID, 0) is not IBattleChara target)
         {
             return 0;
         }
 
-        return GetActorKey(target);
+        var targetKey = GetActorKey(target);
+        return target is IPlayerCharacter || GetHudPosition(targetKey) is not null ? targetKey : 0;
     }
 
     private static byte GetCastPercentage(IBattleChara player)
@@ -1096,13 +1429,15 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         states.Clear();
         names.Clear();
         actorObjects.Clear();
+        activeLimitBreaks.Clear();
     }
 
     private enum CastType : byte
     {
         None,
         Raise,
-        Dispel
+        Dispel,
+        LimitBreak
     }
 
     private readonly record struct ActorState
@@ -1112,15 +1447,23 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         bool     HasRaisedStatus,
         bool     RaisedByLocalPlayer,
         bool     HasDispellableStatus,
+        bool     IsUsingLimitBreak,
         byte     Percentage,
+        byte     LimitBreakPercentage,
         uint     RaiseIconID
     );
 
     #region 常量
 
+    private const byte LIMIT_BREAK_ACTION_CATEGORY = 9;
+
     private const uint RAISE_STATUS_ID = 148;
 
     private const uint DISPEL_ICON_ID = 215530;
+
+    private const uint LIMIT_BREAK_ICON_ID = 103;
+
+    private const uint INVALID_ENTITY_ID = 0xE0000000;
 
     #endregion
 }

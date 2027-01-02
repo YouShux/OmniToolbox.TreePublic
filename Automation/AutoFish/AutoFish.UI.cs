@@ -24,13 +24,17 @@ public sealed unsafe partial class AutoFish
     private static readonly uint[] TrackedBuffStatusIDs =
     [
         AutoFishSolver.STATUS_FISHERS_INTUITION,
+        AutoFishSolver.STATUS_FISH_EYES,
         AutoFishSolver.STATUS_IDENTICAL_CAST,
         AutoFishSolver.STATUS_SURFACE_SLAP,
         AutoFishSolver.STATUS_CHUM,
         AutoFishSolver.STATUS_ANGLERS_FORTUNE,
+        AutoFishSolver.STATUS_INEFFICIENT_HOOKING,
         AutoFishSolver.STATUS_PRIZE_CATCH,
         AutoFishSolver.STATUS_MAKESHIFT_BAIT,
-        AutoFishSolver.STATUS_COLLECTORS_GLOVE
+        AutoFishSolver.STATUS_COLLECTORS_GLOVE,
+        AutoFishSolver.STATUS_AMBITIOUS_LURE,
+        AutoFishSolver.STATUS_MODEST_LURE
     ];
 
     private bool    panelCollapsed;
@@ -46,6 +50,7 @@ public sealed unsafe partial class AutoFish
         var assistLabel = OmniLoc.Get(this, "Feature.AutoFish.AutoAssistManual");
         var cordialsLabel = OmniLoc.Get(this, "Feature.AutoFish.UseCordials");
         var foodLabel = OmniLoc.Get(this, "Feature.AutoFish.AutoEatFood");
+        var debugLogLabel = OmniLoc.Get(this, "Feature.AutoFish.DebugLogging");
 
         using (var table = OmniControls.SettingsTable(
                    "##autoFishSettingsTable",
@@ -53,7 +58,8 @@ public sealed unsafe partial class AutoFish
                        OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(showPanelLabel), OmniControls.HelpIconSize()]),
                        OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(assistLabel), OmniControls.HelpIconSize()]),
                        OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(cordialsLabel), OmniControls.HelpIconSize()]),
-                       OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(foodLabel), OmniControls.HelpIconSize()])
+                       OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(foodLabel), OmniControls.HelpIconSize()]),
+                       OmniControls.MeasureGroup([OmniControls.MeasureCheckbox(debugLogLabel), OmniControls.HelpIconSize()])
                    ],
                    ["##afShowPanel", "##afAssistManual", "##afUseCordials", "##afAutoEatFood"],
                    columnsPerRow: 4,
@@ -61,7 +67,6 @@ public sealed unsafe partial class AutoFish
         {
             if (table)
             {
-                ImGui.TableNextRow();
                 ImGui.TableNextColumn();
                 var showPanel = config.ShowFishingPanel;
                 if (OmniControls.CheckboxWithHelp(
@@ -109,6 +114,18 @@ public sealed unsafe partial class AutoFish
                     config.AutoEatFood = autoEatFood;
                     changed            = true;
                 }
+
+                ImGui.TableNextColumn();
+                var debugLogging = config.DebugLogging;
+                if (OmniControls.CheckboxWithHelp(
+                        $"{debugLogLabel}##autoFishDebugLogging",
+                        ref debugLogging,
+                        OmniLoc.Get(this, "Feature.AutoFish.DebugLogging.Help"),
+                        debugLogLabel))
+                {
+                    config.DebugLogging = debugLogging;
+                    changed             = true;
+                }
             }
         }
 
@@ -129,7 +146,7 @@ public sealed unsafe partial class AutoFish
         if (!IsEnabled || !config.ShowFishingPanel || !DalamudServices.ClientState.IsLoggedIn)
             return;
 
-        if (!DalamudServices.Condition[ConditionFlag.Fishing])
+        if (!IsInFishingStance(GetFishingHandler()))
             return;
 
         var player = DalamudServices.ObjectTable.LocalPlayer;
