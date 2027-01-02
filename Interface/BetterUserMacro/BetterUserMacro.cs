@@ -445,8 +445,9 @@ public sealed unsafe partial class BetterUserMacro(BetterUserMacro.Settings conf
                 values[4].Type is AtkValueType.Int or AtkValueType.UInt &&
                 (uint)values[4].Int == focusMacroRefreshIndex)
             {
-                // AddonMacro::OnRefresh (0x1412D93E0) 仅在 17 参数刷新包 values[0] == 4 时同步白色选中框、预览图标与底栏序号。
-                values[0].Int = 4;
+                // values[0] = 4 会在 AddonMacro::OnRefresh (0x1412D93E0 -> 0x1412DA6D0) 内同步触发 FireCallback(8) 重入一次 values[0] = 1 刷新，必须单次消费避免递归栈溢出。
+                focusMacroRefreshIndex = MACRO_SLOTS_PER_PAGE;
+                values[0].Int          = 4;
             }
         }
     }
