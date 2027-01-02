@@ -65,6 +65,4 @@ public sealed class RaiseDispelEnhancementConfig
     public uint OtherRaiseBackgroundColor { get; set; } = 0xC8FF0000;
 
     public uint DispelWorldColor { get; set; } = 0xC8140A3C;
-
-    public uint LimitBreakWorldColor { get; set; } = 0xC81068B4;
 }

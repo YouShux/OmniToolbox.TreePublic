@@ -1,4 +1,3 @@
-using OmenTools.OmenService;
 using OmniToolbox.Commands;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Common.Module.Enums;
@@ -38,7 +37,6 @@ public sealed partial class AutoIshgardRestoration : OmniModuleBase
             ["Feature.AutoIshgardRestoration.ArtisanStopTimedOut"] = "Feature.AutoIshgardRestoration.ArtisanStopTimedOut",
             ["Feature.AutoIshgardRestoration.ArtisanStopped"] = "Feature.AutoIshgardRestoration.ArtisanStopped",
             ["Feature.AutoIshgardRestoration.AutomationStopped"] = "Feature.AutoIshgardRestoration.AutomationStopped",
-            ["Feature.AutoIshgardRestoration.CNOnly"] = "Feature.AutoIshgardRestoration.CNOnly",
             ["Feature.AutoIshgardRestoration.CannotContinueCrafting"] = "Feature.AutoIshgardRestoration.CannotContinueCrafting",
             ["Feature.AutoIshgardRestoration.CannotStart"] = "Feature.AutoIshgardRestoration.CannotStart",
             ["Feature.AutoIshgardRestoration.ClosingCompletedRequest"] = "Feature.AutoIshgardRestoration.ClosingCompletedRequest",
@@ -263,9 +261,6 @@ public sealed partial class AutoIshgardRestoration : OmniModuleBase
 
     protected override void OnStart(FeatureLifetime activation)
     {
-        if (!GameState.IsCN)
-            throw new InvalidOperationException(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.CNOnly"));
-
         status = null;
         Activation.OnStopping(() => DalamudServices.Framework.Update -= OnFrameworkUpdate);
         DalamudServices.Framework.Update += OnFrameworkUpdate;

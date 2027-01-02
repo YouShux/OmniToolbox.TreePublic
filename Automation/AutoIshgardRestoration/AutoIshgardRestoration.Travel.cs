@@ -1,5 +1,7 @@
 using System.Globalization;
+using Lumina.Excel.Sheets;
 using OmenTools.Dalamud;
+using OmenTools.Interop.Game.Lumina;
 using TreeTools.Dalamud;
 
 namespace OmniToolbox.TreePublic;
@@ -147,6 +149,18 @@ public sealed partial class AutoIshgardRestoration
         vnavPathStartedByModule = false;
     }
 
+    private bool TryTeleportToFirmament()
+    {
+        if (LuminaGetter.TryGetRow<PlaceName>(FIRMAMENT_PLACE_NAME_ID, out var placeName))
+        {
+            var destination = placeName.Name.ToString();
+            if (!string.IsNullOrWhiteSpace(destination) && tryTeleport(destination))
+                return true;
+        }
+
+        return tryTeleport(FIRMAMENT_TERRITORY_ID.ToString(CultureInfo.InvariantCulture));
+    }
+
     private void StopOwnedTeleport()
     {
         if (!firmamentTravelStartedByModule)
@@ -160,7 +174,7 @@ public sealed partial class AutoIshgardRestoration
 
     private const uint FIRMAMENT_TERRITORY_ID = 886;
 
-    private const string FIRMAMENT_TELEPORT_DESTINATION = "无名众人广场";
+    private const uint FIRMAMENT_PLACE_NAME_ID = 3436;
 
     #endregion
 }

@@ -409,8 +409,7 @@ public sealed unsafe class LandLotteryCountdown
                 1 or 2 or 3 or 4 or 7 => REGION_GLOBAL,
                 5 => REGION_CN,
                 6 => REGION_KR,
-                8 => REGION_TC,
-                _ => $"region:{regionRowID}"
+                _ => null
             };
         }
 
@@ -420,7 +419,6 @@ public sealed unsafe class LandLotteryCountdown
                 ClientLanguage.German or ClientLanguage.French => REGION_GLOBAL,
             ClientLanguage.ChineseSimplified => REGION_CN,
             ClientLanguage.Korean => REGION_KR,
-            ClientLanguage.ChineseTraditional or ClientLanguage.TraditionalChinese => REGION_TC,
             _ => null
         };
     }
@@ -548,9 +546,7 @@ public sealed unsafe class LandLotteryCountdown
 
     private const string REGION_KR = "kr";
 
-    private const string REGION_TC = "tc";
-
-    // 四区均采用 9 日循环（申请 5 日 + 公示 4 日）且于 15:00:00 UTC 切期，仅起始相位不同；
+    // 国际服、国服与韩服均采用 9 日循环（申请 5 日 + 公示 4 日）且于 15:00:00 UTC 切期，仅起始相位不同；
     // 锚点表示某期申请期开始时刻（UTC 秒），查看任意抽选门牌时会自动校准覆盖。
     private static readonly FrozenDictionary<string, long> DefaultEntryAnchorsUnix =
         new Dictionary<string, long>(StringComparer.Ordinal)
@@ -560,9 +556,7 @@ public sealed unsafe class LandLotteryCountdown
             // CN: 2022-08-08 15:00:00Z（北京时间 23:00），与 house.ffxiv.cyou 四大区实测一致。
             [REGION_CN] = 1659970800,
             // KR: 2026-12-29 15:00:00Z（KST 12-30 00:00），来自韩服社区排期；查看门牌后自动校准。
-            [REGION_KR] = 1798556400,
-            // TC: 2026-03-09 15:00:00Z（台北时间 23:00），来自繁中服门牌实图与 2027 排期；查看门牌后自动校准。
-            [REGION_TC] = 1773068400
+            [REGION_KR] = 1798556400
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
     #endregion

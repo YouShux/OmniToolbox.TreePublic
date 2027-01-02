@@ -20,9 +20,9 @@ public sealed partial class BetterUserMacro
             using var table = OmniControls.SettingsTable(
                 "##betterUserMacroSettings",
                 [
+                    OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.DragSwap")) + helpOffset,
                     OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.Tooltips")),
                     OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.LineNumbers")),
-                    OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.DragSwap")) + helpOffset,
                     OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.CustomIcons")) + helpOffset,
                     OmniControls.MeasureCheckbox(OmniLoc.Get("Feature.BetterUserMacro.EnableMacroQueueing")) + helpOffset
                 ],
@@ -35,6 +35,14 @@ public sealed partial class BetterUserMacro
             }
 
             ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            var dragSwap = config.DragSwap;
+            if (DrawCheckbox("Feature.BetterUserMacro.DragSwap", "dragSwap", ref dragSwap))
+            {
+                config.DragSwap = dragSwap;
+                changed         = true;
+            }
+
             ImGui.TableNextColumn();
             var tooltips = config.Tooltips;
             if (DrawCheckbox(
@@ -57,14 +65,6 @@ public sealed partial class BetterUserMacro
             {
                 config.LineNumbers = lineNumbers;
                 changed            = true;
-            }
-
-            ImGui.TableNextColumn();
-            var dragSwap = config.DragSwap;
-            if (DrawCheckbox("Feature.BetterUserMacro.DragSwap", "dragSwap", ref dragSwap))
-            {
-                config.DragSwap = dragSwap;
-                changed         = true;
             }
 
             ImGui.TableNextColumn();

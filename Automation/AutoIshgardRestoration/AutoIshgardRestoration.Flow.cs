@@ -223,7 +223,7 @@ public sealed partial class AutoIshgardRestoration
     {
         if (DalamudServices.ClientState.TerritoryType != FIRMAMENT_TERRITORY_ID)
         {
-            firmamentTravelStartedByModule = tryTeleport(FIRMAMENT_TELEPORT_DESTINATION);
+            firmamentTravelStartedByModule = TryTeleportToFirmament();
             if (!firmamentTravelStartedByModule)
             {
                 FailAutomation(OmniLoc.Get(this, "Feature.AutoIshgardRestoration.TeleportCommandFailed"));

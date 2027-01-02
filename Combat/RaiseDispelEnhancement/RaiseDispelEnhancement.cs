@@ -83,6 +83,7 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
     private readonly Dictionary<ulong, ActorState>                    states             = [];
     private readonly Dictionary<ulong, string>                        names              = [];
     private readonly Dictionary<ulong, (int Index, ulong ObjectID)>   actorObjects       = [];
+    private readonly Dictionary<ulong, WorldAnchorState>              worldAnchors       = [];
     private readonly Dictionary<uint, long>                           activeLimitBreaks  = [];
     private readonly Dictionary<uint, byte>                           actionCategories   = [];
     private readonly Dictionary<uint, ISharedImmediateTexture>        statusIconTextures = [];
@@ -363,6 +364,7 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
     {
         if (states.Count == 0)
         {
+            worldAnchors.Clear();
             return;
         }
 
@@ -394,10 +396,16 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
                     return;
                 }
 
+                var currentFrame = ImGui.GetFrameCount();
                 var drawList = ImGui.GetWindowDrawList();
                 foreach (var pair in states)
                 {
-                    DrawActor(drawList, pair.Key, pair.Value);
+                    DrawActor(drawList, pair.Key, pair.Value, currentFrame);
+                }
+
+                if (worldAnchors.Count > 0)
+                {
+                    PruneStaleWorldAnchors(currentFrame);
                 }
             }
             finally
@@ -415,7 +423,8 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
     (
         ImDrawListPtr drawList,
         ulong         actorKey,
-        ActorState    state
+        ActorState    state,
+        int           currentFrame
     )
     {
         var drawRaise = config.GetRaiseOptions().Enabled && (state.HasRaisedStatus || state.Type == CastType.Raise);
@@ -438,9 +447,10 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
 
         var gameObject = DalamudServices.ObjectTable[actor.Index];
         if (gameObject != null && gameObject.GameObjectID == actor.ObjectID &&
-            DalamudServices.GameGUI.WorldToScreen(gameObject.Position, out var screenPosition))
+            DalamudServices.GameGUI.WorldToScreen(gameObject.Position, out var screenPosition) &&
+            float.IsFinite(screenPosition.X) && float.IsFinite(screenPosition.Y))
         {
-            DrawWorldMarker(drawList, actorKey, screenPosition, state);
+            DrawWorldMarker(drawList, actorKey, screenPosition, state, currentFrame);
         }
     }
 
@@ -449,7 +459,8 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         ImDrawListPtr drawList,
         ulong         actorKey,
         Vector2       screenPosition,
-        ActorState    state
+        ActorState    state,
+        int           currentFrame
     )
     {
         var (type, text) = GetWorldText(actorKey, state);
@@ -458,16 +469,18 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
             return;
         }
 
+        var anchor = StabilizeWorldAnchor(actorKey, screenPosition, currentFrame);
         var options = GetDisplayOptions(type);
         var scale = Math.Clamp(config.IconScale <= 0f ? 1f : config.IconScale, 0.3f, 3f) * ImGui.GetIO().FontGlobalScale;
-        var iconSize = (type == CastType.LimitBreak ? new Vector2(48f, 48f) : new Vector2(40.5f, 54.3f)) * scale;
+        var rawIconSize = (type == CastType.LimitBreak ? new Vector2(48f, 48f) : new Vector2(40.5f, 54.3f)) * scale;
+        var iconSize = new Vector2(MathF.Max(2f, MathF.Round(rawIconSize.X * 0.5f) * 2f), MathF.Max(2f, MathF.Round(rawIconSize.Y)));
         if (options.ShowWorldIcon)
         {
             var iconHandle = GetWorldIconHandle(type, state);
             if (iconHandle != nint.Zero)
             {
-                var bottomGap = type == CastType.LimitBreak ? 3f * scale : 0f;
-                var iconMin = new Vector2(screenPosition.X - iconSize.X / 2f, screenPosition.Y - iconSize.Y - bottomGap);
+                var bottomGap = type == CastType.LimitBreak ? MathF.Round(3f * scale) : 0f;
+                var iconMin = new Vector2(anchor.X - iconSize.X * 0.5f, anchor.Y - iconSize.Y - bottomGap);
                 drawList.AddImage(iconHandle, iconMin, iconMin + iconSize);
             }
         }
@@ -478,23 +491,23 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         }
 
         var textScale = Math.Clamp(config.WorldTextScale <= 0f ? 1f : config.WorldTextScale, 0.3f, 3f);
-        var textSize = OmniTextMeasurements.Measure(text) * textScale;
-        var padding = ImGui.GetStyle().FramePadding * textScale;
-        var textMin = new Vector2(
-            screenPosition.X - textSize.X / 2f - padding.X,
-            screenPosition.Y);
-        var textMax = textMin + textSize + padding * 2f;
+        var font = ImGui.GetFont();
+        var fontSize = MathF.Max(1f, MathF.Round(ImGui.GetFontSize() * textScale));
+        var measuredTextSize = OmniTextMeasurements.MeasureAtSize(text, font, fontSize);
+        var textWidth = MathF.Ceiling(measuredTextSize.X);
+        var textHeight = MathF.Ceiling(measuredTextSize.Y);
+        var rawPadding = ImGui.GetStyle().FramePadding * textScale;
+        var padX = MathF.Round(rawPadding.X);
+        var padY = MathF.Round(rawPadding.Y);
+        var halfBoxWidth = MathF.Ceiling((textWidth + padX * 2f) * 0.5f);
+        var textMin = new Vector2(anchor.X - halfBoxWidth, anchor.Y);
+        var textMax = new Vector2(anchor.X + halfBoxWidth, anchor.Y + textHeight + padY * 2f);
+        var textPosition = new Vector2(textMin.X + MathF.Floor((halfBoxWidth * 2f - textWidth) * 0.5f), textMin.Y + padY);
         var backgroundColor = type == CastType.Raise && state.Caster == 0 && state.HasRaisedStatus
             ? state.RaisedByLocalPlayer
                 ? config.SelfRaiseBackgroundColor
                 : config.OtherRaiseBackgroundColor
             : ImGui.ColorConvertFloat4ToU32(new(0.15f, 0.13f, 0.23f, 0.96f));
-        var borderColor = type switch
-        {
-            CastType.LimitBreak => config.LimitBreakWorldColor,
-            CastType.Dispel => config.DispelWorldColor,
-            _ => config.RaiseWorldColor
-        };
         drawList.AddRectFilled(
             textMin,
             textMax,
@@ -503,12 +516,85 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         drawList.AddRect(
             textMin,
             textMax,
-            borderColor,
+            type == CastType.Dispel ? config.DispelWorldColor : config.RaiseWorldColor,
             6f * textScale,
             ImDrawFlags.None,
             1.5f * textScale);
-        DrawShadowedText(drawList, text, textMin + padding, textScale);
+        DrawShadowedText(drawList, font, fontSize, text, textPosition);
     }
+
+    private Vector2 StabilizeWorldAnchor
+    (
+        ulong   actorKey,
+        Vector2 rawPosition,
+        int     currentFrame
+    )
+    {
+        if (!worldAnchors.TryGetValue(actorKey, out var previous) || previous.LastFrame != currentFrame - 1)
+        {
+            var initial = new Vector2(MathF.Round(rawPosition.X), MathF.Round(rawPosition.Y));
+            worldAnchors[actorKey] = new(rawPosition, initial, currentFrame);
+            return initial;
+        }
+
+        var distance = Vector2.Distance(previous.Smoothed, rawPosition);
+        Vector2 smoothed;
+        if (distance > OmniTheme.Scale(180f))
+        {
+            smoothed = rawPosition;
+        }
+        else
+        {
+            var deltaTime = ImGui.GetIO().DeltaTime;
+            if (deltaTime <= 0f)
+            {
+                deltaTime = 1f / 60f;
+            }
+
+            // 极限技镜头震屏与静止浮点噪声用 45ms 低通加 0.75px 迟滞锁死像素，主动转视角时平滑收紧时间常数消除拖影。
+            var blend = Math.Clamp((distance - 3f) / 21f, 0f, 1f);
+            var tau = 0.045f + (0.008f - 0.045f) * blend;
+            var alpha = Math.Clamp(1f - MathF.Exp(-deltaTime / tau), 0.05f, 1f);
+            smoothed = Vector2.Lerp(previous.Smoothed, rawPosition, alpha);
+        }
+
+        var snapped = new Vector2(
+            SnapPixelWithHysteresis(smoothed.X, previous.Snapped.X),
+            SnapPixelWithHysteresis(smoothed.Y, previous.Snapped.Y));
+        worldAnchors[actorKey] = new(smoothed, snapped, currentFrame);
+        return snapped;
+    }
+
+    private void PruneStaleWorldAnchors(int currentFrame)
+    {
+        Span<ulong> stale = stackalloc ulong[16];
+        var staleCount = 0;
+        foreach (var pair in worldAnchors)
+        {
+            if (pair.Value.LastFrame == currentFrame)
+            {
+                continue;
+            }
+
+            stale[staleCount++] = pair.Key;
+            if (staleCount == stale.Length)
+            {
+                break;
+            }
+        }
+
+        for (var index = 0; index < staleCount; index++)
+        {
+            worldAnchors.Remove(stale[index]);
+        }
+    }
+
+    private static float SnapPixelWithHysteresis
+    (
+        float value,
+        float previousPixel
+    ) =>
+        MathF.Abs(value - previousPixel) <= 0.75f ? previousPixel : MathF.Round(value);
 
     private void DrawFrameMarker
     (
@@ -711,21 +797,20 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
 
         var textSize = OmniTextMeasurements.Measure(text);
         var position = new Vector2(
-            min.X + MathF.Max(2f, size.X - textSize.X - 6f),
-            min.Y + (size.Y - textSize.Y) * 0.5f);
-        DrawShadowedText(drawList, text, position, 1f);
+            MathF.Round(min.X + MathF.Max(2f, size.X - textSize.X - 6f)),
+            MathF.Round(min.Y + (size.Y - textSize.Y) * 0.5f));
+        DrawShadowedText(drawList, ImGui.GetFont(), ImGui.GetFontSize(), text, position);
     }
 
     private static void DrawShadowedText
     (
         ImDrawListPtr drawList,
+        ImFontPtr     font,
+        float         fontSize,
         string        text,
-        Vector2       position,
-        float         scale
+        Vector2       position
     )
     {
-        var font = ImGui.GetFont();
-        var fontSize = ImGui.GetFontSize() * MathF.Max(0.1f, scale);
         const float SHADOW_OFFSET = 1f;
         for (var x = -1; x <= 1; x++)
         {
@@ -921,7 +1006,16 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
             {
                 if (limitBreakEnabled && IsLimitBreakEligibleActor(actorKey, localPlayerKey))
                 {
-                    MarkLimitBreak(actorKey, GetCastPercentage(character));
+                    var percentage = GetCastPercentage(character);
+                    MarkLimitBreak(actorKey, percentage);
+                    if (character.EntityID != 0 && percentage >= 85)
+                    {
+                        var graceExpire = now + 400;
+                        if (!activeLimitBreaks.TryGetValue(character.EntityID, out var currentExpire) || currentExpire < graceExpire)
+                        {
+                            activeLimitBreaks[character.EntityID] = graceExpire;
+                        }
+                    }
                 }
 
                 return;
@@ -1429,6 +1523,7 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         states.Clear();
         names.Clear();
         actorObjects.Clear();
+        worldAnchors.Clear();
         activeLimitBreaks.Clear();
     }
 
@@ -1439,6 +1534,13 @@ public sealed unsafe class RaiseDispelEnhancement(RaiseDispelEnhancementConfig c
         Dispel,
         LimitBreak
     }
+
+    private readonly record struct WorldAnchorState
+    (
+        Vector2 Smoothed,
+        Vector2 Snapped,
+        int     LastFrame
+    );
 
     private readonly record struct ActorState
     (
